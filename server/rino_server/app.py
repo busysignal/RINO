@@ -1,4 +1,5 @@
 """The web server: receiver API, website, and live updates."""
+
 import asyncio
 import contextlib
 import contextvars
@@ -30,14 +31,16 @@ from .storage import DATA, ID_RE, META, Full, Storage, tar_parts
 log = logging.getLogger("server")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 STALE_S = 20
-WRITE_QUEUE = 300           # database changes waiting; more than this means trouble
-MEDIA_QUEUE = 4             # audio, estimates and downloads that may wait for a free place
-MAX_AUDIO_BYTES = 80e6      # about 14 minutes of IQ
+WRITE_QUEUE = 300  # database changes waiting; more than this means trouble
+MEDIA_QUEUE = 4  # audio, estimates and downloads that may wait for a free place
+MAX_AUDIO_BYTES = 80e6  # about 14 minutes of IQ
 STREAMS, STREAMS_PER_ADDRESS = 300, 30
 UPLOADS_PER_SITE = 3
 
 
 class Busy(web.HTTPServiceUnavailable):
+    """The server has too much to do. The client tries again in 5 seconds."""
+
     def __init__(self, what):
         super().__init__(text=what, headers={"Retry-After": "5"})
 
@@ -47,9 +50,15 @@ OPEN_API = ("/api/v1/enroll",)
 
 
 class Server(Accounts, Devices, Health, Enroll, Status):
+    """The whole website and the API for clients.
+
+    One thread writes to the database, three read, and slow work such as hashing has threads of
+    its own. The other parts of the website are in the classes it is made of.
+    """
+
     def __init__(self, cfg):
         self.cfg = cfg
-        self.db = store.connect(cfg.db_path)        # for starting up only
+        self.db = store.connect(cfg.db_path)  # for starting up only
         self.storage = Storage(cfg)
         self.storage_found = self.storage.reconcile(self.db)
         # One thread owns all writing, others read. None of this happens on the event loop, so a
@@ -63,25 +72,51 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         self.media_waiting = 0
         self.downloads = asyncio.Semaphore(4)
         self.uploading = {}
-        self.listeners = {}         # queue of each open map -> (address, session)
-        self.tasks = set()          # emails on their way
-        self.areas = {}             # finished location estimates, by their readings
-        self.metrics = {"started": time.time(), "loop_delay_max_ms": 0.0, "db_write_max_ms": 0.0,
-                        "errors": 0, "refused_busy": 0, "conflicts": 0}
-        self.strangers = {}         # addresses that tried a wrong receiver token, and when
+        self.listeners = {}  # queue of each open map -> (address, session)
+        self.tasks = set()  # emails on their way
+        self.areas = {}  # finished location estimates, by their readings
+        self.metrics = {
+            "started": time.time(),
+            "loop_delay_max_ms": 0.0,
+            "db_write_max_ms": 0.0,
+            "errors": 0,
+            "refused_busy": 0,
+            "conflicts": 0,
+        }
+        self.strangers = {}  # addresses that tried a wrong receiver token, and when
         self.load_settings(self.db)
         self.log_state, self.log_checked = store.verify_log(self.db), 0.0
-        store.audit(self.db, "server", "server started", "server", f"version {__version__}"
-                    + (", lab mode without required authenticator apps" if cfg.lab_without_app else ""))
+        store.audit(
+            self.db,
+            "server",
+            "server started",
+            "server",
+            f"version {__version__}"
+            + (", lab mode without required authenticator apps" if cfg.lab_without_app else ""),
+        )
 
     # ---- database access --------------------------------------------------
 
     def _connection(self, read_only):
+        """Returns the database connection of this thread.
+
+        Args:
+            read_only: Whether it is one of the reading threads.
+        """
         if not hasattr(self.local, "db"):
             self.local.db = store.connect(self.cfg.db_path, read_only=read_only)
         return self.local.db
 
     def _write(self, work, *args):
+        """Runs work in one transaction. Runs in the writing thread.
+
+        Args:
+            work: Function that gets the connection first.
+            args: Arguments passed on.
+
+        Returns:
+            What it returned.
+        """
         db, began = self._connection(False), time.monotonic()
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -90,7 +125,9 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         except BaseException:
             db.execute("ROLLBACK")
             raise
-        self.metrics["db_write_max_ms"] = max(self.metrics["db_write_max_ms"], (time.monotonic() - began) * 1000)
+        self.metrics["db_write_max_ms"] = max(
+            self.metrics["db_write_max_ms"], (time.monotonic() - began) * 1000
+        )
         return result
 
     async def write(self, work, *args):
@@ -101,7 +138,8 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         self.waiting += 1
         try:
             return await asyncio.get_running_loop().run_in_executor(
-                self.writer, contextvars.copy_context().run, self._write, work, *args)
+                self.writer, contextvars.copy_context().run, self._write, work, *args
+            )
         except sqlite3.OperationalError as e:
             log.error("database: %s", e)
             raise Busy("the database is busy, try again") from None
@@ -109,8 +147,18 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             self.waiting -= 1
 
     async def read(self, work, *args):
+        """Runs work(db, ...) in a reading thread.
+
+        Args:
+            work: Function that gets the connection first.
+            args: Arguments passed on.
+
+        Returns:
+            What it returned.
+        """
         return await asyncio.get_running_loop().run_in_executor(
-            self.readers, lambda: work(self._connection(True), *args))
+            self.readers, lambda: work(self._connection(True), *args)
+        )
 
     async def media(self, work, *args):
         """Runs an expensive job. Refuses it at once when too many are waiting already."""
@@ -126,21 +174,36 @@ class Server(Accounts, Devices, Health, Enroll, Status):
     # ---- plumbing ---------------------------------------------------------
 
     def app(self):
+        """Puts the web application together: addresses, headers, start and end.
+
+        Returns:
+            The aiohttp application.
+        """
         app = web.Application(middlewares=[self.guard], client_max_size=256 * 1024)
-        app.add_routes([
-            web.get("/healthz", self.healthz),
-            web.post("/api/v1/heartbeat", self.heartbeat),
-            web.post("/api/v1/reception", self.reception),
-            web.put("/api/v1/reception/{id}/{kind:iq|meta}", self.upload),
-            web.get("/", self.front), web.get("/map", self.page("index.html")), web.get("/api/state", self.state),
-            web.get("/api/history", self.history), web.get("/api/stream", self.stream),
-            web.post("/api/transmission/{id:\\d+}", self.annotate),
-            web.get("/api/transmission/{id:\\d+}/location", self.location),
-            web.get("/api/reception/{id}/audio.wav", self.audio),
-            web.get("/api/reception/{id}/iq", self.download),
-            web.get("/theme.css", self.theme), web.static("/static", STATIC),
-            *self.account_routes(), *self.device_routes(), *self.health_routes(),
-            *self.enroll_routes(), *self.status_routes()])
+        app.add_routes(
+            [
+                web.get("/healthz", self.healthz),
+                web.post("/api/v1/heartbeat", self.heartbeat),
+                web.post("/api/v1/reception", self.reception),
+                web.put("/api/v1/reception/{id}/{kind:iq|meta}", self.upload),
+                web.get("/", self.front),
+                web.get("/map", self.page("index.html")),
+                web.get("/api/state", self.state),
+                web.get("/api/history", self.history),
+                web.get("/api/stream", self.stream),
+                web.post("/api/transmission/{id:\\d+}", self.annotate),
+                web.get("/api/transmission/{id:\\d+}/location", self.location),
+                web.get("/api/reception/{id}/audio.wav", self.audio),
+                web.get("/api/reception/{id}/iq", self.download),
+                web.get("/theme.css", self.theme),
+                web.static("/static", STATIC),
+                *self.account_routes(),
+                *self.device_routes(),
+                *self.health_routes(),
+                *self.enroll_routes(),
+                *self.status_routes(),
+            ]
+        )
         app.on_response_prepare.append(self.add_headers)
         app.cleanup_ctx.append(self.background)
         app.on_shutdown.append(self.shutdown)
@@ -148,27 +211,43 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
     @web.middleware
     async def guard(self, request, handler):
+        """Checks every request before anything else sees it.
+
+        Args:
+            request: The HTTP request.
+            handler: What answers the request.
+
+        Returns:
+            Its answer, or the refusal.
+        """
         try:
             path = request.path
-            store.ADDRESS.set(self.full_address(request))       # goes into every entry of the log
+            store.ADDRESS.set(self.full_address(request))  # goes into every entry of the log
             if "Content-Encoding" in request.headers:
                 raise web.HTTPUnsupportedMediaType(text="compressed requests are not accepted")
-            if path in OPEN_API:            # 2.1: a client asks to join. It has no token yet
+            # Who is it? Clients show a token, people a session.
+            if path in OPEN_API:  # 2.1: a client asks to join. It has no token yet
                 pass
             elif path.startswith("/api/v1/"):
                 site = request.headers.get("X-Site-ID", "")
                 token = request.headers.get("Authorization", "").removeprefix("Bearer ")
                 if not await self.read(store.receiver_token_ok, site, token):
-                    if path != "/api/v1/hello":         # 2.1: an installer that looks whether it was accepted
+                    # 2.1: an installer that looks whether it was accepted
+                    if path != "/api/v1/hello":
                         await self.note_stranger(site)
                     raise web.HTTPUnauthorized(text="unknown site id or token")
                 request["site"] = site
             else:
                 await self.authorize(request)
-            if request.method == "POST" and not path.startswith("/api/v1/") \
-                    and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            # No other website may act in the name of a user.
+            if (
+                request.method == "POST"
+                and not path.startswith("/api/v1/")
+                and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            ):
                 raise web.HTTPForbidden(text="cross-site request")
             return await handler(request)
+        # Expected problems go to the visitor in words. Others go to the log.
         except Problem as e:
             text, status, more = e.answer
             return fail(text, status, **more)
@@ -177,37 +256,55 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         except Exception:
             self.metrics["errors"] += 1
             log.exception("unexpected error in %s %s", request.method, request.path)
-            return web.Response(status=500, text="Something went wrong on the server. Its log has the details.")
+            return web.Response(
+                status=500, text="Something went wrong on the server. Its log has the details."
+            )
 
     async def note_stranger(self, site):
         """A wrong token or site ID: one entry in the log for each address in 10 minutes."""
         now, address = time.time(), store.ADDRESS.get()
         self.strangers = {a: t for a, t in self.strangers.items() if now - t < 600}
-        waits = await self.read(lambda db: db.execute(      # 2.1: it asked to join, and calls until it is accepted
-            "SELECT 1 FROM enrollments WHERE state='waiting' AND site_id=? AND address=?", (site, address)).fetchone())
+        # 2.1: it asked to join, and calls until it is accepted
+        waits = await self.read(
+            lambda db: db.execute(
+                "SELECT 1 FROM enrollments WHERE state='waiting' AND site_id=? AND address=?",
+                (site, address),
+            ).fetchone()
+        )
         if not waits and address not in self.strangers and len(self.strangers) < 1000:
             self.strangers[address] = now
-            await self.write(store.audit, "unknown", "receiver refused", re.sub(r"[^\w-]", "?", site)[:32],
-                             "wrong site ID or token")
+            await self.write(
+                store.audit,
+                "unknown",
+                "receiver refused",
+                re.sub(r"[^\w-]", "?", site)[:32],
+                "wrong site ID or token",
+            )
 
     async def add_headers(self, request, resp):
         """On every answer, also errors, redirects, downloads and the live stream."""
         tiles = re.match(r"https?://[^/]+", self.cfg.tile_url.replace("{s}", "*"))
         for name, value in {
-                "Content-Security-Policy":
-                    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: "
-                    f"{tiles.group(0) if tiles else ''}; frame-ancestors 'none'; "
-                    "base-uri 'none'; form-action 'self'",
-                "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-                # OpenStreetMap's tile servers require a Referer header.
-                "Referrer-Policy": "strict-origin-when-cross-origin",
-                "Cross-Origin-Resource-Policy": "same-origin",
-                "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-                "Cache-Control": "no-cache" if request.path.startswith("/static/") else "no-store"}.items():
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: "
+            f"{tiles.group(0) if tiles else ''}; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            # OpenStreetMap's tile servers require a Referer header.
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            "Cache-Control": "no-cache" if request.path.startswith("/static/") else "no-store",
+        }.items():
             resp.headers.setdefault(name, value)
         resp.headers["Server"] = "RINO"
 
     async def background(self, app):
+        """Runs the regular jobs while the server runs, and ends everything in order.
+
+        Args:
+            app: The aiohttp application.
+        """
         tasks = [asyncio.create_task(t) for t in (self.housekeeping(), self.watch_loop())]
         yield
         for t in tasks:
@@ -219,10 +316,16 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         self.db.close()
 
     async def shutdown(self, app):
+        """Closes all open maps, so that the server can stop at once.
+
+        Args:
+            app: The aiohttp application.
+        """
         for q in list(self.listeners):
             self.close_map(q)
 
     async def housekeeping(self):
+        """Does the regular jobs: uptime every minute, silent signals, cleaning every hour."""
         next_clean = next_tick = 0
         while True:
             try:
@@ -244,16 +347,28 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
     async def clean(self):
         """Applies the retention limits. Flagged transmissions are always kept."""
+
         def work(db):
+            """Deletes what is over its time from the database.
+
+            Args:
+                db: Open database connection.
+
+            Returns:
+                IDs of the recordings whose files can go.
+            """
             now = time.time()
             for table in ("sessions", "resets"):
                 db.execute(f"DELETE FROM {table} WHERE expires<?", (now,))
             db.execute("DELETE FROM throttle WHERE at<?", (now - 3600,))
             db.execute("DELETE FROM known_clients WHERE seen<?", (now - 90 * 86400,))
             devices.prune(db, self.cfg.heartbeat_keep_days)
-            db.execute("DELETE FROM device_events WHERE time<?", (now - self.cfg.log_keep_days * 86400,))
+            db.execute(
+                "DELETE FROM device_events WHERE time<?", (now - self.cfg.log_keep_days * 86400,)
+            )
             store.shorten_log(db, self.cfg.log_keep_days)
             return self.storage.expire(db, now)
+
         gone = await self.write(work)
         await self.media(self.storage.remove_files, gone)
         self.log_state = await self.read(store.verify_log)
@@ -262,26 +377,38 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         """Sends an event to every open map. Only users who are logged in have one."""
         msg = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
         for q in list(self.listeners):
-            if q.full():            # a browser that cannot keep up: it reconnects by itself
+            if q.full():  # a browser that cannot keep up: it reconnects by itself
                 self.close_map(q)
             else:
                 q.put_nowait(msg)
 
     def close_map(self, q):
+        """Ends the event stream of a map.
+
+        Args:
+            q: Its queue.
+        """
         self.listeners.pop(q, None)
         if q.full():
             q.get_nowait()
         q.put_nowait(None)
 
     async def publish_tx(self, tx):
+        """Sends a transmission to all open maps.
+
+        Args:
+            tx: Number of the transmission.
+        """
         found = await self.read(store.transmissions, "id=?", (tx,), 1)
         if found:
             self.publish("tx", found[0])
 
     async def publish_receivers(self):
+        """Sends the state of all sites to all open maps."""
         self.publish("receivers", await self.read(store.receivers))
 
     def settings_changed(self):
+        """Tells all open maps to load the settings again."""
         self.publish("settings", {})
 
     def session_ended(self, token):
@@ -292,6 +419,17 @@ class Server(Accounts, Devices, Health, Enroll, Status):
     # ---- receivers --------------------------------------------------------
 
     async def json_body(self, request):
+        """Reads the body of a request.
+
+        Args:
+            request: The HTTP request.
+
+        Returns:
+            A dictionary.
+
+        Raises:
+            HTTPBadRequest: If it is not a JSON object.
+        """
         try:
             body = await request.json()
         except (ValueError, UnicodeDecodeError, RecursionError):
@@ -306,54 +444,93 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         h = checks.heartbeat(await self.json_body(request), site, time.time())
 
         def work(db):
+            """Stores it, and finds out whether new settings wait for this site.
+
+            Args:
+                db: Open database connection.
+            """
             before = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
             changed = store.save_heartbeat(db, site, h, self.cfg.position_tolerance_m)
             devices.record_heartbeat(db, site, before, h, store.ADDRESS.get())
             return changed, devices.sync(db, site, before, h)
+
         changed, (command, busy, news) = await self.write(work)
         await self.publish_receivers()
         if news:
             self.settings_changed()
         for tx in changed:
             await self.publish_tx(tx)
-        answer = {"ok": True, "time": time.time(), "max_upload_mb": self.cfg.max_upload_mb,
-                  "deployment": self.mark()}
+        answer = {
+            "ok": True,
+            "time": time.time(),
+            "max_upload_mb": self.cfg.max_upload_mb,
+            "deployment": self.mark(),
+        }
         if command:
             answer["settings"] = command
         if busy:
-            answer["again"] = 5         # seconds: check in sooner until the change is confirmed
+            answer["again"] = 5  # seconds: check in sooner until the change is confirmed
         return web.json_response(answer)
 
     async def reception(self, request):
         """Answers with what to do about the IQ file: wanted, stored or deleted."""
-        site, rec = request["site"], checks.reception(await self.json_body(request), request["site"], ID_RE)
+        site, rec = (
+            request["site"],
+            checks.reception(await self.json_body(request), request["site"], ID_RE),
+        )
 
         def work(db):
+            """Stores it, and finds out whether the IQ is still wanted.
+
+            Args:
+                db: Open database connection.
+            """
             # A site that has never sent a heartbeat has no position yet.
-            if db.execute("SELECT lat FROM receivers WHERE site_id=?", (site,)).fetchone()["lat"] is None:
+            if (
+                db.execute("SELECT lat FROM receivers WHERE site_id=?", (site,)).fetchone()["lat"]
+                is None
+            ):
                 raise Busy("send a heartbeat first")
             what, tx = store.save_reception(db, site, rec, self.cfg.group_window_s)
             row = db.execute("SELECT iq_state FROM receptions WHERE id=?", (rec["id"],)).fetchone()
-            return what, tx, {"stored": "stored", "deleted": "deleted"}.get(row["iq_state"], "wanted")
+            return (
+                what,
+                tx,
+                {"stored": "stored", "deleted": "deleted"}.get(row["iq_state"], "wanted"),
+            )
+
         what, tx, iq = await self.write(work)
         if what == "conflict":
             self.metrics["conflicts"] += 1
-            log.warning("%s: a report contradicts the finished one. The original was kept", rec["id"])
-            raise web.HTTPConflict(text="this observation is finished and different. The original was kept")
+            log.warning(
+                "%s: a report contradicts the finished one. The original was kept", rec["id"]
+            )
+            raise web.HTTPConflict(
+                text="this observation is finished and different. The original was kept"
+            )
         if what == "saved":
             await self.publish_tx(tx)
         return web.json_response({"ok": True, "iq": iq})
 
     async def upload(self, request):
+        """Takes the IQ or the description of a recording. What is stored never changes.
+
+        Args:
+            request: The HTTP request.
+        """
         site, rx_id, kind = request["site"], request.match_info["id"], request.match_info["kind"]
         size, digest = request.content_length, request.headers.get("X-SHA256", "")
         limit = self.cfg.max_upload_mb * 1e6 if kind == "iq" else 65536
+        # Is there room for it, and does the report exist?
         if size is None:
             raise web.HTTPLengthRequired(text="Content-Length is needed")
         if size > limit:
             raise web.HTTPRequestEntityTooLarge(max_size=int(limit), actual_size=size)
-        row = await self.read(lambda db: db.execute(
-            "SELECT * FROM receptions WHERE id=? AND site_id=?", (rx_id, site)).fetchone())
+        row = await self.read(
+            lambda db: db.execute(
+                "SELECT * FROM receptions WHERE id=? AND site_id=?", (rx_id, site)
+            ).fetchone()
+        )
         if not row:
             raise web.HTTPNotFound(text="unknown reception")
         path = self.storage.path(rx_id)
@@ -361,18 +538,29 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             return await self.upload_meta(request, path)
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise web.HTTPBadRequest(text="X-SHA256 is needed")
+        # It must fit the final report.
         if row["end"] is None and not row["incomplete"]:
             raise web.HTTPConflict(text="send the final report first")
         if row["iq_samples"] is not None and size != row["iq_samples"] * 4:
             raise web.HTTPBadRequest(text="the size does not match the final report")
-        if row["iq_state"] == "deleted" or row["iq_state"] == "stored" and row["iq_sha256"] in (digest, None):
+        # Sent once more: fine if it is the same, a conflict if not.
+        if (
+            row["iq_state"] == "deleted"
+            or row["iq_state"] == "stored"
+            and row["iq_sha256"] in (digest, None)
+        ):
             await self.drain(request)
             return web.json_response({"ok": True, "iq": row["iq_state"]})
         if row["iq_state"] == "stored":
-            await self.write(store.add_conflict, rx_id, site, "iq", {"sha256": digest, "size": size})
+            await self.write(
+                store.add_conflict, rx_id, site, "iq", {"sha256": digest, "size": size}
+            )
             self.metrics["conflicts"] += 1
             await self.drain(request)
-            raise web.HTTPConflict(text="a different recording is stored already. The original was kept")
+            raise web.HTTPConflict(
+                text="a different recording is stored already. The original was kept"
+            )
+        # One site cannot use up all connections.
         if self.uploading.get(site, 0) >= UPLOADS_PER_SITE:
             raise Busy("too many uploads from this site at once")
         self.uploading[site] = self.uploading.get(site, 0) + 1
@@ -382,14 +570,29 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             self.uploading[site] -= 1
 
     async def receive_iq(self, request, site, rx_id, path, size, digest, tx):
+        """Receives the IQ into a temporary file, checks it, and gives it its name.
+
+        Args:
+            request: The HTTP request.
+            site: Site ID of the receiver.
+            rx_id: ID of the reception.
+            path: Path of the recording without its ending.
+            size: Size in bytes.
+            digest: SHA-256 that the client announced.
+            tx: Number of the transmission.
+        """
         try:
+            # Reserve the space, which can cost older recordings.
             gone = await self.write(self.storage.admit, site, size)
         except Full as e:
             log.error("upload from %s refused: %s", site, e)
-            raise web.HTTPInsufficientStorage(text=str(e), headers={"Retry-After": "600"}) from None
+            raise web.HTTPInsufficientStorage(
+                text=str(e), headers={"Retry-After": "600"}
+            ) from None
         tmp = None
         try:
             await self.media(self.storage.remove_files, gone)
+            # Write and check at the same time.
             fd, tmp = tempfile.mkstemp(dir=self.storage.dir, prefix=".upload-")
             got, check = 0, hashlib.sha256()
             loop = asyncio.get_running_loop()
@@ -406,10 +609,26 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
             # In this order, a crash at any point can be finished or undone at the next start.
             def announce(db):
-                db.execute("UPDATE receptions SET iq_state='committing', iq_sha256=? WHERE id=?", (digest, rx_id))
+                """Notes that the file is about to get its name.
+
+                Args:
+                    db: Open database connection.
+                """
+                db.execute(
+                    "UPDATE receptions SET iq_state='committing', iq_sha256=? WHERE id=?",
+                    (digest, rx_id),
+                )
 
             def done(db):
-                db.execute("UPDATE receptions SET iq_state='stored', iq_bytes=? WHERE id=?", (size, rx_id))
+                """Notes that the file is there.
+
+                Args:
+                    db: Open database connection.
+                """
+                db.execute(
+                    "UPDATE receptions SET iq_state='stored', iq_bytes=? WHERE id=?", (size, rx_id)
+                )
+
             await self.write(announce)
             await loop.run_in_executor(None, self.storage.commit, tmp, path + DATA)
             await self.write(done)
@@ -417,6 +636,7 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             log.error("cannot store a recording: %s", e)
             raise web.HTTPInsufficientStorage(text="the server could not write the file") from None
         finally:
+            # Whatever happened: free the reserved space, and leave no scraps.
             self.storage.release(site, size)
             if tmp:
                 with contextlib.suppress(FileNotFoundError):
@@ -425,6 +645,12 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         return web.json_response({"ok": True, "iq": "stored"})
 
     async def upload_meta(self, request, path):
+        """Takes the SigMF description of a recording.
+
+        Args:
+            request: The HTTP request.
+            path: Path of the recording without its ending.
+        """
         body = await request.content.read(65537)
         try:
             json.loads(body)
@@ -432,6 +658,11 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             raise web.HTTPBadRequest(text="the description is not JSON") from None
 
         def save():
+            """Writes it, unless there is one.
+
+            Returns:
+                False if there is a different one.
+            """
             if os.path.exists(path + META):
                 with open(path + META, "rb") as fh:
                     return fh.read() == body
@@ -442,12 +673,20 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                 os.fsync(fh.fileno())
             self.storage.commit(tmp, path + META)
             return True
+
         if not await asyncio.get_running_loop().run_in_executor(None, save):
-            raise web.HTTPConflict(text="a different description is stored already. The original was kept")
+            raise web.HTTPConflict(
+                text="a different description is stored already. The original was kept"
+            )
         return web.json_response({"ok": True})
 
     @staticmethod
     async def drain(request):
+        """Reads and drops a body that is not needed, so that the answer arrives.
+
+        Args:
+            request: The HTTP request.
+        """
         async for _ in request.content.iter_chunked(1 << 18):
             pass
 
@@ -466,24 +705,52 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         return web.Response(text=":root { " + css + "}\n", content_type="text/css")
 
     async def state(self, request):
+        """Answers everything that the map needs when it opens.
+
+        Args:
+            request: The HTTP request.
+        """
         txs, rows, notices = await self.read(
-            lambda db: (store.transmissions(db), store.receivers(db), devices.notices(db)))
+            lambda db: (store.transmissions(db), store.receivers(db), devices.notices(db))
+        )
         role = request["session"]["role"]
-        return web.json_response({
-            "title": self.cfg.title, "user": request["user"], "time": time.time(),
-            "admin": role == "admin", "editor": role in ("admin", "superuser"), "shared": request["session"]["shared"],
-            "notices": notices, "bloom": self.cfg.bloom,
-            "tile_url": self.cfg.tile_url, "tile_attribution": self.cfg.tile_attribution,
-            "map_style": self.cfg.map_style, "locate": self.cfg.locate,
-            "model": {"exponent": self.cfg.locate_exponent, "spread_db": self.cfg.locate_spread_db,
-                      "reach_miles": self.cfg.locate_reach_miles},
-            "circle": {"show": self.setting("circle_show"),
-                       "meters": self.setting("circle_miles") * 1609.344,
-                       "color": self.setting("circle_color") or self.cfg.colors["map_marker"],
-                       "width": self.setting("circle_width"), "fill": self.setting("circle_fill") / 100},
-            "receivers": rows, "transmissions": txs})
+        return web.json_response(
+            {
+                "title": self.cfg.title,
+                "user": request["user"],
+                "time": time.time(),
+                "admin": role == "admin",
+                "editor": role in ("admin", "superuser"),
+                "shared": request["session"]["shared"],
+                "notices": notices,
+                "bloom": self.cfg.bloom,
+                "tile_url": self.cfg.tile_url,
+                "tile_attribution": self.cfg.tile_attribution,
+                "map_style": self.cfg.map_style,
+                "locate": self.cfg.locate,
+                "model": {
+                    "exponent": self.cfg.locate_exponent,
+                    "spread_db": self.cfg.locate_spread_db,
+                    "reach_miles": self.cfg.locate_reach_miles,
+                },
+                "circle": {
+                    "show": self.setting("circle_show"),
+                    "meters": self.setting("circle_miles") * 1609.344,
+                    "color": self.setting("circle_color") or self.cfg.colors["map_marker"],
+                    "width": self.setting("circle_width"),
+                    "fill": self.setting("circle_fill") / 100,
+                },
+                "receivers": rows,
+                "transmissions": txs,
+            }
+        )
 
     async def history(self, request):
+        """Answers older transmissions: by time, frequency and flag.
+
+        Args:
+            request: The HTTP request.
+        """
         where, args, q = ["1"], [], request.query
         try:
             if q.get("before"):
@@ -496,18 +763,47 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             raise web.HTTPBadRequest(text="bad filter") from None
         if q.get("flagged") == "1":
             where.append("flagged=1")
-        return web.json_response(await self.read(store.transmissions, " AND ".join(where), args, 100))
+        return web.json_response(
+            await self.read(store.transmissions, " AND ".join(where), args, 100)
+        )
 
     async def annotate(self, request):
+        """Sets the flag or the note of a transmission.
+
+        Args:
+            request: The HTTP request.
+        """
         b, tx = await self.json_body(request), int(request.match_info["id"])
-        flagged, note = checks.boolean(b.get("flagged"), "flagged"), checks.text(b.get("note"), "note", 2000)
+        flagged, note = (
+            checks.boolean(b.get("flagged"), "flagged"),
+            checks.text(b.get("note"), "note", 2000),
+        )
 
         def work(db):
-            for column, value in (("flagged", None if flagged is None else int(flagged)), ("note", note)):
-                if value is not None and db.execute(
+            """Stores it, with an entry in the log.
+
+            Args:
+                db: Open database connection.
+            """
+            for column, value in (
+                ("flagged", None if flagged is None else int(flagged)),
+                ("note", note),
+            ):
+                if (
+                    value is not None
+                    and db.execute(
                         f"UPDATE transmissions SET {column}=?, edited_by=? WHERE id=?",
-                        (value, request["user"], tx)).rowcount:
-                    store.audit(db, request["user"], f"{column} changed", f"transmission {tx}", str(value)[:200])
+                        (value, request["user"], tx),
+                    ).rowcount
+                ):
+                    store.audit(
+                        db,
+                        request["user"],
+                        f"{column} changed",
+                        f"transmission {tx}",
+                        str(value)[:200],
+                    )
+
         await self.write(work)
         await self.publish_tx(tx)
         return web.json_response({"ok": True})
@@ -520,13 +816,23 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
         heard, silent, left_out = await self.read(store.location_data, tx)
         if len({s[:2] for s in heard}) < self.cfg.locate_min_sites:
-            return web.json_response({"left_out": left_out, "reason":
-                f"it needs at least {self.cfg.locate_min_sites} sites with a verified, complete reading; "
-                f"this one has {len(heard)}"})
+            return web.json_response(
+                {
+                    "left_out": left_out,
+                    "reason": f"it needs at least {self.cfg.locate_min_sites} sites with a verified, complete reading; "
+                    f"this one has {len(heard)}",
+                }
+            )
         key = (tuple(sorted(heard)), tuple(sorted(silent)))
         if key not in self.areas:
-            area = await self.media(estimate, heard, silent, self.cfg.locate_exponent,
-                                    self.cfg.locate_spread_db, self.cfg.locate_reach_miles)
+            area = await self.media(
+                estimate,
+                heard,
+                silent,
+                self.cfg.locate_exponent,
+                self.cfg.locate_spread_db,
+                self.cfg.locate_reach_miles,
+            )
             if len(self.areas) >= 200:
                 self.areas.pop(next(iter(self.areas)))
             self.areas[key] = area
@@ -535,13 +841,17 @@ class Server(Accounts, Devices, Health, Enroll, Status):
     async def stream(self, request):
         """Server-sent events: pushes every change to the open maps as it happens."""
         address = self.client_address(request)
-        if len(self.listeners) >= STREAMS or \
-                sum(a == address for a, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS:
+        if (
+            len(self.listeners) >= STREAMS
+            or sum(a == address for a, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS
+        ):
             self.metrics["refused_busy"] += 1
             raise Busy("too many open maps")
         q, checked = asyncio.Queue(maxsize=200), time.time()
         self.listeners[q] = address, request["session"]["token"]
-        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "X-Accel-Buffering": "no"})
+        resp = web.StreamResponse(
+            headers={"Content-Type": "text/event-stream", "X-Accel-Buffering": "no"}
+        )
         try:
             await resp.prepare(request)
             await resp.write(b"retry: 2000\nevent: hello\ndata: {}\n\n")
@@ -550,7 +860,7 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                     msg = await asyncio.wait_for(q.get(), 15)
                 except asyncio.TimeoutError:
                     msg = b"event: ping\ndata: {}\n\n"
-                if time.time() - checked > 10:      # logged out, expired or removed meanwhile?
+                if time.time() - checked > 10:  # logged out, expired or removed meanwhile?
                     checked, s = time.time(), await self.session(request)
                     if not s or s["stage"] != "full":
                         break
@@ -564,15 +874,32 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         return resp
 
     async def recording(self, request):
+        """Finds a recording for a download.
+
+        Args:
+            request: The HTTP request.
+
+        Returns:
+            (the row of the reception, path without its ending).
+
+        Raises:
+            HTTPNotFound: If it is not there.
+        """
         rx_id = request.match_info["id"]
         path = self.storage.path(rx_id)
-        row = path and await self.read(lambda db: db.execute(
-            "SELECT * FROM receptions WHERE id=?", (rx_id,)).fetchone())
+        row = path and await self.read(
+            lambda db: db.execute("SELECT * FROM receptions WHERE id=?", (rx_id,)).fetchone()
+        )
         if not row or row["iq_state"] != "stored" or not os.path.exists(path + DATA):
             raise web.HTTPNotFound(text="the recording has not been uploaded, or was deleted")
         return row, path
 
     async def audio(self, request):
+        """Sends a recording as sound.
+
+        Args:
+            request: The HTTP request.
+        """
         row, path = await self.recording(request)
         if row["iq_bytes"] > MAX_AUDIO_BYTES:
             return fail("This recording is too long to play here. Download the IQ instead.", 413)
@@ -585,12 +912,22 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         if self.downloads.locked():
             self.metrics["refused_busy"] += 1
             raise Busy("too many downloads at once, try again in a moment")
-        await self.write(store.audit, request["user"], "recording downloaded", row["id"], f"{row['iq_bytes']} bytes")
+        await self.write(
+            store.audit,
+            request["user"],
+            "recording downloaded",
+            row["id"],
+            f"{row['iq_bytes']} bytes",
+        )
         async with self.downloads:
             size, parts = tar_parts(row["id"], path)
-            resp = web.StreamResponse(headers={
-                "Content-Type": "application/x-tar", "Content-Length": str(size),
-                "Content-Disposition": f'attachment; filename="{row["id"]}.sigmf"'})
+            resp = web.StreamResponse(
+                headers={
+                    "Content-Type": "application/x-tar",
+                    "Content-Length": str(size),
+                    "Content-Disposition": f'attachment; filename="{row["id"]}.sigmf"',
+                }
+            )
             await resp.prepare(request)
             loop = asyncio.get_running_loop()
             while (chunk := await loop.run_in_executor(None, next, parts, None)) is not None:
@@ -599,6 +936,11 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
 
 def run(cfg):
+    """Runs the server until systemd stops it.
+
+    Args:
+        cfg: The settings in use.
+    """
     ctx = None
     if cfg.tls_cert:
         ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -606,6 +948,15 @@ def run(cfg):
         ctx.load_cert_chain(cfg.tls_cert, cfg.tls_key)
 
     async def make():
+        """Builds the server inside the event loop, where its parts belong."""
         return Server(cfg).app()
-    web.run_app(make(), host=cfg.listen, port=cfg.port, ssl_context=ctx, access_log=None,
-                print=None, shutdown_timeout=5)
+
+    web.run_app(
+        make(),
+        host=cfg.listen,
+        port=cfg.port,
+        ssl_context=ctx,
+        access_log=None,
+        print=None,
+        shutdown_timeout=5,
+    )

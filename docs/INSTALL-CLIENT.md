@@ -12,23 +12,19 @@ A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC
 
 ## 2. Install
 
-Choose one way.
-
-**A. From GitHub.** Copy the single file `rino-update.sh` from the package to this computer, and run it. The first time, it shows a key that you add to the repository, because that is private: [GITHUB.md](GITHUB.md), section 2.
-
 ```
-sudo bash rino-update.sh --install client
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
 ```
 
-It fetches the newest release and starts the installer. Later, `sudo rino-update` updates.
+It gets the newest release, and asks for everything it needs: section 3.
 
-**B. From the zip file.** Copy `RINO_DATE_vX.Y.Z_Client.zip`, or the whole package, to the client, and unpack it there:
+**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
+
+**Options** answer in advance. They go after `-s --`:
 
 ```
-sudo apt update && sudo apt install -y unzip
-sudo unzip -q -o ~/RINO_*_Client.zip -d /usr/local/src/RINO_client
-cd /usr/local/src/RINO_client/rino
-sudo bash install-client.sh --server rino.example.org
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --server rino.example.org
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --lab 192.168.10.5
 ```
 
 | Option | |
@@ -38,6 +34,7 @@ sudo bash install-client.sh --server rino.example.org
 | `--setup` | Ask everything again |
 | `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
 | `--soapy` | Also for Airspy, SDRplay and others |
+| `--release v2.1.3` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -69,19 +66,19 @@ What was found and chosen is noted in `/var/log/rino-install.log`, without the t
 | Two dongles with the same serial number, often `00000001` | The installer offers to write different numbers into them, one dongle at a time |
 | More than 3 SDRs | RINO uses at most 3 |
 | Airspy, SDRplay, LimeSDR | They are listed, but have to be set up by hand: README.md, section 1 |
-| No SDR yet | Type `sim` for pretend radios, or `skip` and later run the installer with `--setup` |
+| No SDR yet | Type `sim` for pretend radios, or `skip` and later run `sudo rino-update client --setup` |
 | An SDR does not work after installing | Restart the computer once: Ubuntu's TV driver may still hold the dongle |
 
 **Afterwards, calibrate each SDR:** README.md, section 4.4.
 
-**Change the answers later:** `sudo bash install-client.sh --setup`. It proposes the present values, and what was measured for each SDR stays. The token stays too, if site ID and server are the same.
+**Change the answers later:** `sudo rino-update client --setup`. It proposes the present values, and what was measured for each SDR stays. The token stays too, if site ID and server are the same.
 
 ### Without questions
 
 For scripts. All connected SDRs are used: serial numbers that begin with 70CM and 2M get their band, others the first free one.
 
 ```
-sudo bash install-client.sh --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094
 ```
 
 Then accept the client on the Admin page. With `--token TOKEN` it uses a token from the Admin page, and nobody has to accept it. `--sim` sets up pretend radios.
@@ -122,4 +119,4 @@ If the client uses ufw: `sudo ufw allow from 192.168.10.0/24 to any port 8443 pr
 
 ## 5. Update
 
-`sudo rino-update` ([GITHUB.md](GITHUB.md)), or unpack the new zip file and run `sudo bash install-client.sh`. Server, settings and recordings stay. It asks nothing if the settings are complete and the SDRs in them are connected. If other SDRs are connected, it offers to choose them. Clients from before 2.0.2 have the status page after the update; to refuse it, set `status_page = no` first.
+`sudo rino-update` ([GITHUB.md](GITHUB.md)), or the same `curl` line again. Server, settings and recordings stay. It asks nothing if the settings are complete and the SDRs in them are connected. If other SDRs are connected, it offers to choose them. Clients from before 2.0.2 have the status page after the update; to refuse it, set `status_page = no` first.

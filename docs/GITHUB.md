@@ -1,34 +1,26 @@
-# GitHub: uploading RINO, and updating from there
+# GitHub: releases, installing and updating
 
-The repository is https://github.com/busysignal/RINO. It is **private**: only people you invite, and computers you give a key, can read it. No zip files have to be copied to servers and clients any more: they update with `sudo rino-update`.
+The source is https://github.com/busysignal/RINO. Servers and clients install and update from there.
 
-## 1. Upload a release
+| The repository is | To install | Key needed |
+|---|---|---|
+| **Public** | One `curl` line: section 1 | No, and no GitHub account |
+| **Private**, as now | `rino-update.sh` and a key: section 2 | Yes, one for each computer |
 
-Do this on one computer of yours with Ubuntu, not on the servers and clients. The first time and for each new release it is the same.
+`sudo rino-update` updates in both cases.
 
-**Once:** install the tools and log in. The login opens a page in the browser and asks for a code.
-
-```
-sudo apt update && sudo apt install -y git gh unzip
-git config --global user.name "Your Name"
-git config --global user.email you@example.org
-gh auth login -h github.com -p https -w -s workflow
-gh auth setup-git
-```
-
-**For each release:** unpack the **whole** package in your home folder, not the Server or Client zip, and run one command. It shows what it will do, and asks before it uploads.
+## 1. Install from the public repository
 
 ```
-unzip -q RINO_DATE_vX.Y.Z.zip -d RINO_vX.Y.Z
-cd RINO_vX.Y.Z/rino
-bash tools/github.sh
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
 ```
 
-It adds the release as one commit to what is in the repository already, and as a tag such as `v2.1.2`. Servers and clients take the newest **tag**. A release that is on GitHub never changes: a correction needs a new number.
-
-**If Claude uploads for you:** Claude can update the branch `main`, but not make tags. So you release each version yourself: open https://github.com/busysignal/RINO/releases/new, choose **Tag: Create new tag**, enter the version, such as `v2.1.2`, with **Target: main**, and click **Publish release**. Until then, no server or client takes it.
+The first line is for the server, the second for each client. Step by step: [INSTALL-SERVER.md](INSTALL-SERVER.md) and [INSTALL-CLIENT.md](INSTALL-CLIENT.md).
 
 ## 2. Connect a server or client, once
+
+Only while the repository is private.
 
 **With RINO 2.1.2 or later already on it:**
 
@@ -40,9 +32,8 @@ sudo rino-update --setup
 
 ```
 sudo bash rino-update.sh --setup                                          # if RINO is there already
-sudo bash rino-update.sh --install server rino.example.org --name W2DQ    # a new server
-sudo bash rino-update.sh --install server --lab --name W2DQ               # a new server in a lab
-sudo bash rino-update.sh --install client                                 # a new client: it asks for the rest
+sudo bash rino-update.sh server                                           # a new server: it asks for the rest
+sudo bash rino-update.sh client                                           # a new client: it asks for the rest
 ```
 
 The first time, it makes a key for this computer and shows it. Open the page it names, **https://github.com/busysignal/RINO/settings/keys/new**, enter a title such as `NORTH-01`, paste the key, leave **Allow write access** off, and click **Add key**. Then press Enter.
@@ -64,19 +55,32 @@ If server and client are on one computer, it updates both, the server first. **U
 | Option | |
 |---|---|
 | `--yes` | Do not ask |
-| `--release v2.1.2` | Exactly this release |
-| `--setup` | Connect again, for example with a new key |
+| `--release v2.1.3` | Exactly this release |
+| `client --setup` | Run the client's installer with an option. The same with `server`: `server --name W2DQ` |
+| `--setup` | Connect again: with a new key, or without one after the repository became public |
 
 Several clients from one computer: `for h in north south; do ssh -t $h sudo rino-update; done`
 
-## 4. Good to know
+## 4. Publish a new version
 
-- **Whoever can push a tag decides what your servers install next.** Turn on two-factor login for everybody with write access, and invite few.
-- GitHub runs the checks in `.github/workflows` after each upload, and makes a page with the packages for each tag. In a private repository this uses the free minutes of your account. To do without: **Settings, Actions, General, Disable actions**.
-- Never upload settings, tokens, keys, databases or recordings. `.gitignore` keeps them out, and `tools/github.sh` looks once more. If a secret was uploaded all the same, make a new one at once: the history keeps the old one.
-- **Making it public later:** nothing in the package is secret. It contains the five sample locations of the demo. Then no keys are needed, and one line installs from anywhere:
+1. The change is on the branch `main`, with the new number in `server/rino_server/__init__.py`, `receiver/rino_receiver/__init__.py`, README.md and CHANGELOG.md. Claude can upload it there, or you do, with `git push`.
+2. Wait until the checks under **Actions** are green.
+3. Open https://github.com/busysignal/RINO/releases/new, enter the version as a new tag, such as `v2.1.3`, with **Target: main**, and click **Publish release**.
 
-```
-curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- rino.example.org --name W2DQ
-curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
-```
+**Until step 3, no server or client takes the new version.** A published release never changes: a correction gets a new number. GitHub then adds the packages and their checksums to the release by itself.
+
+## 5. Make the repository public
+
+1. Look through the files and the history: everything becomes visible, for good. There are no passwords, tokens or addresses of servers in it, but the five sample locations of the demo, and pictures of them.
+2. The license is MIT: everybody may use, change and sell it.
+3. Under **Settings, Advanced Security**, turn on private vulnerability reporting and secret scanning.
+4. **Settings, General, Danger Zone, Change visibility.**
+5. Try both `curl` lines on fresh computers. Then remove the notes about the private repository from the guides.
+
+Computers that have a key go on working. `sudo rino-update --setup` changes them to the way without one; then delete their keys under **Settings, Deploy keys**.
+
+## 6. Good to know
+
+- **Whoever can publish a release decides what everybody installs next.** Turn on two-factor login for all with write access, and invite few.
+- GitHub runs the checks in `.github/workflows` after each upload. In a private repository this uses the free minutes of your account.
+- Never upload settings, tokens, keys, databases or recordings. `.gitignore` keeps them out. If a secret was uploaded all the same, make a new one at once: the history keeps the old one.

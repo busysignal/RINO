@@ -1,4 +1,5 @@
 """Signal processing: channel filter, FM discriminator and CTCSS measurement."""
+
 import numpy as np
 
 
@@ -18,9 +19,18 @@ class Decimator:
         self.hist = np.zeros(len(taps) - 1, dtype)
 
     def process(self, x):
+        # The end of the block before goes first, so that no gap appears between blocks.
+        """Filters a block, and keeps every decim-th sample.
+
+        Args:
+            x: The next samples. Their number must be a multiple of decim.
+
+        Returns:
+            The filtered samples at the lower rate.
+        """
         buf = np.concatenate((self.hist, x.astype(self.dtype, copy=False)))
-        self.hist = buf[len(buf) - (len(self.taps) - 1):]
-        win = np.lib.stride_tricks.sliding_window_view(buf, len(self.taps))[::self.decim]
+        self.hist = buf[len(buf) - (len(self.taps) - 1) :]
+        win = np.lib.stride_tricks.sliding_window_view(buf, len(self.taps))[:: self.decim]
         return win @ self.taps
 
 
@@ -60,10 +70,10 @@ def noise_density(x, rate, nfft=1024):
     """
     segs = min(len(x) // nfft, 12)
     w = np.hanning(nfft).astype(np.float32)
-    s = np.fft.fft(x[:segs * nfft].reshape(segs, nfft) * w, axis=1)
-    psd = np.fft.fftshift(np.mean(np.abs(s) ** 2, axis=0)) / (rate * np.sum(w ** 2))
+    s = np.fft.fft(x[: segs * nfft].reshape(segs, nfft) * w, axis=1)
+    psd = np.fft.fftshift(np.mean(np.abs(s) ** 2, axis=0)) / (rate * np.sum(w**2))
     edge, mid = nfft // 10, nfft // 2
-    keep = np.r_[psd[edge:mid - 3], psd[mid + 4:nfft - edge]]   # skip the DC spike
+    keep = np.r_[psd[edge : mid - 3], psd[mid + 4 : nfft - edge]]  # skip the DC spike
     return float(np.median(keep)) + 1e-20
 
 
@@ -88,15 +98,22 @@ class ToneMeter:
         self.reset()
 
     def reset(self):
+        """Forgets everything heard so far."""
         self.buf = np.zeros(0, np.float32)
         self.pending = np.zeros(0, np.float32)
 
     def process(self, fm):
+        """Takes in more demodulated audio.
+
+        Args:
+            fm: Frequency deviation in Hz, at the IQ rate.
+        """
         fm = np.concatenate((self.pending, fm))
+        # The filter needs whole multiples. What is left over waits for the next call.
         use = len(fm) - len(fm) % self.fir.decim
         self.pending = fm[use:]
         if use:
-            self.buf = np.concatenate((self.buf, self.fir.process(fm[:use])))[-self.n:]
+            self.buf = np.concatenate((self.buf, self.fir.process(fm[:use])))[-self.n :]
 
     def measure(self):
         """Returns (tone Hz, deviation Hz, purity 0..1), or None until the window is full."""
@@ -104,7 +121,7 @@ class ToneMeter:
             return None
         x = (self.buf - self.buf.mean()) * self.win
         mag = np.abs(np.fft.rfft(x, self.NFFT))
-        power = mag ** 2
+        power = mag**2
         k = self.band[np.argmax(power[self.band])]
         a, b, c = mag[k - 1], mag[k], mag[k + 1]
         denom = a - 2 * b + c

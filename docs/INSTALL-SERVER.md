@@ -14,24 +14,25 @@ One computer with Ubuntu 24.04 or 26.04: the website with the map, and the place
 
 ## 2. Install
 
-Choose one way. Both do the same.
-
-**A. From GitHub.** Copy the single file `rino-update.sh` from the package to this computer, and run it. The first time, it shows a key that you add to the repository, because that is private: [GITHUB.md](GITHUB.md), section 2.
-
 ```
-sudo bash rino-update.sh --install server rino.example.org --name W2DQ     # on the internet
-sudo bash rino-update.sh --install server --lab --name W2DQ                # in a lab, by IP address
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 ```
 
-It fetches the newest release and starts the installer. Later, `sudo rino-update` updates.
+It gets the newest release, and asks:
 
-**B. From the zip file.** Copy `RINO_DATE_vX.Y.Z_Server.zip`, or the whole package, to the server, and unpack it there:
+| Question | |
+|---|---|
+| **How will people reach this server?** | `1` in a lab, by IP address. `2` on the internet, by a domain name; it must exist in DNS already |
+| **Name** of the deployment | Such as `W2DQ` |
+| **Go on?** | After it has shown everything it will do |
+
+**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
+
+**Options** answer in advance. They go after `-s --`:
 
 ```
-sudo apt update && sudo apt install -y unzip
-sudo unzip -q -o ~/RINO_*_Server.zip -d /usr/local/src/RINO_server
-cd /usr/local/src/RINO_server/rino
-sudo bash install-server.sh rino.example.org --name W2DQ
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- rino.example.org --name W2DQ
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- --lab --name W2DQ
 ```
 
 | Option | |
@@ -41,6 +42,7 @@ sudo bash install-server.sh rino.example.org --name W2DQ
 | `--lab [ADDRESS ...]` | Test network without a domain name: [LAB.md](LAB.md) |
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
+| `--release v2.1.3` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -74,6 +76,6 @@ It shows no positions, addresses or names of users.
 
 | | |
 |---|---|
-| Update | `sudo rino-update` ([GITHUB.md](GITHUB.md)), or unpack the new zip file and run `sudo bash install-server.sh`. The name, address and settings stay |
-| Give the deployment another name | `sudo bash install-server.sh --name NEW`, or `name` under `[website]` in `/etc/rino/server.conf`, then `sudo systemctl restart rino-server` |
+| Update | `sudo rino-update` ([GITHUB.md](GITHUB.md)), or the same `curl` line again. The name, address and settings stay |
+| Give the deployment another name | `sudo rino-update server --name NEW`, or `name` under `[website]` in `/etc/rino/server.conf`, then `sudo systemctl restart rino-server` |
 | New name in the authenticator apps too | An app never changes an entry by itself. Remove the app of a user (`sudo rino-ctl user mfa-reset NAME`); they set it up again at the next login |

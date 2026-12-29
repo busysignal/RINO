@@ -63,7 +63,7 @@ token = PASTE-TOKEN-HERE
 
 # Only if the server uses a private (self-signed) certificate:
 # the path of that certificate on this computer. Otherwise leave it empty.
-# The installer fills it in for a test network:  sudo bash install.sh --lab SERVER-IP
+# The installer fills it in for a test network:  sudo rino-update client --lab SERVER-IP
 ca_file =
 
 

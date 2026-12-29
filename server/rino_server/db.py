@@ -3,6 +3,7 @@
 Every change to the tables only adds columns or tables, so the previous version can still
 open the database after a rollback (see VERSIONING.md).
 """
+
 import contextvars
 import hashlib
 import hmac
@@ -17,20 +18,26 @@ import time
 # The network address of whoever caused the present work. The web server sets it for each request,
 # so that every entry in the log has it without passing it through every function.
 ADDRESS = contextvars.ContextVar("address", default="")
-LOG_MIN_DAYS = 90           # entries of the log younger than this cannot be deleted, by nobody
+LOG_MIN_DAYS = 90  # entries of the log younger than this cannot be deleted, by nobody
 
 SCHEMA = """
+-- People who may log in. Passwords only as scrypt hashes, see hash_password().
 CREATE TABLE IF NOT EXISTS users(
   name TEXT PRIMARY KEY COLLATE NOCASE, password TEXT NOT NULL, created REAL NOT NULL,
   role TEXT NOT NULL DEFAULT 'readonly', email TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
   mfa_secret TEXT, mfa_pending TEXT, mfa_step INTEGER NOT NULL DEFAULT 0, last_login REAL);
+-- Logins. Here and below, token is the SHA-256 of the secret, never the secret.
 CREATE TABLE IF NOT EXISTS sessions(
   token TEXT PRIMARY KEY, user TEXT NOT NULL COLLATE NOCASE, expires REAL NOT NULL,
   stage TEXT NOT NULL DEFAULT 'full');
+-- Links for choosing a password. Each works once.
 CREATE TABLE IF NOT EXISTS resets(
   token TEXT PRIMARY KEY, user TEXT NOT NULL COLLATE NOCASE, expires REAL NOT NULL);
+-- Recovery codes of authenticator apps, as hashes.
 CREATE TABLE IF NOT EXISTS recovery(user TEXT NOT NULL COLLATE NOCASE, code TEXT NOT NULL);
+-- What Super Admins changed on the website. It counts before server.conf.
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Sites with their last heartbeat.
 CREATE TABLE IF NOT EXISTS receivers(
   site_id TEXT PRIMARY KEY, token TEXT NOT NULL, created REAL NOT NULL, name TEXT,
   lat REAL, lon REAL, last_seen REAL, clock_error REAL, version TEXT, sdrs TEXT);
@@ -40,6 +47,7 @@ CREATE TABLE IF NOT EXISTS transmissions(
   active INTEGER NOT NULL, flagged INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
   edited_by TEXT);
 CREATE INDEX IF NOT EXISTS tx_start ON transmissions(start);
+-- What one site heard of a transmission.
 CREATE TABLE IF NOT EXISTS receptions(
   id TEXT PRIMARY KEY, tx_id INTEGER NOT NULL REFERENCES transmissions(id) ON DELETE CASCADE,
   site_id TEXT NOT NULL, site_name TEXT, lat REAL, lon REAL, sdr TEXT, active INTEGER NOT NULL,
@@ -61,11 +69,14 @@ CREATE TABLE IF NOT EXISTS audit(
 CREATE TABLE IF NOT EXISTS conflicts(
   id INTEGER PRIMARY KEY, reception_id TEXT NOT NULL, site_id TEXT NOT NULL,
   received REAL NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
+-- Tokens of the sites. During a change two can work at the same time.
 CREATE TABLE IF NOT EXISTS receiver_tokens(
   token TEXT PRIMARY KEY, site_id TEXT NOT NULL, created REAL NOT NULL, expires REAL,
   revoked INTEGER NOT NULL DEFAULT 0);
+-- Attempts to log in, for the limits.
 CREATE TABLE IF NOT EXISTS throttle(key TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS throttle_key ON throttle(key, at);
+-- Addresses from which a user has logged in before.
 CREATE TABLE IF NOT EXISTS known_clients(
   user TEXT NOT NULL COLLATE NOCASE, client TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY(user, client));
@@ -117,8 +128,10 @@ COLUMNS = (
     ("receptions", "snr_avg_db", "REAL"),
     ("users", "role", "TEXT NOT NULL DEFAULT 'readonly'"),
     ("users", "email", "TEXT NOT NULL DEFAULT '' COLLATE NOCASE"),
-    ("users", "mfa_secret", "TEXT"), ("users", "mfa_pending", "TEXT"),
-    ("users", "mfa_step", "INTEGER NOT NULL DEFAULT 0"), ("users", "last_login", "REAL"),
+    ("users", "mfa_secret", "TEXT"),
+    ("users", "mfa_pending", "TEXT"),
+    ("users", "mfa_step", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "last_login", "REAL"),
     ("sessions", "stage", "TEXT NOT NULL DEFAULT 'full'"),
     # 1.8
     ("users", "disabled", "INTEGER NOT NULL DEFAULT 0"),
@@ -126,45 +139,68 @@ COLUMNS = (
     # name, lat and lon are what the receiver reports; appr_* is what an administrator approved.
     ("receivers", "status", "TEXT NOT NULL DEFAULT 'pending'"),
     ("receivers", "reason", "TEXT NOT NULL DEFAULT ''"),
-    ("receivers", "appr_lat", "REAL"), ("receivers", "appr_lon", "REAL"),
-    ("receivers", "appr_name", "TEXT"), ("receivers", "health", "TEXT"),
+    ("receivers", "appr_lat", "REAL"),
+    ("receivers", "appr_lon", "REAL"),
+    ("receivers", "appr_name", "TEXT"),
+    ("receivers", "health", "TEXT"),
     ("receptions", "received", "REAL"),
     ("receptions", "trusted", "INTEGER NOT NULL DEFAULT 1"),
     ("receptions", "trust_reason", "TEXT NOT NULL DEFAULT ''"),
-    ("receptions", "reported_lat", "REAL"), ("receptions", "reported_lon", "REAL"),
-    ("receptions", "clock_synced", "INTEGER"), ("receptions", "clock_error_ms", "REAL"),
+    ("receptions", "reported_lat", "REAL"),
+    ("receptions", "reported_lon", "REAL"),
+    ("receptions", "clock_synced", "INTEGER"),
+    ("receptions", "clock_error_ms", "REAL"),
     ("receptions", "time_ok", "INTEGER NOT NULL DEFAULT 1"),
     ("receptions", "time_reason", "TEXT NOT NULL DEFAULT ''"),
     ("receptions", "lost_ms", "REAL NOT NULL DEFAULT 0"),
     ("receptions", "incomplete", "INTEGER NOT NULL DEFAULT 0"),
-    ("receptions", "iq_samples", "INTEGER"), ("receptions", "iq_sha256", "TEXT"),
+    ("receptions", "iq_samples", "INTEGER"),
+    ("receptions", "iq_sha256", "TEXT"),
     # '', 'committing', 'stored', 'deleted' (by retention) or 'missing' (file lost)
     ("receptions", "iq_state", "TEXT NOT NULL DEFAULT ''"),
     # 2.0. The log is a chain: each entry's hash covers the entry and the hash before it.
-    ("audit", "ip", "TEXT NOT NULL DEFAULT ''"), ("audit", "prev", "TEXT NOT NULL DEFAULT ''"),
+    ("audit", "ip", "TEXT NOT NULL DEFAULT ''"),
+    ("audit", "prev", "TEXT NOT NULL DEFAULT ''"),
     ("audit", "hash", "TEXT NOT NULL DEFAULT ''"),
-    ("sessions", "created", "REAL"), ("sessions", "ip", "TEXT NOT NULL DEFAULT ''"),
+    ("sessions", "created", "REAL"),
+    ("sessions", "ip", "TEXT NOT NULL DEFAULT ''"),
     ("users", "last_ip", "TEXT NOT NULL DEFAULT ''"),
-    ("receivers", "online", "INTEGER NOT NULL DEFAULT 0"), ("receivers", "last_ip", "TEXT NOT NULL DEFAULT ''"),
+    ("receivers", "online", "INTEGER NOT NULL DEFAULT 0"),
+    ("receivers", "last_ip", "TEXT NOT NULL DEFAULT ''"),
     ("receivers", "boot_id", "TEXT NOT NULL DEFAULT ''"),
-    ("receivers", "booted", "REAL"), ("receivers", "started", "REAL"),
+    ("receivers", "booted", "REAL"),
+    ("receivers", "started", "REAL"),
     # remote_ok: NULL = before 2.0 or never connected, 0 = the site refuses, 1 = allowed.
-    ("receivers", "remote_ok", "INTEGER"), ("receivers", "config_rev", "INTEGER"),
+    ("receivers", "remote_ok", "INTEGER"),
+    ("receivers", "config_rev", "INTEGER"),
     ("receivers", "running", "TEXT"),
 )
 
 
 def connect(path, timeout=10, read_only=False):
+    """Opens the database. The first time it is made, later it is brought up to date.
+
+    Args:
+        path: Path of the file.
+        timeout: Seconds to wait for another writer.
+        read_only: Refuse every change on this connection.
+
+    Returns:
+        The connection.
+    """
     new = not os.path.exists(path)
     db = sqlite3.connect(path, timeout=timeout, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     if read_only:
         db.execute("PRAGMA query_only=ON")
         return db
+    # Nobody but the service may read it.
     if new:
         os.chmod(path, 0o600)
-    db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
-                     + SCHEMA)
+    db.executescript(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;" + SCHEMA
+    )
+    # All changes for a new version happen together, or none.
     db.execute("BEGIN IMMEDIATE")
     try:
         _migrate(db)
@@ -176,22 +212,38 @@ def connect(path, timeout=10, read_only=False):
 
 
 def _migrate(db):
+    # Columns that are missing.
+    """Changes the tables of earlier versions into those of this one.
+
+    Args:
+        db: Open database connection.
+    """
     added = set()
     for table, column, kind in COLUMNS:
         if column not in [c["name"] for c in db.execute(f"PRAGMA table_info({table})")]:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             added.add((table, column))
+    # The log gets its chain, and the triggers that forbid changes.
     seal_log(db)
     for statement in LOG_TRIGGERS.split("END;"):
         if statement.strip():
             db.execute(statement + "END;")
+    # Before 1.8 every position counted as approved.
     if ("receivers", "status") in added:
         # Sites that already worked keep working: their present position becomes the approved one.
         for site in db.execute("SELECT * FROM receivers WHERE lat IS NOT NULL").fetchall():
-            db.execute("""UPDATE receivers SET status='approved', appr_lat=lat, appr_lon=lon,
-                appr_name=name WHERE site_id=?""", (site["site_id"],))
-            audit(db, "upgrade", "position approved", site["site_id"],
-                  f"{site['lat']:.6f}, {site['lon']:.6f}, taken over from the previous version")
+            db.execute(
+                """UPDATE receivers SET status='approved', appr_lat=lat, appr_lon=lon,
+                appr_name=name WHERE site_id=?""",
+                (site["site_id"],),
+            )
+            audit(
+                db,
+                "upgrade",
+                "position approved",
+                site["site_id"],
+                f"{site['lat']:.6f}, {site['lon']:.6f}, taken over from the previous version",
+            )
     # Rows written by an earlier version, before an upgrade or after a rollback.
     db.execute("UPDATE receptions SET iq_state='stored' WHERE iq_bytes>0 AND iq_state=''")
     db.execute("UPDATE receptions SET received=updated WHERE received IS NULL")
@@ -209,6 +261,15 @@ LOG_FIELDS = ("id", "time", "actor", "ip", "action", "subject", "detail")
 
 
 def _link(prev, row):
+    """Computes the hash of a log entry, which covers the one before.
+
+    Args:
+        prev: Hash of the entry before.
+        row: The entry.
+
+    Returns:
+        64 hex digits.
+    """
     text = json.dumps([row[k] for k in LOG_FIELDS], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256((prev + text).encode()).hexdigest()
 
@@ -217,41 +278,65 @@ def audit(db, actor, action, subject, detail="", ip=None):
     """Adds an entry to the log, and the same line to the system's journal as a second copy."""
     prev = db.execute("SELECT hash FROM audit WHERE hash<>'' ORDER BY id DESC LIMIT 1").fetchone()
     last = db.execute("SELECT COALESCE(MAX(id), 0) FROM audit").fetchone()[0]
-    row = {"id": last + 1, "time": round(time.time(), 3), "actor": actor, "ip": ADDRESS.get() if ip is None else ip,
-           "action": action, "subject": subject, "detail": detail}
+    row = {
+        "id": last + 1,
+        "time": round(time.time(), 3),
+        "actor": actor,
+        "ip": ADDRESS.get() if ip is None else ip,
+        "action": action,
+        "subject": subject,
+        "detail": detail,
+    }
     prev = prev["hash"] if prev else ""
     row.update(prev=prev, hash=_link(prev, row))
-    db.execute(f"INSERT INTO audit({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values()))
+    db.execute(
+        f"INSERT INTO audit({','.join(row)}) VALUES({','.join('?' * len(row))})",
+        tuple(row.values()),
+    )
     logging.getLogger("audit").info("%s", json.dumps(row, ensure_ascii=False))
 
 
 def seal_log(db):
-    """Takes entries of an earlier version into the chain. It then says so in an entry of its own."""
+    """Takes entries of an earlier version into the chain.
+
+    It then says so in an entry of its own.
+    """
     rows = db.execute("SELECT * FROM audit WHERE hash='' ORDER BY id").fetchall()
     if not rows:
         return
     prev = db.execute("SELECT hash FROM audit WHERE hash<>'' ORDER BY id DESC LIMIT 1").fetchone()
     prev = prev["hash"] if prev else ""
-    # Entries that an earlier version added after a rollback have higher numbers than the chain's end.
+    # Entries that an earlier version added after a rollback have higher numbers than the chain's
+    # end.
     for r in rows:
         link = _link(prev, r)
         db.execute("UPDATE audit SET prev=?, hash=? WHERE id=?", (prev, link, r["id"]))
         prev = link
-    audit(db, "upgrade", "log sealed", "log",
-          f"{len(rows)} entries of an earlier version, up to number {rows[-1]['id']}")
+    audit(
+        db,
+        "upgrade",
+        "log sealed",
+        "log",
+        f"{len(rows)} entries of an earlier version, up to number {rows[-1]['id']}",
+    )
 
 
 def verify_log(db):
     """Goes through the whole chain. Returns (number of entries, what is wrong or None)."""
     prev = n = 0
-    anchors = {r["detail"].rsplit(" ", 1)[-1] for r in db.execute(
-        "SELECT detail FROM audit WHERE action='log shortened'")}
+    anchors = {
+        r["detail"].rsplit(" ", 1)[-1]
+        for r in db.execute("SELECT detail FROM audit WHERE action='log shortened'")
+    }
     for r in db.execute("SELECT * FROM audit ORDER BY id"):
         if n == 0:
             if r["prev"] and r["prev"] not in anchors:
                 return n, f"entries before number {r['id']} are missing"
         elif r["prev"] != prev["hash"] or r["id"] != prev["id"] + 1:
-            return n, f"an entry between number {prev['id']} and {r['id']} is missing or was replaced"
+            return (
+                n,
+                f"an entry between number {prev['id']} and {r['id']} is missing or was replaced",
+            )
         if _link(r["prev"], r) != r["hash"]:
             return n, f"entry number {r['id']} was altered"
         prev, n = r, n + 1
@@ -259,20 +344,47 @@ def verify_log(db):
 
 
 def shorten_log(db, days):
-    """Removes entries whose time is over. The hash of the last one is noted, so the chain stays provable."""
-    old = db.execute("SELECT id, hash FROM audit WHERE time<? ORDER BY id DESC LIMIT 1",
-                     (time.time() - max(days, LOG_MIN_DAYS) * 86400,)).fetchone()
+    """Removes entries whose time is over.
+
+    The hash of the last one is noted, so the chain stays provable.
+    """
+    old = db.execute(
+        "SELECT id, hash FROM audit WHERE time<? ORDER BY id DESC LIMIT 1",
+        (time.time() - max(days, LOG_MIN_DAYS) * 86400,),
+    ).fetchone()
     if old:
-        audit(db, "server", "log shortened", "log",
-              f"entries up to number {old['id']} are older than {days:g} days. Hash of the last one: {old['hash']}")
+        audit(
+            db,
+            "server",
+            "log shortened",
+            "log",
+            f"entries up to number {old['id']} are older than {days:g} days. Hash of the last one: {old['hash']}",
+        )
         db.execute("DELETE FROM audit WHERE id<=?", (old["id"],))
 
 
 def _scrypt(password, salt):
+    """Computes scrypt with the settings of this program.
+
+    Args:
+        password: The password as typed.
+        salt: 16 random bytes.
+
+    Returns:
+        64 bytes.
+    """
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=2**26)
 
 
 def hash_password(password):
+    """Hashes a password with a salt of its own. Slow on purpose.
+
+    Args:
+        password: The password as typed.
+
+    Returns:
+        Salt and hash, as text for the database.
+    """
     salt = secrets.token_bytes(16)
     return salt.hex() + "$" + _scrypt(password, salt).hex()
 
@@ -281,16 +393,42 @@ DUMMY = "00" * 16 + "$" + "00" * 64
 
 
 def check_password(password, stored):
+    """Compares a password with its hash. Takes the same time whether it fits or not.
+
+    Args:
+        password: The password as typed.
+        stored: What hash_password() returned.
+
+    Returns:
+        True or False.
+    """
     salt, want = stored.split("$")
     return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt)), bytes.fromhex(want))
 
 
 def add_user(db, name, hashed, role, email=""):
-    db.execute("INSERT INTO users(name,password,created,role,email) VALUES(?,?,?,?,?)",
-               (name, hashed, time.time(), role, email))
+    """Adds a user.
+
+    Args:
+        db: Open database connection.
+        name: Name for the login.
+        hashed: The password from hash_password().
+        role: admin, superuser or readonly.
+        email: For password resets, or nothing.
+    """
+    db.execute(
+        "INSERT INTO users(name,password,created,role,email) VALUES(?,?,?,?,?)",
+        (name, hashed, time.time(), role, email),
+    )
 
 
 def remove_user(db, name):
+    """Removes a user, with sessions, reset links and recovery codes.
+
+    Args:
+        db: Open database connection.
+        name: Name of the user.
+    """
     db.execute("DELETE FROM users WHERE name=?", (name,))
     for table in ("sessions", "resets", "recovery", "known_clients"):
         db.execute(f"DELETE FROM {table} WHERE user=?", (name,))
@@ -303,15 +441,31 @@ def hash_token(token):
 
 # ---- receivers: identity and trust ----
 
+
 def receiver_token_ok(db, site_id, token):
-    row = db.execute("""SELECT 1 FROM receiver_tokens t JOIN receivers r ON r.site_id=t.site_id
+    """Checks a client's token.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        token: What the client sent.
+
+    Returns:
+        True or False.
+    """
+    row = db.execute(
+        """SELECT 1 FROM receiver_tokens t JOIN receivers r ON r.site_id=t.site_id
         WHERE t.token=? AND t.site_id=? AND t.revoked=0 AND (t.expires IS NULL OR t.expires>?)""",
-                     (hash_token(token), site_id, time.time())).fetchone()
+        (hash_token(token), site_id, time.time()),
+    ).fetchone()
     return bool(row)
 
 
 def new_receiver_token(db, site_id, actor, overlap_s=0, expires=None):
-    """Makes a token. The present ones keep working for overlap_s, so that a site can change over."""
+    """Makes a token.
+
+    The present ones keep working for overlap_s, so that a site can change over.
+    """
     token = secrets.token_urlsafe(32)
     set_receiver_token(db, site_id, actor, hash_token(token), overlap_s, expires)
     return token
@@ -321,37 +475,77 @@ def set_receiver_token(db, site_id, actor, token_hash, overlap_s=0, expires=None
     """2.1: the same with a token that the client has made. Only its hash is known here."""
     now = time.time()
     if overlap_s > 0:
-        db.execute("""UPDATE receiver_tokens SET expires=MIN(COALESCE(expires, ?), ?)
-            WHERE site_id=? AND revoked=0""", (now + overlap_s, now + overlap_s, site_id))
+        db.execute(
+            """UPDATE receiver_tokens SET expires=MIN(COALESCE(expires, ?), ?)
+            WHERE site_id=? AND revoked=0""",
+            (now + overlap_s, now + overlap_s, site_id),
+        )
     else:
         db.execute("UPDATE receiver_tokens SET revoked=1 WHERE site_id=?", (site_id,))
-    db.execute("INSERT INTO receiver_tokens(token,site_id,created,expires) VALUES(?,?,?,?)",
-               (token_hash, site_id, now, expires))
+    db.execute(
+        "INSERT INTO receiver_tokens(token,site_id,created,expires) VALUES(?,?,?,?)",
+        (token_hash, site_id, now, expires),
+    )
     db.execute("UPDATE receivers SET token=? WHERE site_id=?", (token_hash, site_id))
-    audit(db, actor, "token created", site_id,
-          f"old tokens {'valid for %g more hours' % (overlap_s / 3600) if overlap_s else 'revoked'}"
-          + (f", ends {time.strftime('%Y-%m-%d', time.gmtime(expires))}" if expires else ""))
+    audit(
+        db,
+        actor,
+        "token created",
+        site_id,
+        f"old tokens {'valid for %g more hours' % (overlap_s / 3600) if overlap_s else 'revoked'}"
+        + (f", ends {time.strftime('%Y-%m-%d', time.gmtime(expires))}" if expires else ""),
+    )
 
 
 def revoke_receiver(db, site_id, actor):
+    """Ends all tokens of a site at once.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+    """
     db.execute("UPDATE receiver_tokens SET revoked=1 WHERE site_id=?", (site_id,))
-    db.execute("UPDATE receivers SET token=? WHERE site_id=?",
-               ("revoked-" + secrets.token_hex(8), site_id))
+    db.execute(
+        "UPDATE receivers SET token=? WHERE site_id=?",
+        ("revoked-" + secrets.token_hex(8), site_id),
+    )
     audit(db, actor, "all tokens revoked", site_id)
 
 
 def add_receiver(db, site_id, actor, position=None, name=""):
-    db.execute("INSERT INTO receivers(site_id,token,created) VALUES(?,?,?)",
-               (site_id, "new-" + secrets.token_hex(8), time.time()))
+    """Adds a site, still without a token.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+        position: (latitude, longitude) if it was surveyed, or None.
+        name: Name on the map.
+    """
+    db.execute(
+        "INSERT INTO receivers(site_id,token,created) VALUES(?,?,?)",
+        (site_id, "new-" + secrets.token_hex(8), time.time()),
+    )
     audit(db, actor, "receiver added", site_id)
     if position:
         approve_receiver(db, site_id, actor, position, name)
 
 
 def remove_receiver(db, site_id, actor):
+    """Removes a site. What it reported stays.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+    """
     # A new computer that later gets the same ID must not receive the old one's settings.
-    db.execute("""UPDATE config_revisions SET state='superseded', state_at=? WHERE site_id=?
-        AND state NOT IN ('cancelled','superseded')""", (time.time(), site_id))
+    db.execute(
+        """UPDATE config_revisions SET state='superseded', state_at=? WHERE site_id=?
+        AND state NOT IN ('cancelled','superseded')""",
+        (time.time(), site_id),
+    )
     for table in ("receivers", "receiver_tokens"):
         db.execute(f"DELETE FROM {table} WHERE site_id=?", (site_id,))
     audit(db, actor, "receiver removed", site_id)
@@ -363,18 +557,39 @@ def approve_receiver(db, site_id, actor, position=None, name=None):
     lat, lon = position or (r["lat"], r["lon"])
     if lat is None:
         raise ValueError("this receiver has not reported a position yet")
-    db.execute("""UPDATE receivers SET status='approved', reason='', appr_lat=?, appr_lon=?,
-        appr_name=? WHERE site_id=?""", (lat, lon, name or r["name"], site_id))
+    db.execute(
+        """UPDATE receivers SET status='approved', reason='', appr_lat=?, appr_lon=?,
+        appr_name=? WHERE site_id=?""",
+        (lat, lon, name or r["name"], site_id),
+    )
     before = "none" if r["appr_lat"] is None else f"{r['appr_lat']:.6f}, {r['appr_lon']:.6f}"
     audit(db, actor, "position approved", site_id, f"{lat:.6f}, {lon:.6f} (before: {before})")
 
 
 def quarantine_receiver(db, site_id, actor, reason):
-    db.execute("UPDATE receivers SET status='quarantined', reason=? WHERE site_id=?", (reason, site_id))
+    """Stops trusting a site. Its reports are still stored, but count for nothing.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+        reason: Why, for those who look at it later.
+    """
+    db.execute(
+        "UPDATE receivers SET status='quarantined', reason=? WHERE site_id=?", (reason, site_id)
+    )
     audit(db, actor, "quarantined", site_id, reason)
 
 
 def distance_m(lat, lon, lat0, lon0):
+    """Returns the distance of two points in meters.
+
+    Args:
+        lat: Latitude of the first.
+        lon: Longitude of the first.
+        lat0: Latitude of the second.
+        lon0: Longitude of the second.
+    """
     kx = math.cos(math.radians((lat + lat0) / 2))
     return 6371000 * math.radians(1) * math.hypot((lon - lon0) * kx, lat - lat0)
 
@@ -390,27 +605,68 @@ def save_heartbeat(db, site_id, h, tolerance_m):
         else:
             new = "approved", ""
         if new[0] != status:
-            audit(db, "receiver", "position mismatch" if new[0] == "moved" else "position matches again",
-                  site_id, f"reported {h['lat']:.6f}, {h['lon']:.6f}")
+            audit(
+                db,
+                "receiver",
+                "position mismatch" if new[0] == "moved" else "position matches again",
+                site_id,
+                f"reported {h['lat']:.6f}, {h['lon']:.6f}",
+            )
         status, reason = new
-    db.execute("""UPDATE receivers SET name=?,lat=?,lon=?,last_seen=?,clock_error=?,version=?,sdrs=?,
+    db.execute(
+        """UPDATE receivers SET name=?,lat=?,lon=?,last_seen=?,clock_error=?,version=?,sdrs=?,
         health=?,status=?,reason=? WHERE site_id=?""",
-               (h["name"], h["lat"], h["lon"], h["received"], h["clock_error"], h["version"],
-                json.dumps(h["sdrs"]), json.dumps(h["health"]), status, reason, site_id))
+        (
+            h["name"],
+            h["lat"],
+            h["lon"],
+            h["received"],
+            h["clock_error"],
+            h["version"],
+            json.dumps(h["sdrs"]),
+            json.dumps(h["health"]),
+            status,
+            reason,
+            site_id,
+        ),
+    )
     return confirm_listener(db, site_id)
 
 
 def receivers(db):
+    """Lists all sites, as the website may show them.
+
+    Args:
+        db: Open database connection.
+
+    Returns:
+        Dictionaries without tokens and addresses.
+    """
     out = []
     for r in db.execute("SELECT * FROM receivers ORDER BY site_id"):
         r = dict(r)
-        # Not for everybody who sees the map: the Devices page has these, for those who may see them.
-        for k in ("token", "last_ip", "boot_id", "booted", "started", "running", "remote_ok", "config_rev"):
+        # Not for everybody who sees the map: the Devices page has these, for those who may see
+        # them.
+        for k in (
+            "token",
+            "last_ip",
+            "boot_id",
+            "booted",
+            "started",
+            "running",
+            "remote_ok",
+            "config_rev",
+        ):
             del r[k]
         r["sdrs"], r["health"] = json.loads(r["sdrs"] or "[]"), json.loads(r["health"] or "{}")
         r["reported"] = {"name": r["name"], "lat": r["lat"], "lon": r["lon"]}
+        # The map shows the approved position, whatever the site says now.
         if r["appr_lat"] is not None:
-            r["name"], r["lat"], r["lon"] = r["appr_name"] or r["name"], r["appr_lat"], r["appr_lon"]
+            r["name"], r["lat"], r["lon"] = (
+                r["appr_name"] or r["name"],
+                r["appr_lat"],
+                r["appr_lon"],
+            )
         for k in ("appr_name", "appr_lat", "appr_lon"):
             del r[k]
         out.append(r)
@@ -420,8 +676,21 @@ def receivers(db):
 # ---- observations ----
 
 # What makes up a finished observation. Once stored, none of it changes any more.
-FINAL = ("sdr", "start", "end", "duration", "ctcss_expected", "ctcss_measured", "ctcss_ok",
-         "snr_db", "snr_max_db", "snr_avg_db", "rssi_dbfs", "offset_hz", "iq_rate")
+FINAL = (
+    "sdr",
+    "start",
+    "end",
+    "duration",
+    "ctcss_expected",
+    "ctcss_measured",
+    "ctcss_ok",
+    "snr_db",
+    "snr_max_db",
+    "snr_avg_db",
+    "rssi_dbfs",
+    "offset_hz",
+    "iq_rate",
+)
 # Added in 1.8. Rows of earlier versions hold nothing here to compare with.
 FINAL_NEW = ("iq_samples", "lost_ms", "incomplete", "clock_synced", "clock_error_ms")
 CLOCK_LIMIT_S = 2.0
@@ -437,7 +706,11 @@ def time_problem(r, now, site_clock_error):
         return "the receiver's clock may be off by more than 2 seconds"
     if r["start"] > now + CLOCK_LIMIT_S:
         return "the start time was in the future when the report arrived"
-    if r["state"] == "start" and site_clock_error is not None and abs(site_clock_error) > CLOCK_LIMIT_S:
+    if (
+        r["state"] == "start"
+        and site_clock_error is not None
+        and abs(site_clock_error) > CLOCK_LIMIT_S
+    ):
         return f"the receiver's clock differed from the server's by {abs(site_clock_error):.0f} seconds"
     return ""
 
@@ -450,17 +723,30 @@ def save_reception(db, site_id, r, window):
     that contradicts a finished one: that is kept in `conflicts`, and changes nothing.
     """
     now = time.time()
-    r = {"lost_ms": 0, "incomplete": False, "iq_samples": None, "clock_synced": None,
-         "clock_error_ms": None, "clock_jump": False, **r}
-    old = db.execute("""SELECT r.*, t.frequency FROM receptions r JOIN transmissions t ON t.id=r.tx_id
-        WHERE r.id=?""", (r["id"],)).fetchone()
+    r = {
+        "lost_ms": 0,
+        "incomplete": False,
+        "iq_samples": None,
+        "clock_synced": None,
+        "clock_error_ms": None,
+        "clock_jump": False,
+        **r,
+    }
+    old = db.execute(
+        """SELECT r.*, t.frequency FROM receptions r JOIN transmissions t ON t.id=r.tx_id
+        WHERE r.id=?""",
+        (r["id"],),
+    ).fetchone()
     ended = r["state"] == "end"
     if old and (old["end"] is not None or old["incomplete"]):
         if not ended:
             return "late", old["tx_id"]
         new_known = old["iq_samples"] is not None
-        differs = [k for k in ("frequency", *FINAL, *(FINAL_NEW if new_known else ()))
-                   if (old[k] or 0) != (r[k] or 0)]
+        differs = [
+            k
+            for k in ("frequency", *FINAL, *(FINAL_NEW if new_known else ()))
+            if (old[k] or 0) != (r[k] or 0)
+        ]
         if not differs:
             return "same", old["tx_id"]
         add_conflict(db, r["id"], site_id, "report", {**r, "differs": differs})
@@ -469,80 +755,165 @@ def save_reception(db, site_id, r, window):
     problem = time_problem(r, now, site["clock_error"]) or (old["time_reason"] if old else "")
     # A report that waited out an internet outage must not light up the map as live.
     active = not ended and now - r["start"] - (r["duration"] or 0) < 30
-    vals = {"active": int(active), "updated": now, "start": r["start"], "end": r["end"] if ended else None,
-            **{k: r[k] for k in ("duration", "ctcss_expected", "ctcss_measured", "snr_db", "snr_max_db",
-                                 "rssi_dbfs", "offset_hz", "iq_rate", "snr_avg_db", "iq_samples",
-                                 "clock_error_ms", "lost_ms")},
-            "ctcss_ok": int(bool(r["ctcss_ok"])), "incomplete": int(bool(r["incomplete"])),
-            "clock_synced": None if r["clock_synced"] is None else int(r["clock_synced"]),
-            "time_ok": int(not problem), "time_reason": problem}
+    vals = {
+        "active": int(active),
+        "updated": now,
+        "start": r["start"],
+        "end": r["end"] if ended else None,
+        **{
+            k: r[k]
+            for k in (
+                "duration",
+                "ctcss_expected",
+                "ctcss_measured",
+                "snr_db",
+                "snr_max_db",
+                "rssi_dbfs",
+                "offset_hz",
+                "iq_rate",
+                "snr_avg_db",
+                "iq_samples",
+                "clock_error_ms",
+                "lost_ms",
+            )
+        },
+        "ctcss_ok": int(bool(r["ctcss_ok"])),
+        "incomplete": int(bool(r["incomplete"])),
+        "clock_synced": None if r["clock_synced"] is None else int(r["clock_synced"]),
+        "time_ok": int(not problem),
+        "time_reason": problem,
+    }
     if old:
         tx = old["tx_id"]
-        db.execute(f"UPDATE receptions SET {','.join(k + '=?' for k in vals)} WHERE id=?",
-                   (*vals.values(), r["id"]))
+        db.execute(
+            f"UPDATE receptions SET {','.join(k + '=?' for k in vals)} WHERE id=?",
+            (*vals.values(), r["id"]),
+        )
     else:
         tx = None if problem else _find_transmission(db, r, site_id, window)
         if tx is None:
-            tx = db.execute("INSERT INTO transmissions(frequency,start,active) VALUES(?,?,1)",
-                            (r["frequency"], r["start"])).lastrowid
+            tx = db.execute(
+                "INSERT INTO transmissions(frequency,start,active) VALUES(?,?,1)",
+                (r["frequency"], r["start"]),
+            ).lastrowid
             if not problem:
                 _add_listeners(db, tx, r, now)
         approved = site["appr_lat"] is not None
-        vals.update(id=r["id"], tx_id=tx, site_id=site_id, sdr=r["sdr"], received=now,
-                    site_name=approved and site["appr_name"] or site["name"],
-                    lat=site["appr_lat"] if approved else site["lat"],
-                    lon=site["appr_lon"] if approved else site["lon"],
-                    reported_lat=site["lat"], reported_lon=site["lon"],
-                    trusted=int(site["status"] == "approved"),
-                    trust_reason={"approved": "", "pending": "the site's position is not approved yet"}
-                    .get(site["status"], site["reason"] or site["status"]))
-        db.execute(f"INSERT INTO receptions({','.join(vals)}) VALUES({','.join('?' * len(vals))})",
-                   tuple(vals.values()))
+        vals.update(
+            id=r["id"],
+            tx_id=tx,
+            site_id=site_id,
+            sdr=r["sdr"],
+            received=now,
+            site_name=approved and site["appr_name"] or site["name"],
+            lat=site["appr_lat"] if approved else site["lat"],
+            lon=site["appr_lon"] if approved else site["lon"],
+            reported_lat=site["lat"],
+            reported_lon=site["lon"],
+            trusted=int(site["status"] == "approved"),
+            trust_reason={
+                "approved": "",
+                "pending": "the site's position is not approved yet",
+            }.get(site["status"], site["reason"] or site["status"]),
+        )
+        db.execute(
+            f"INSERT INTO receptions({','.join(vals)}) VALUES({','.join('?' * len(vals))})",
+            tuple(vals.values()),
+        )
     refresh_transmission(db, tx)
     return "saved", tx
 
 
 def add_conflict(db, rx_id, site_id, kind, body):
-    if db.execute("SELECT COUNT(*) FROM conflicts WHERE reception_id=?", (rx_id,)).fetchone()[0] < 20:
-        db.execute("INSERT INTO conflicts(reception_id,site_id,received,kind,body) VALUES(?,?,?,?,?)",
-                   (rx_id, site_id, time.time(), kind, json.dumps(body)))
+    """Keeps a report that contradicts a finished one. At most 20 for each reception.
+
+    Args:
+        db: Open database connection.
+        rx_id: ID of the reception.
+        site_id: Site ID of the receiver.
+        kind: What differs, such as "iq".
+        body: The report.
+    """
+    if (
+        db.execute("SELECT COUNT(*) FROM conflicts WHERE reception_id=?", (rx_id,)).fetchone()[0]
+        < 20
+    ):
+        db.execute(
+            "INSERT INTO conflicts(reception_id,site_id,received,kind,body) VALUES(?,?,?,?,?)",
+            (rx_id, site_id, time.time(), kind, json.dumps(body)),
+        )
 
 
 def _add_listeners(db, tx, r, now):
-    """Notes which trusted sites were listening for this signal. Skipped for reports that come late."""
+    """Notes which trusted sites were listening for this signal.
+
+    Skipped for reports that come late.
+    """
     if now - r["start"] > 60:
         return
-    for site in db.execute("SELECT * FROM receivers WHERE status='approved' AND last_seen>?",
-                           (now - 45,)).fetchall():
-        squelch = [c.get("squelch_db") or 8.0 for s in json.loads(site["sdrs"] or "[]") if s["ok"]
-                   for c in s["channels"] if c["frequency"] == r["frequency"]
-                   and abs(c["ctcss"] - (r["ctcss_expected"] or c["ctcss"])) < 1]
+    for site in db.execute(
+        "SELECT * FROM receivers WHERE status='approved' AND last_seen>?", (now - 45,)
+    ).fetchall():
+        squelch = [
+            c.get("squelch_db") or 8.0
+            for s in json.loads(site["sdrs"] or "[]")
+            if s["ok"]
+            for c in s["channels"]
+            if c["frequency"] == r["frequency"]
+            and abs(c["ctcss"] - (r["ctcss_expected"] or c["ctcss"])) < 1
+        ]
         if squelch:
-            db.execute("""INSERT OR IGNORE INTO listeners(tx_id,site_id,lat,lon,squelch_db)
-                VALUES(?,?,?,?,?)""", (tx, site["site_id"], site["appr_lat"], site["appr_lon"], min(squelch)))
+            db.execute(
+                """INSERT OR IGNORE INTO listeners(tx_id,site_id,lat,lon,squelch_db)
+                VALUES(?,?,?,?,?)""",
+                (tx, site["site_id"], site["appr_lat"], site["appr_lon"], min(squelch)),
+            )
 
 
 def confirm_listener(db, site_id):
-    """Called at each check-in of a site: only now is it certain that it was running, and not
-    switched off, during the last transmissions. Returns the transmissions this changes."""
-    rows = db.execute("""SELECT l.tx_id FROM listeners l JOIN transmissions t ON t.id=l.tx_id
-        WHERE l.site_id=? AND l.confirmed=0 AND t.start>?""", (site_id, time.time() - 60)).fetchall()
+    """Notes that a site was listening during the last transmissions.
+
+    Called at each check-in: only now is it certain that the site was running, and not
+    switched off. Returns the transmissions this changes.
+    """
+    rows = db.execute(
+        """SELECT l.tx_id FROM listeners l JOIN transmissions t ON t.id=l.tx_id
+        WHERE l.site_id=? AND l.confirmed=0 AND t.start>?""",
+        (site_id, time.time() - 60),
+    ).fetchall()
     for r in rows:
-        db.execute("UPDATE listeners SET confirmed=1 WHERE tx_id=? AND site_id=?", (r["tx_id"], site_id))
-    return [r["tx_id"] for r in rows if not db.execute(
-        "SELECT 1 FROM receptions WHERE tx_id=? AND site_id=?", (r["tx_id"], site_id)).fetchone()]
+        db.execute(
+            "UPDATE listeners SET confirmed=1 WHERE tx_id=? AND site_id=?", (r["tx_id"], site_id)
+        )
+    return [
+        r["tx_id"]
+        for r in rows
+        if not db.execute(
+            "SELECT 1 FROM receptions WHERE tx_id=? AND site_id=?", (r["tx_id"], site_id)
+        ).fetchone()
+    ]
 
 
 def location_data(db, tx):
     """What an estimate may use: only trusted, complete readings with good times.
 
     Returns ([(lat, lon, level)] of sites that heard it, [(lat, lon, squelch)] of the sites that
-    were listening, [reasons why some sites were left out])."""
+    were listening, [reasons why some sites were left out]).
+    """
     heard, everyone, left_out, used = {}, set(), [], []
     for r in db.execute("SELECT * FROM receptions WHERE tx_id=?", (tx,)):
         everyone.add(r["site_id"])
-        why = r["trust_reason"] if not r["trusted"] else r["time_reason"] if not r["time_ok"] \
-            else "samples were lost" if r["lost_ms"] else "the recording is incomplete" if r["incomplete"] else ""
+        why = (
+            r["trust_reason"]
+            if not r["trusted"]
+            else r["time_reason"]
+            if not r["time_ok"]
+            else "samples were lost"
+            if r["lost_ms"]
+            else "the recording is incomplete"
+            if r["incomplete"]
+            else ""
+        )
         if why:
             left_out.append(f"{r['site_id']}: {why}")
             continue
@@ -559,20 +930,24 @@ def location_data(db, tx):
         for site in [s for s in heard if apart(spans[s], best)]:
             del heard[site]
             left_out.append(f"{site}: heard it begin or end at another time")
-    silent = [(s["lat"], s["lon"], s["squelch_db"])
-              for s in db.execute("SELECT * FROM listeners WHERE tx_id=? AND confirmed=1", (tx,))
-              if s["site_id"] not in everyone]
+    silent = [
+        (s["lat"], s["lon"], s["squelch_db"])
+        for s in db.execute("SELECT * FROM listeners WHERE tx_id=? AND confirmed=1", (tx,))
+        if s["site_id"] not in everyone
+    ]
     return list(heard.values()), silent, sorted(set(left_out))
 
 
 def _find_transmission(db, r, site_id, window):
     """Same frequency, and either started together or overlapping in time."""
     end = r["start"] + (r["duration"] or 0)
-    rows = db.execute("""SELECT t.*, (SELECT MAX(COALESCE(end, start+duration)) FROM receptions
+    rows = db.execute(
+        """SELECT t.*, (SELECT MAX(COALESCE(end, start+duration)) FROM receptions
         WHERE tx_id=t.id) AS last FROM transmissions t
         WHERE frequency=? AND start<=? AND start>=? AND NOT EXISTS(
             SELECT 1 FROM receptions WHERE tx_id=t.id AND time_ok=0)""",
-        (r["frequency"], end + window, r["start"] - 86400)).fetchall()
+        (r["frequency"], end + window, r["start"] - 86400),
+    ).fetchall()
     best = None
     for t in rows:
         last = time.time() if t["active"] else (t["last"] or t["start"])
@@ -581,8 +956,12 @@ def _find_transmission(db, r, site_id, window):
         if not (together or overlap):
             continue
         # The same site hearing two separate, short keyings means two transmissions.
-        if not overlap and db.execute("SELECT 1 FROM receptions WHERE tx_id=? AND site_id=?",
-                                      (t["id"], site_id)).fetchone():
+        if (
+            not overlap
+            and db.execute(
+                "SELECT 1 FROM receptions WHERE tx_id=? AND site_id=?", (t["id"], site_id)
+            ).fetchone()
+        ):
             continue
         gap = abs(t["start"] - r["start"])
         if best is None or gap < best[0]:
@@ -591,25 +970,35 @@ def _find_transmission(db, r, site_id, window):
 
 
 def refresh_transmission(db, tx):
-    db.execute("""UPDATE transmissions SET
+    """Computes start, end and state of a transmission from its receptions.
+
+    Args:
+        db: Open database connection.
+        tx: Number of the transmission.
+    """
+    db.execute(
+        """UPDATE transmissions SET
         start=(SELECT MIN(start) FROM receptions WHERE tx_id=:t),
         active=(SELECT MAX(active) FROM receptions WHERE tx_id=:t),
         end=(SELECT CASE WHEN MAX(active)=1 THEN NULL
              ELSE MAX(COALESCE(end, start+duration)) END FROM receptions WHERE tx_id=:t)
-        WHERE id=:t""", {"t": tx})
+        WHERE id=:t""",
+        {"t": tx},
+    )
 
 
 def close_stale(db, seconds):
     """Ends receptions whose receiver went silent, for example after a power cut."""
-    rows = db.execute("SELECT id, tx_id FROM receptions WHERE active=1 AND updated<?",
-                      (time.time() - seconds,)).fetchall()
+    rows = db.execute(
+        "SELECT id, tx_id FROM receptions WHERE active=1 AND updated<?", (time.time() - seconds,)
+    ).fetchall()
     for r in rows:
         db.execute("UPDATE receptions SET active=0 WHERE id=?", (r["id"],))
         refresh_transmission(db, r["tx_id"])
     return {r["tx_id"] for r in rows}
 
 
-SPREAD_S = 3.0      # sites that start or end further apart may have heard different stations
+SPREAD_S = 3.0  # sites that start or end further apart may have heard different stations
 
 
 def site_spans(receptions):
@@ -617,11 +1006,20 @@ def site_spans(receptions):
     out = {}
     for r in receptions:
         first, last = out.get(r["site_id"], (r["start"], 0))
-        out[r["site_id"]] = min(first, r["start"]), max(last, r["end"] or 0) if last is not None and r["end"] else None
+        out[r["site_id"]] = (
+            min(first, r["start"]),
+            max(last, r["end"] or 0) if last is not None and r["end"] else None,
+        )
     return out
 
 
 def apart(a, b):
+    """Returns whether two readings are too far apart to have the same source.
+
+    Args:
+        a: (start, end), where the end can be None.
+        b: (start, end), where the end can be None.
+    """
     return abs(a[0] - b[0]) > SPREAD_S or bool(a[1] and b[1] and abs(a[1] - b[1]) > SPREAD_S)
 
 
@@ -630,10 +1028,15 @@ def doubts(t):
     rx, out = t["receptions"], []
     spans = list(site_spans(rx).values())
     if any(apart(a, b) for a in spans for b in spans):
-        out.append("The sites heard it begin or end at different times. This may be more than one transmission.")
+        out.append(
+            "The sites heard it begin or end at different times. This may be more than one transmission."
+        )
     for test, text in (
-            (lambda r: not r["trusted"], "Not verified"), (lambda r: not r["time_ok"], "Time uncertain"),
-            (lambda r: r["lost_ms"], "Samples were lost"), (lambda r: r["incomplete"], "Recording cut short")):
+        (lambda r: not r["trusted"], "Not verified"),
+        (lambda r: not r["time_ok"], "Time uncertain"),
+        (lambda r: r["lost_ms"], "Samples were lost"),
+        (lambda r: r["incomplete"], "Recording cut short"),
+    ):
         sites = sorted({r["site_id"] for r in rx if test(r)})
         if sites:
             out.append(f"{text}: {', '.join(sites)}.")
@@ -641,24 +1044,50 @@ def doubts(t):
 
 
 def transmissions(db, where="1", args=(), limit=200):
-    txs = [dict(t) for t in db.execute(
-        f"SELECT * FROM transmissions WHERE {where} ORDER BY start DESC LIMIT ?", (*args, limit))]
+    """Lists transmissions with everything that belongs to them, newest first.
+
+    Args:
+        db: Open database connection.
+        where: Condition in SQL. Never made of text from outside.
+        args: Values for the ? in it.
+        limit: How many at most.
+
+    Returns:
+        Dictionaries for the web page.
+    """
+    txs = [
+        dict(t)
+        for t in db.execute(
+            f"SELECT * FROM transmissions WHERE {where} ORDER BY start DESC LIMIT ?",
+            (*args, limit),
+        )
+    ]
     by_id = {t["id"]: t for t in txs}
+    # What is uncertain is said with each one.
     for t in txs:
-        del t["edited_by"]          # a user name: it is in the log
+        del t["edited_by"]  # a user name: it is in the log
         t["receptions"], t["silent"], t["unknown"] = [], [], []
+    # In portions, because SQLite limits the number of values.
     ids = list(by_id)
     for i in range(0, len(ids), 500):
-        part = ids[i:i + 500]
-        for r in db.execute(f"""SELECT * FROM receptions WHERE tx_id IN ({','.join('?' * len(part))})
-                ORDER BY snr_max_db DESC""", part):
+        part = ids[i : i + 500]
+        for r in db.execute(
+            f"""SELECT * FROM receptions WHERE tx_id IN ({",".join("?" * len(part))})
+                ORDER BY snr_max_db DESC""",
+            part,
+        ):
             by_id[r["tx_id"]]["receptions"].append(dict(r))
-        for r in db.execute(f"""SELECT tx_id, site_id, confirmed FROM listeners WHERE tx_id IN
-                ({','.join('?' * len(part))}) ORDER BY site_id""", part):
+        for r in db.execute(
+            f"""SELECT tx_id, site_id, confirmed FROM listeners WHERE tx_id IN
+                ({",".join("?" * len(part))}) ORDER BY site_id""",
+            part,
+        ):
             if all(x["site_id"] != r["site_id"] for x in by_id[r["tx_id"]]["receptions"]):
                 by_id[r["tx_id"]]["silent" if r["confirmed"] else "unknown"].append(r["site_id"])
     for t in txs:
         t["doubts"] = doubts(t) if t["receptions"] else []
         # Sites are matched by time and frequency alone, so a group is always a best guess.
-        t["grouping"] = "tentative" if len({r["site_id"] for r in t["receptions"]}) > 1 else "single site"
+        t["grouping"] = (
+            "tentative" if len({r["site_id"] for r in t["receptions"]}) > 1 else "single site"
+        )
     return txs

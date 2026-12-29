@@ -1,4 +1,5 @@
 """Health of the server and the sites, for administrators and for monitoring."""
+
 import asyncio
 import os
 import re
@@ -15,8 +16,12 @@ class Health:
     """The part of the server that watches itself. Mixed into Server."""
 
     def health_routes(self):
-        return [web.get("/api/admin/health", self.health), web.get("/api/admin/audit", self.audit_log),
-                web.get("/api/admin/audit.csv", self.audit_log)]
+        """Lists the addresses that this part answers."""
+        return [
+            web.get("/api/admin/health", self.health),
+            web.get("/api/admin/audit", self.audit_log),
+            web.get("/api/admin/audit.csv", self.audit_log),
+        ]
 
     async def watch_loop(self):
         """Measures how late the event loop runs. A high value means that requests are waiting."""
@@ -32,19 +37,45 @@ class Health:
         return web.json_response({"ok": True})
 
     async def health(self, request):
+        """Answers the health page of the website.
+
+        Args:
+            request: The HTTP request.
+        """
         return web.json_response(await self.health_data())
 
     async def health_data(self):
+        """Collects the state of server, storage and sites, with the alerts.
+
+        Returns:
+            A dictionary for the web page.
+        """
+
         def work(db):
+            """Reads what is needed from the database.
+
+            Args:
+                db: Open database connection.
+            """
             used, flagged = self.storage.usage(db)
-            missing = db.execute("SELECT COUNT(*) FROM receptions WHERE iq_state='missing'").fetchone()[0]
+            missing = db.execute(
+                "SELECT COUNT(*) FROM receptions WHERE iq_state='missing'"
+            ).fetchone()[0]
             conflicts = db.execute("SELECT COUNT(*) FROM conflicts").fetchone()[0]
-            return used, flagged, missing, conflicts, store.receivers(db), \
-                devices.device_alerts(db) + self.access_alerts(db)
+            return (
+                used,
+                flagged,
+                missing,
+                conflicts,
+                store.receivers(db),
+                devices.device_alerts(db) + self.access_alerts(db),
+            )
+
         used, flagged, missing, conflicts, sites, more = await self.read(work)
         disk = shutil.disk_usage(self.storage.dir)
         total = sum(used.values())
         alerts = self.alerts(total, used, flagged, missing, conflicts, disk, sites) + more
+        # Checking the whole log takes a while, so it is done once a minute at most.
         if time.monotonic() > self.log_checked + 60:
             self.log_checked = time.monotonic()
             self.log_state = await self.read(store.verify_log)
@@ -53,60 +84,129 @@ class Health:
             alerts.insert(0, f"THE LOG WAS TAMPERED WITH OR DAMAGED: {broken}.")
         return {
             "log": {"entries": entries, "problem": broken},
-            "release": build.release(__version__), "version": __version__,
+            "release": build.release(__version__),
+            "version": __version__,
             "uptime_s": round(time.time() - self.metrics["started"]),
             "alerts": alerts,
-            "storage": {"used": total, "budget": self.storage.budget, "flagged": flagged, "by_site": used,
-                        "site_budget": self.storage.site_budget, "disk_free": disk.free, "disk_total": disk.total,
-                        "database": os.path.getsize(self.cfg.db_path), **self.storage.counts},
-            "at_start": self.storage_found, "missing": missing, "conflicts": conflicts,
-            "load": {"loop_delay_max_ms": round(self.metrics["loop_delay_max_ms"], 1),
-                     "db_write_max_ms": round(self.metrics["db_write_max_ms"], 1),
-                     "db_waiting": self.waiting, "open_maps": len(self.listeners),
-                     "errors": self.metrics["errors"], "refused_busy": self.metrics["refused_busy"]},
-            "sites": [{"site_id": s["site_id"], "status": s["status"], "last_seen": s["last_seen"],
-                       "version": s["version"], "clock_error": s["clock_error"], **s["health"]} for s in sites]}
+            "storage": {
+                "used": total,
+                "budget": self.storage.budget,
+                "flagged": flagged,
+                "by_site": used,
+                "site_budget": self.storage.site_budget,
+                "disk_free": disk.free,
+                "disk_total": disk.total,
+                "database": os.path.getsize(self.cfg.db_path),
+                **self.storage.counts,
+            },
+            "at_start": self.storage_found,
+            "missing": missing,
+            "conflicts": conflicts,
+            "load": {
+                "loop_delay_max_ms": round(self.metrics["loop_delay_max_ms"], 1),
+                "db_write_max_ms": round(self.metrics["db_write_max_ms"], 1),
+                "db_waiting": self.waiting,
+                "open_maps": len(self.listeners),
+                "errors": self.metrics["errors"],
+                "refused_busy": self.metrics["refused_busy"],
+            },
+            "sites": [
+                {
+                    "site_id": s["site_id"],
+                    "status": s["status"],
+                    "last_seen": s["last_seen"],
+                    "version": s["version"],
+                    "clock_error": s["clock_error"],
+                    **s["health"],
+                }
+                for s in sites
+            ],
+        }
 
     def alerts(self, total, used, flagged, missing, conflicts, disk, sites):
+        """Puts everything that needs attention into words.
+
+        Args:
+            total: Bytes that all recordings use.
+            used: Bytes for each site.
+            flagged: Bytes of flagged recordings.
+            missing: How many recordings the disk lost.
+            conflicts: How many reports contradicted an earlier one.
+            disk: Space of the disk, from shutil.disk_usage().
+            sites: The receivers, from db.receivers().
+
+        Returns:
+            A list of sentences.
+        """
         out, now = [], time.time()
 
         def gb(n):
+            """Writes bytes as gigabytes.
+
+            Args:
+                n: Bytes.
+            """
             return f"{n / 1e9:.1f} GB"
+
+        # First the server itself.
         if disk.free < self.storage.min_free * 1.5:
             out.append(f"The disk is nearly full: {gb(disk.free)} free.")
         if flagged > self.storage.budget * 0.8:
-            out.append(f"Flagged recordings use {gb(flagged)} of {gb(self.storage.budget)}. They are never deleted "
-                       "automatically, so new recordings will soon be refused.")
+            out.append(
+                f"Flagged recordings use {gb(flagged)} of {gb(self.storage.budget)}. They are never deleted "
+                "automatically, so new recordings will soon be refused."
+            )
         for site, n in used.items():
             if n > self.storage.site_budget * 0.95:
-                out.append(f"{site} has used up its share of the storage ({gb(n)}). "
-                           "Its oldest unflagged recordings make room.")
+                out.append(
+                    f"{site} has used up its share of the storage ({gb(n)}). "
+                    "Its oldest unflagged recordings make room."
+                )
         if self.storage.counts["refused"]:
-            out.append(f"{self.storage.counts['refused']} uploads were refused for lack of room. "
-                       "The receivers keep them.")
+            out.append(
+                f"{self.storage.counts['refused']} uploads were refused for lack of room. "
+                "The receivers keep them."
+            )
         if missing:
             out.append(f"{missing} recordings are missing from the disk.")
         if conflicts:
-            out.append(f"{conflicts} reports contradicted finished observations. The originals were kept.")
+            out.append(
+                f"{conflicts} reports contradicted finished observations. The originals were kept."
+            )
         if self.metrics["errors"]:
-            out.append(f"{self.metrics['errors']} unexpected errors since the start. See journalctl -u rino-server.")
+            out.append(
+                f"{self.metrics['errors']} unexpected errors since the start. See journalctl -u rino-server."
+            )
+        # Then each site.
         for s in sites:
             h, name = s["health"], s["site_id"]
             if s["status"] != "approved":
-                out.append(f"{name} is not trusted: " + (s["reason"] or "its position is waiting for approval") + ".")
+                out.append(
+                    f"{name} is not trusted: "
+                    + (s["reason"] or "its position is waiting for approval")
+                    + "."
+                )
             if s["last_seen"] and now - s["last_seen"] > 300:
-                out.append(f"{name} has been offline for {(now - s['last_seen']) / 60:.0f} minutes.")
+                out.append(
+                    f"{name} has been offline for {(now - s['last_seen']) / 60:.0f} minutes."
+                )
                 continue
             if (h.get("temperature_c") or 0) >= 80:
-                out.append(f"{name}: the computer is hot ({h['temperature_c']:.0f} °C). Improve its cooling.")
+                out.append(
+                    f"{name}: the computer is hot ({h['temperature_c']:.0f} °C). Improve its cooling."
+                )
             if h.get("clock_synced") is False or abs(s["clock_error"] or 0) > store.CLOCK_LIMIT_S:
                 out.append(f"{name}: the clock is not reliable.")
             if (h.get("queue_oldest_s") or 0) > 3600:
-                out.append(f"{name}: {h['queue_pending']:.0f} recordings wait for upload, the oldest for "
-                           f"{h['queue_oldest_s'] / 3600:.0f} hours.")
-            for key, words in (("queue_rejected", "uploads were rejected and need attention"),
-                               ("queue_corrupt", "damaged queue entries were set aside"),
-                               ("lost_recordings", "recordings were lost before they could be uploaded")):
+                out.append(
+                    f"{name}: {h['queue_pending']:.0f} recordings wait for upload, the oldest for "
+                    f"{h['queue_oldest_s'] / 3600:.0f} hours."
+                )
+            for key, words in (
+                ("queue_rejected", "uploads were rejected and need attention"),
+                ("queue_corrupt", "damaged queue entries were set aside"),
+                ("lost_recordings", "recordings were lost before they could be uploaded"),
+            ):
                 if h.get(key):
                     out.append(f"{name}: {h[key]:.0f} {words}.")
             for d in s["sdrs"]:
@@ -118,18 +218,54 @@ class Health:
         """The log, newest first. ?q= searches, ?before= goes further back, .csv downloads it."""
         q, as_csv = request.query, request.path.endswith(".csv")
         try:
-            before, since = int(q.get("before") or 2**62), time.time() - float(q.get("days") or 36500) * 86400
+            before, since = (
+                int(q.get("before") or 2**62),
+                time.time() - float(q.get("days") or 36500) * 86400,
+            )
         except ValueError:
             raise web.HTTPBadRequest(text="bad filter") from None
         like = "%" + re.sub(r"([%_\\])", r"\\\1", q.get("q", "")[:100]) + "%"
-        rows = await self.read(lambda db: [dict(r) for r in db.execute("""SELECT * FROM audit WHERE id<? AND time>?
+        rows = await self.read(
+            lambda db: [
+                dict(r)
+                for r in db.execute(
+                    """SELECT * FROM audit WHERE id<? AND time>?
             AND (actor||' '||ip||' '||action||' '||subject||' '||detail) LIKE ? ESCAPE '\\'
-            ORDER BY id DESC LIMIT ?""", (before, since, like, 100000 if as_csv else 200))])
+            ORDER BY id DESC LIMIT ?""",
+                    (before, since, like, 100000 if as_csv else 200),
+                )
+            ]
+        )
         if not as_csv:
             return web.json_response(rows)
-        await self.write(store.audit, request["user"], "log downloaded", "log", f"{len(rows)} entries")
-        return devices.table(f"RINO_{time.strftime('%Y-%m-%d')}_log",
-                             ("number", "time (UTC)", "who", "address", "action", "about", "detail",
-                              "hash before", "hash"),
-                             [(r["id"], devices.utc(r["time"]), r["actor"], r["ip"], r["action"], r["subject"],
-                               r["detail"], r["prev"], r["hash"]) for r in rows])
+        await self.write(
+            store.audit, request["user"], "log downloaded", "log", f"{len(rows)} entries"
+        )
+        return devices.table(
+            f"RINO_{time.strftime('%Y-%m-%d')}_log",
+            (
+                "number",
+                "time (UTC)",
+                "who",
+                "address",
+                "action",
+                "about",
+                "detail",
+                "hash before",
+                "hash",
+            ),
+            [
+                (
+                    r["id"],
+                    devices.utc(r["time"]),
+                    r["actor"],
+                    r["ip"],
+                    r["action"],
+                    r["subject"],
+                    r["detail"],
+                    r["prev"],
+                    r["hash"],
+                )
+                for r in rows
+            ],
+        )

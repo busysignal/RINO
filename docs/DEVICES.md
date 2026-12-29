@@ -20,17 +20,22 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 
 **New device**
 
-1. Unpack the package on the device in `/usr/local/src` (README.md, section 2.6), or use the `curl` line for clients.
-2. `sudo bash install-client.sh`. It finds the SDRs, asks for the server, site ID, position and frequencies, makes the token, and asks to join.
+1. Plug in the SDRs, log in to the device, and run:
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
+   ```
+
+2. It finds the SDRs, asks for the server, site ID, position and frequencies, makes the token, and asks to join.
 3. On the Admin page, compare the code and click **Accept**. From now on its settings can be changed from the dashboard.
 
 [INSTALL-CLIENT.md](INSTALL-CLIENT.md) explains each question. README.md, section 4, has the details, also for the serial numbers of the SDRs.
 
-**Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update` ([GITHUB.md](GITHUB.md)). Or with a zip file: unpack the new package in `/usr/local/src`, `cd` to its folder `rino/receiver`, `sudo bash install.sh`. A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo bash install.sh --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
+**Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update`. A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo rino-update client --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
 
 RINO does not install software on devices from the dashboard, and cannot restart the computer there. That is on purpose: somebody who takes over the server must not be able to run programs at every site. Use SSH for it.
 
-**Point a device at another server:** `sudo bash install.sh --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The new server must know its site ID and token.
+**Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The new server must know its site ID and token.
 
 **Remove a device:** `sudo rino-ctl receiver remove NORTH-01`. Its recordings and the record of its settings stay. A new device that later gets the same ID does not receive the old settings.
 

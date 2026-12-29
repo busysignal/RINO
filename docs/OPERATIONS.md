@@ -108,4 +108,4 @@ A bundle holds versions, settings without secrets, counts and the last 500 log l
 
 ## 7. Updating and going back
 
-`sudo bash install.sh --dry-run` shows what would happen. An update copies the database first, and returns to the old version by itself if the new one does not start. To go back later: `sudo bash install.sh --rollback`. **Go back when** people cannot log in, reports do not arrive, or the Health section shows errors that were not there before. Data stays as it is: see VERSIONING.md.
+`sudo rino-update server --dry-run` shows what would happen. An update copies the database first, and returns to the old version by itself if the new one does not start. To go back later: `sudo rino-update server --rollback`. **Go back when** people cannot log in, reports do not arrive, or the Health section shows errors that were not there before. Data stays as it is: see VERSIONING.md.

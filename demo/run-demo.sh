@@ -3,15 +3,22 @@
 # No SDR, domain name or installation is needed.   Run:  ./run-demo.sh   (Ctrl+C stops it)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ROOT=$PWD; PORT=${PORT:-8443}; PY=${PYTHON:-python3}
+
+# ---- Folder, certificate and settings, all of them temporary ----
+ROOT=$PWD
+PORT=${PORT:-8443}
+PY=${PYTHON:-python3}
 $PY -c "import numpy, aiohttp, requests" 2>/dev/null || {
-    echo "First run: sudo apt install python3-numpy python3-aiohttp python3-requests openssl"; exit 1; }
-DIR=$(mktemp -d); trap 'trap - EXIT; kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$DIR"' EXIT
+    echo "First run: sudo apt install python3-numpy python3-aiohttp python3-requests openssl"
+    exit 1
+}
+DIR=$(mktemp -d)
+trap 'trap - EXIT; kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$DIR"' EXIT
 trap 'exit 0' INT TERM
 export PYTHONDONTWRITEBYTECODE=1
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$DIR/key.pem" -out "$DIR/cert.pem" -days 30 \
     -subj /CN=localhost -addext "subjectAltName=DNS:localhost" 2>/dev/null
-cat > "$DIR/server.conf" <<EOF
+cat >"$DIR/server.conf" <<EOF
 [website]
 name = DEMO
 title = RINO - Repeater Input Network Observatory
@@ -27,7 +34,13 @@ max_gb = 2
 [map]
 circle_miles = 2
 EOF
+
+# Runs rino-ctl for the demo's server.
+# Globals: ROOT, PY, DIR
+# Arguments: those of rino-ctl
 ctl() { PYTHONPATH=$ROOT/server $PY -m rino_server.ctl -c "$DIR/server.conf" "$@"; }
+
+# ---- Users ----
 echo "demo-password" | ctl user add demo --admin >/dev/null
 echo "demo-password" | ctl user add super --superuser >/dev/null
 # Super Admins and Super Users always need an authenticator app. So that you can start at once, the demo's
@@ -39,18 +52,27 @@ db = sqlite3.connect(sys.argv[1])
 db.execute("UPDATE users SET mfa_secret=? WHERE name IN ('demo', 'super')", (sys.argv[2],))
 db.commit()
 PYTHON
+
+# Computes the code that an authenticator app would show now.
+# Globals: ROOT, PY, KEY
+# Outputs: six digits
 code() { PYTHONPATH=$ROOT/server $PY -c "import sys,time; from rino_server.accounts import totp; print(totp(sys.argv[1], int(time.time()//30)))" "$KEY"; }
 echo "demo-password" | ctl user add viewer >/dev/null
+
+# ---- The server ----
 (PYTHONPATH=$ROOT/server exec $PY -m rino_server.ctl -c "$DIR/server.conf" serve) &
 SERVER=$!
 sleep 2
 
-# site NUMBER LATITUDE LONGITUDE  SNR-70cm SNR-2m     (an SNR of -40 means: does not hear it)
-# Every 40 s: 70 cm for 12 s, and 2 m for 12 s starting 3 s later, so they overlap.
+# Adds a site to the server and starts its receiver, with two simulated radios. Every 40 s: 70 cm for 12 s,
+# and 2 m for 12 s starting 3 s later, so they overlap.
+# Globals: DIR, PORT, STATUS_PORT, ROOT, PY
+# Arguments: number, latitude, longitude, SNR on 70 cm, SNR on 2 m. An SNR of -40 means that it does not hear
+#     it
 site() {
     local id=SAMPLE-$1 token
     token=$(ctl receiver add "$id" "--position=$2,$3" | sed -n 's/^token = //p')
-    cat > "$DIR/$id.conf" <<EOF
+    cat >"$DIR/$id.conf" <<EOF
 [site]
 id = $id
 name = Sample Location $1
@@ -86,11 +108,11 @@ EOF
 }
 # The levels are those of two imaginary transmitters, by the usual rule for distance plus
 # random terrain: 70 cm at 40.828, -73.062 and 2 m at 40.893, -73.075.
-site 1 40.949 -73.094  -40  19
-site 2 40.877 -72.946   13 -40
-site 3 40.851 -73.010   22  13
-site 4 40.856 -73.089   14 -40
-site 5 40.808 -73.049   37  24
+site 1 40.949 -73.094 -40 19
+site 2 40.877 -72.946 13 -40
+site 3 40.851 -73.010 22 13
+site 4 40.856 -73.089 14 -40
+site 5 40.808 -73.049 37 24
 # An invented past, so that the Devices page has something to show: 30 days of heartbeats, with two
 # outages and a reboot.
 $PY - "$DIR/rino.db" <<'PYTHON'
@@ -105,6 +127,8 @@ db.execute("INSERT INTO device_events(time,site_id,kind,detail) VALUES(?,'SAMPLE
            "'the computer was started again, 40 seconds ago')", (now * 300 - 7200,))
 db.commit()
 PYTHON
+
+# ---- What to open, and the codes until Ctrl+C ----
 cat <<EOF
 
 The demo is running, with simulated radios and an invented past of 30 days. Open  https://localhost:$PORT
@@ -119,5 +143,6 @@ to see the estimated area. The imaginary transmitters are at 40.828, -73.062 (70
 EOF
 while kill -0 "$SERVER" 2>/dev/null; do
     echo "Code for super and demo: $(code)"
-    sleep $((31 - $(date +%-S) % 30)) & wait $!
+    sleep $((31 - $(date +%-S) % 30)) &
+    wait $!
 done

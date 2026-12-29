@@ -1,4 +1,4 @@
-# RINO 2.1.2 - Repeater Input Network Observatory
+# RINO 2.1.3 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -71,7 +71,7 @@ Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server sett
 - **A fully qualified domain name (FQDN)** for the server, such as `rino.example.org`. The TLS certificate is issued for this name, and the web server answers only to it. **For a test network without a domain name, only with IP addresses, use lab mode: [docs/LAB.md](docs/LAB.md).**
 - **Each receiver:** a PC or a Raspberry Pi 3B or newer with 64-bit Ubuntu Server 22.04 or later (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band.
 - **GPS position** of each antenna.
-- The package, copied to the server and to each receiver. Packages are named with the project, date and version, such as `RINO_2026-12-29_v2.1.2.zip`. **Section 2.6 says where to put it.**
+- Nothing to download by hand: section 2.6 has the one line that installs each computer.
 
 ### 2.1 The web server: nginx
 
@@ -177,32 +177,30 @@ Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; on
 - A Pi has no clock battery. It needs internet time after each start; the installer turns that on.
 - **Mobile data:** a site that hears 2 hours of traffic a day uploads about 0.7 GB a day, or 21 GB a month.
 
-### 2.6 Where to put the package, and how to start the installer
+### 2.6 How to install
 
-**Server and clients are installed separately:** [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) and [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) hold each process on one page. **Without zip files:** connect each computer once with the private repository on GitHub. From then on, `sudo rino-update` fetches and installs the newest release. [docs/GITHUB.md](docs/GITHUB.md) explains it.
+**One line on each computer.** It gets the newest release, asks for everything it needs, shows what it will do, and changes nothing before you confirm.
 
-The rest of this section is about the zip file. Each release has three: the whole package, one with `_Server` and one with `_Client` in its name.
-
-**Copy the zip file to each computer, and unpack it there, with these commands.** The folder `/usr/local/src` belongs to root, so nobody else can change what you then run with `sudo`:
+On the server, first:
 
 ```
-scp RINO_2026-12-29_v2.1.2.zip YOU@COMPUTER:          # on your own computer
-ssh YOU@COMPUTER
-sudo apt update && sudo apt install -y unzip
-sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 ```
 
-| | Folder to run it from | Command |
-|---|---|---|
-| Server | `/usr/local/src/RINO_2026-12-29_v2.1.2/rino` | `sudo bash install-server.sh ...` |
-| Client (receiver) | `/usr/local/src/RINO_2026-12-29_v2.1.2/rino` | `sudo bash install-client.sh ...` |
+Then on each client (receiver), with its SDRs plugged in:
 
-These two start `server/install.sh` and `receiver/install.sh`, which you can also run yourself, as in the sections below.
+```
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
+```
 
-- **Do not unpack it on Windows or a Mac and copy the folder.** Files then lose their permissions. Copy the zip file itself.
-- **Start the installer with `bash`,** as shown. `sudo ./install.sh` stops with "Permission denied" if the file lost its permission to run, or if the disk does not allow programs. With `bash` neither matters.
-- Your home folder works too. `/tmp` is a poor place: Ubuntu empties it, and you need the folder again for `--rollback`.
-- Do not copy anything to `/opt/rino`, `/etc/rino` or `/var/lib/rino` yourself. The installer does that and sets the owners and permissions:
+To update either of them later: `sudo rino-update`
+
+**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](docs/GITHUB.md#2-connect-a-server-or-client-once) instead.
+
+- Options are possible, but not needed. They go after `-s --`: `curl ... | sudo bash -s -- --yes`. All of them: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) and [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md).
+- **To read it before you run it:** `curl -fsSLO https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh`, look at the file, then `sudo bash install-client.sh`.
+- `curl` is missing? `sudo apt update && sudo apt install -y curl`
+- Nothing has to be copied or unpacked. The installer puts everything in its place, and sets owners and permissions:
 
 | Folder | Holds | Owner, and who can read it |
 |---|---|---|
@@ -213,7 +211,7 @@ These two start `server/install.sh` and `receiver/install.sh`, which you can als
 
 ## 3. Install the server
 
-**A test network without a domain name?** Follow [docs/LAB.md](docs/LAB.md) instead of sections 3.1 to 3.4: `sudo bash install.sh --lab`
+**A test network without a domain name?** Follow [docs/LAB.md](docs/LAB.md) instead of sections 3.1 to 3.4.
 
 
 ### 3.1 Point the FQDN at the server
@@ -229,21 +227,13 @@ These two start `server/install.sh` and `receiver/install.sh`, which you can als
 
 ### 3.2 Prepare the server
 
-Copy the package from your own computer, and log in:
+Log in, and bring it up to date:
 
 ```
-scp RINO_2026-12-29_v2.1.2.zip root@rino.example.org:
 ssh root@rino.example.org
-```
-
-Then on the server:
-
-```
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y unzip
+sudo apt install -y curl
 sudo hostnamectl set-hostname rino.example.org
-sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
-cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/server
 ```
 
 If you use Ubuntu's own firewall:
@@ -257,18 +247,22 @@ sudo ufw enable
 
 ### 3.3 Install, with TLS for the FQDN
 
-**With a free Let's Encrypt certificate** (recommended):
-
 ```
-sudo bash install.sh rino.example.org
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 ```
 
-You may add a contact address after the name: `sudo bash install.sh rino.example.org you@example.org`. This accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/).
+Answer `2` for the internet, enter the domain name, and give the deployment a name, such as your club's callsign. The certificate comes from Let's Encrypt, free of charge. This accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/).
+
+The same without these questions, and with a contact address for Let's Encrypt:
+
+```
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- rino.example.org you@example.org --name W2DQ
+```
 
 **With your own certificate** for that name, for example from your organization. Give the full chain and its private key:
 
 ```
-sudo bash install.sh rino.example.org --cert /etc/ssl/rino/fullchain.pem --key /etc/ssl/rino/privkey.pem
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- rino.example.org --cert /etc/ssl/rino/fullchain.pem --key /etc/ssl/rino/privkey.pem
 ```
 
 The script shows what it will do and asks before it changes anything. `--dry-run` only shows it, and `--yes` does not ask. These are the steps; it stops with an explanation if one fails:
@@ -293,7 +287,7 @@ sudo ss -tlnp                            # nginx on 80 and 443; python3 only on 
 
 ### 3.5 Add people and receivers
 
-**First check the name of the deployment** (`name` under `[website]` in `/etc/rino/server.conf`, or `sudo bash install.sh --name W2DQ`). It is shown as "RINO W2DQ", also in authenticator apps, which keep the name they were given.
+**First check the name of the deployment** (`name` under `[website]` in `/etc/rino/server.conf`, or `sudo rino-update server --name W2DQ`). It is shown as "RINO W2DQ", also in authenticator apps, which keep the name they were given.
 
 Install an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator, Aegis or 1Password. Super Admins need one.
 
@@ -315,22 +309,17 @@ Repeat this at every site.
 
 ### 4.1 Install the software
 
-Copy the zip file to the receiver (section 2.6), log in there, and:
+Plug in the SDRs, log in to the receiver, and run:
 
 ```
-sudo apt update && sudo apt install -y unzip
-sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
-cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/receiver
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
 ```
 
 **It asks for everything it needs:** lab or internet and the server's address, site ID, position, and what each SDR that it finds shall listen to. It writes their serial numbers into the settings, makes the token, and asks the server to let it join; a Super Admin accepts it on the Admin page. [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md), section 3, explains each question. **You can then go on with section 4.4.** Sections 4.2 and 4.3 are for doing it by hand.
 
 One effect to know: it blocks Ubuntu's TV driver, so an RTL-SDR dongle in this computer can no longer be used for watching TV.
 
-**Server in lab mode?** Use `sudo bash install.sh --lab SERVER-IP`; see [docs/LAB.md](docs/LAB.md).
-
-Add `--soapy` to the last line only for SDRs other than RTL-SDR, Nooelec and HackRF. Then **restart the PC**, so that Ubuntu's TV driver lets go of the dongles.
+For SDRs other than RTL-SDR, Nooelec and HackRF, add `-s -- --soapy` at the end of the line. If an SDR does not work afterwards, **restart the computer once**, so that Ubuntu's TV driver lets go of the dongles.
 
 ### 4.2 Identify each SDR, by hand
 
@@ -432,8 +421,9 @@ It also starts by itself whenever the PC starts. On the website, the site turns 
 
 ```
 sudo apt install -y python3-numpy python3-aiohttp python3-requests openssl
-cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/demo
-bash run-demo.sh
+sudo apt install -y git
+git clone --depth 1 https://github.com/busysignal/RINO.git
+bash RINO/demo/run-demo.sh
 ```
 
 and open the address it prints. It runs a private server and five simulated receivers at the sample locations, with 70 cm and 2 m transmissions that overlap. It also prints the codes of the Super Admin and the Super User, so no phone is needed. Nothing is installed, and Ctrl+C removes it.
@@ -616,14 +606,14 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | Restart after changing settings | `sudo systemctl restart rino-server` or `rino-receiver` |
 | Logs | `journalctl -fu rino-server` or `rino-receiver`; for nginx, `/var/log/nginx/error.log` and `access.log` |
 | Change nginx settings | Edit `/etc/nginx/sites-available/rino`, then `sudo nginx -t && sudo systemctl reload nginx` |
-| Ask the installer's questions again, on a client | `sudo bash install-client.sh --setup` |
+| Ask the installer's questions again, on a client | `sudo rino-update client --setup` |
 | SDRs connected to a client | `sudo rino-receiver --list-sdrs` |
 | Clients that ask to join, without the website | `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver refuse SITE CODE` |
 | State and release of the server | `https://YOUR-SERVER/status`, with a login; in a lab without |
 | State of a client, on its local network | `https://IP-OF-THE-CLIENT:8443` |
-| Name of the deployment | `sudo bash install.sh --name W2DQ`, or `name` under `[website]` in `server.conf` |
+| Name of the deployment | `sudo rino-update server --name W2DQ`, or `name` under `[website]` in `server.conf` |
 | Certificate status and renewal | `sudo certbot certificates`, `sudo certbot renew --dry-run` |
-| Change the server's name | Point the new name at the server, run `sudo bash install.sh NEW-FQDN`, then at every receiver `sudo bash install.sh --server NEW-FQDN` |
+| Change the server's name | Point the new name at the server, run `sudo rino-update server NEW-FQDN`, then at every client `sudo rino-update client --server NEW-FQDN` |
 
 **Back up** the server every night, encrypted and while it runs. Make a passphrase once, keep a copy of it elsewhere, and turn the timer on:
 
@@ -635,7 +625,7 @@ sudo systemctl enable --now rino-backup.timer
 
 The backups are in `/var/backups/rino`. Copy them to another computer. Restoring is described in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-**Update** with `sudo rino-update` ([docs/GITHUB.md](docs/GITHUB.md)), or with a zip file. From an earlier version (called Repeater Watch or Repeater Input Recon; the installers move its settings, users and recordings to RINO): unpack the new package as in section 2.6 and run `sudo bash install.sh` in `server` (no name needed: it keeps the present one), then in `receiver` at each site. Settings, users and recordings are kept. The database is copied first, and if the new version does not start, the old one returns. `sudo bash install.sh --rollback` goes back later. **Read the top of [CHANGELOG.md](CHANGELOG.md) first.** Update the server first; it also works with receivers that still run an earlier version. Update those too, because they then send a better average signal level. Versions before 1.5 used the Caddy web server: the installer replaces it with nginx, gets a new certificate, and switches Caddy off. If the certificate cannot be issued, it goes back to Caddy. **From 1.6 or earlier: all existing users become read only.** Make yourself Super Admin with `sudo rino-ctl user role NAME superadmin`. The circles are now set once for all sites, on the Admin page. A `circle_miles` line in an older `receiver.conf` is ignored.
+**Update** the server first, then each client: `sudo rino-update`. A version before 2.1.2 does not have that command yet: run the line of section 2.6 there once more. That also works for versions called Repeater Watch or Repeater Input Recon; the installers move its settings, users and recordings to RINO. The name and address stay. Settings, users and recordings are kept. The database is copied first, and if the new version does not start, the old one returns. `sudo rino-update server --rollback` or `client --rollback` goes back later. **Read the top of [CHANGELOG.md](CHANGELOG.md) first.** Update the server first; it also works with receivers that still run an earlier version. Update those too, because they then send a better average signal level. Versions before 1.5 used the Caddy web server: the installer replaces it with nginx, gets a new certificate, and switches Caddy off. If the certificate cannot be issued, it goes back to Caddy. **From 1.6 or earlier: all existing users become read only.** Make yourself Super Admin with `sudo rino-ctl user role NAME superadmin`. The circles are now set once for all sites, on the Admin page. A `circle_miles` line in an older `receiver.conf` is ignored.
 
 **Uninstall:** `sudo systemctl disable --now rino-server` (or `-receiver`), and on the server `sudo rm /etc/nginx/sites-enabled/rino && sudo systemctl reload nginx`. Then delete `/opt/rino`, `/etc/rino`, `/var/lib/rino*`, `/usr/local/bin/rino-*`, `/etc/systemd/system/rino-*` and, on a receiver, `/etc/modprobe.d/rino-rtlsdr.conf`.
 
@@ -643,20 +633,20 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 
 | Problem | What to do |
 |---|---|
-| `cannot execute ... install.sh: Permission denied` | Start it with `sudo bash install.sh`, and unpack the zip file on the computer itself: section 2.6. |
-| The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in the Linode Cloud Firewall and ufw. Remove a wrong AAAA record. Then run `install.sh` again. Details: `/var/log/letsencrypt/letsencrypt.log`. |
+| `curl: (22) ... 404` | The repository is private: [docs/GITHUB.md](docs/GITHUB.md), section 2. Or the address has a typing error. |
+| The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in the Linode Cloud Firewall and ufw. Remove a wrong AAAA record. Then run `sudo rino-update server`. Details: `/var/log/letsencrypt/letsencrypt.log`. |
 | The browser shows a certificate error or no answer | Use the exact FQDN, not the IP address (in lab mode: [docs/LAB.md](docs/LAB.md), section 5). Check the expiry date with `sudo certbot certificates`. |
 | "502 Bad Gateway" | The application is not running: `sudo systemctl status rino-server`, then `journalctl -u rino-server`. |
 | Nobody can flag or open the Admin page | There is no Super Admin: `sudo rino-ctl user role NAME superadmin`. |
 | Authenticator codes are refused | Set the phone's time to automatic, and check the server with `timedatectl`. Each code works only once. |
 | No email arrives | Run `sudo rino-ctl email-test ADDRESS`. A time-out usually means that Linode blocks the port. Look in the spam folder, and use a sender address that your provider accepts. |
-| `--check` says that recordings are too large for the server | Lower `max_seconds` in `receiver.conf`, or raise `max_upload_mb` in `server.conf` and run the server's `install.sh` again: it adjusts nginx. |
+| `--check` says that recordings are too large for the server | Lower `max_seconds` in `receiver.conf`, or raise `max_upload_mb` in `server.conf` and run `sudo rino-update server`: it adjusts nginx. |
 | A new site is "Not verified" | Approve its position on the Admin page. |
 | "Clock FAILED", or "Time uncertain" | At the site: `sudo timedatectl set-ntp true`, and allow 123/UDP outward. With a GPS clock, set `clock = trusted` in `receiver.conf`. |
 | Uploads are refused with "507" | The server's storage is full. See the Health section of the Admin page. |
 | Files named `.rejected` at a site | The server refused them. See docs/OPERATIONS.md, section 2. |
 | The service does not start after a change of the settings | `sudo rino-ctl check-config` or `sudo rino-receiver --check-config` names the line. |
-| A recording folder on another disk is refused | Set `directory`, then run `install.sh` again: it gives the service access. |
+| A recording folder on another disk is refused | Set `directory`, then run `sudo rino-update client`: it gives the service access. |
 | "does not accept this site id and token" | `id` and `token` must match what the server printed. Make a new one with `receiver new-token ID`. |
 | "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
 | "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Run the installer with `--setup` and choose them, or enter the number after `device =` in `receiver.conf`. |

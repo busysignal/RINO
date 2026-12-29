@@ -1,4 +1,5 @@
 """Reads and validates receiver.conf."""
+
 import configparser
 import ipaddress
 import re
@@ -9,24 +10,31 @@ from . import clock
 
 MAX_SDRS = 3
 # driver: (default sample rate, the sample rates the hardware accepts)
-RATES = {"rtlsdr": (240000, [(225001, 300000), (900001, 2400000)]),
-         "hackrf": (2400000, [(2000000, 20000000)]),
-         "soapy": (240000, [(1, 100000000)]), "sim": (240000, [(1, 100000000)])}
+RATES = {
+    "rtlsdr": (240000, [(225001, 300000), (900001, 2400000)]),
+    "hackrf": (2400000, [(2000000, 20000000)]),
+    "soapy": (240000, [(1, 100000000)]),
+    "sim": (240000, [(1, 100000000)]),
+}
 
 
 class ConfigError(Exception):
+    """A setting is missing or cannot be used. The text is meant for people."""
+
     pass
 
 
 @dataclass
 class SDR:
+    """Settings of one SDR, from its [sdrN] section."""
+
     name: str
     driver: str
     device: str
-    channels: list          # [(frequency_hz, ctcss_hz), ...]
+    channels: list  # [(frequency_hz, ctcss_hz), ...]
     sample_rate: int
     iq_rate: int
-    gain: float             # None = automatic
+    gain: float  # None = automatic
     ppm: float
     squelch_db: float
     tolerance: float
@@ -49,12 +57,16 @@ class SDR:
             for center in ((lo + hi) // 2 + step, (lo + hi) // 2 - step):
                 if all(20000 <= abs(f - center) <= self.sample_rate * 0.4 for f in freqs):
                     return center
-        raise ConfigError(f"[{self.name}] the frequencies are too far apart for sample_rate "
-                          f"{self.sample_rate}. Use a second SDR, or a higher sample_rate.")
+        raise ConfigError(
+            f"[{self.name}] the frequencies are too far apart for sample_rate "
+            f"{self.sample_rate}. Use a second SDR, or a higher sample_rate."
+        )
 
 
 @dataclass
 class Config:
+    """All settings of this receiver, checked and ready to use."""
+
     site_id: str
     site_name: str
     lat: float
@@ -72,22 +84,29 @@ class Config:
     log_format: str = "text"
     warnings: list = field(default_factory=list)
     remote_allow: bool = True
-    status_page: bool = True        # 2.0.2: see status.py
+    status_page: bool = True  # 2.0.2: see status.py
     status_port: int = 8443
-    status_allow: list = field(default_factory=list)       # networks; empty = all private ones
+    status_allow: list = field(default_factory=list)  # networks; empty = all private ones
 
 
 def coordinate(text, what, limit, letters):
     """Reads a GPS coordinate: 41.62130, 41.62130 N, 41 37.278 N or 41 37 16.7 N."""
     clean = re.sub("[\u00b0\u2032\u2033\u2019\u201d'\":,]", " ", text.upper()).split()
     joined = " ".join(clean)
-    m = re.fullmatch(r"([NSEW])? ?([+-]?\d+(?:\.\d+)?)(?: (\d+(?:\.\d+)?))?"
-                     r"(?: (\d+(?:\.\d+)?))? ?([NSEW])?", joined)
+    m = re.fullmatch(
+        r"([NSEW])? ?([+-]?\d+(?:\.\d+)?)(?: (\d+(?:\.\d+)?))?"
+        r"(?: (\d+(?:\.\d+)?))? ?([NSEW])?",
+        joined,
+    )
     if not m or (m[1] and m[5]):
-        raise ConfigError(f"{what} '{text}' is not a coordinate. Examples: 41.62130 or 41 37.278 N")
+        raise ConfigError(
+            f"{what} '{text}' is not a coordinate. Examples: 41.62130 or 41 37.278 N"
+        )
     letter = m[1] or m[5]
     if letter and letter not in letters:
-        raise ConfigError(f"{what} '{text}' must end in {letters[0]} or {letters[1]}, not {letter}")
+        raise ConfigError(
+            f"{what} '{text}' must end in {letters[0]} or {letters[1]}, not {letter}"
+        )
     if letter and m[2][0] in "+-":
         raise ConfigError(f"{what} '{text}': use either a minus sign or a letter, not both")
     minutes, seconds = float(m[3] or 0), float(m[4] or 0)
@@ -100,6 +119,18 @@ def coordinate(text, what, limit, letters):
 
 
 def _numbers(text, what):
+    """Reads numbers that are separated by commas or spaces.
+
+    Args:
+        text: The text to read.
+        what: Name of the setting, for the message.
+
+    Returns:
+        A list of floats.
+
+    Raises:
+        ConfigError: If one of them is not a number.
+    """
     try:
         return [float(v) for v in text.replace(",", " ").split()]
     except ValueError:
@@ -108,23 +139,46 @@ def _numbers(text, what):
 
 def overlay(cp, settings):
     """2.0: lays settings from the dashboard over those of the file. All checks come after this."""
-    names = {s for s in cp.sections() if re.fullmatch(r"sdr\d+", s) and cp[s].getboolean("enabled", fallback=True)}
+    names = {
+        s
+        for s in cp.sections()
+        if re.fullmatch(r"sdr\d+", s) and cp[s].getboolean("enabled", fallback=True)
+    }
     if names != set(settings["sdrs"]):
-        raise ConfigError(f"the settings are for {', '.join(sorted(settings['sdrs']))}, and this receiver has "
-                          f"{', '.join(sorted(names))}")
+        raise ConfigError(
+            f"the settings are for {', '.join(sorted(settings['sdrs']))}, and this receiver has "
+            f"{', '.join(sorted(names))}"
+        )
     for name, d in settings["sdrs"].items():
         cp[name].update(
             frequency=", ".join(f"{f / 1e6:.6f}" for f, _ in d["channels"]),
-            ctcss=", ".join(repr(t) for _, t in d["channels"]), squelch_db=repr(d["squelch_db"]),
-            gain="auto" if d["gain"] is None else repr(d["gain"]), ppm=repr(d["ppm"]),
-            report_without_tone="yes" if d["report_without_tone"] else "no")
+            ctcss=", ".join(repr(t) for _, t in d["channels"]),
+            squelch_db=repr(d["squelch_db"]),
+            gain="auto" if d["gain"] is None else repr(d["gain"]),
+            ppm=repr(d["ppm"]),
+            report_without_tone="yes" if d["report_without_tone"] else "no",
+        )
     if not cp.has_section("recording"):
         cp.add_section("recording")
-    cp["recording"].update(pre_seconds=repr(settings["recording"]["pre_s"]),
-                           max_seconds=repr(settings["recording"]["max_s"]))
+    cp["recording"].update(
+        pre_seconds=repr(settings["recording"]["pre_s"]),
+        max_seconds=repr(settings["recording"]["max_s"]),
+    )
 
 
 def load(path, settings=None):
+    """Reads receiver.conf, with settings from the dashboard laid over it if there are any.
+
+    Args:
+        path: Path of the file.
+        settings: What came from the dashboard, in canonical form, or None.
+
+    Returns:
+        The checked Config.
+
+    Raises:
+        ConfigError: If the file cannot be read or a setting is wrong.
+    """
     cp = configparser.ConfigParser(inline_comment_prefixes=("#",), interpolation=None)
     try:
         with open(path, encoding="utf-8") as fh:
@@ -136,20 +190,48 @@ def load(path, settings=None):
         raise ConfigError(str(e)) from None
 
 
-KNOWN = {"site": "id name latitude longitude clock status_page status_port status_allow", "server": "url token ca_file",
-         "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
-         "remote": "allow",
-         "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
-                "sample_rate iq_rate lna_gain vga_gain amp antenna"}
+KNOWN = {
+    "site": "id name latitude longitude clock status_page status_port status_allow",
+    "server": "url token ca_file",
+    "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
+    "remote": "allow",
+    "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
+    "sample_rate iq_rate lna_gain vga_gain amp antenna",
+}
 
 
 def _build(cp):
+    """Checks every setting, and makes the Config from it.
+
+    Args:
+        cp: The parsed file, a ConfigParser.
+
+    Returns:
+        The checked Config.
+
+    Raises:
+        ConfigError: At the first setting that is wrong.
+    """
+
     def need(section, key):
+        """Reads a setting that must not be empty.
+
+        Args:
+            section: Name of the section.
+            key: Name of the setting.
+
+        Returns:
+            Its value.
+
+        Raises:
+            ConfigError: If it is missing.
+        """
         value = cp.get(section, key, fallback="").strip()
         if not value:
             raise ConfigError(f"[{section}] {key} is missing")
         return value
 
+    # Where this receiver is.
     site_id = need("site", "id").upper()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,31}", site_id):
         raise ConfigError("[site] id may use only letters, digits and dashes (2 to 32 characters)")
@@ -158,11 +240,13 @@ def _build(cp):
     if lat == 0 and lon == 0:
         raise ConfigError("[site] set latitude and longitude to where this receiver is installed")
 
+    # The server. Without TLS only for tests on this computer.
     url = need("server", "url").rstrip("/")
     u = urlparse(url)
     if u.scheme != "https" and u.hostname not in ("localhost", "127.0.0.1"):
         raise ConfigError("[server] url must start with https:// so that traffic is encrypted")
 
+    # Each enabled [sdrN] section becomes one SDR.
     sdrs = []
     for section in cp.sections():
         if not re.fullmatch(r"sdr\d+", section):
@@ -172,6 +256,7 @@ def _build(cp):
         s = cp[section]
         if not s.getboolean("enabled", fallback=True):
             continue
+        # Frequencies and tones: one tone for all, or one for each.
         freqs = _numbers(need(section, "frequency"), f"[{section}] frequency")
         tones = _numbers(need(section, "ctcss"), f"[{section}] ctcss")
         if len(tones) == 1:
@@ -182,6 +267,7 @@ def _build(cp):
             raise ConfigError(f"[{section}] frequency is in MHz, for example 441.625")
         if any(not 60 <= t <= 260 for t in tones):
             raise ConfigError(f"[{section}] ctcss is in Hz, between 60 and 260, for example 162.2")
+        # The kind of SDR, and what it is told.
         gain = s.get("gain", "auto").strip().lower()
         driver = s.get("driver", "rtlsdr").strip().lower()
         driver = {"nooelec": "rtlsdr", "rtl-sdr": "rtlsdr"}.get(driver, driver)
@@ -189,37 +275,51 @@ def _build(cp):
             raise ConfigError(f"[{section}] driver must be rtlsdr, hackrf, soapy or sim")
         rate = s.get("sample_rate", "auto").strip().lower()
         sdr = SDR(
-            name=section, driver=driver,
+            name=section,
+            driver=driver,
             device=s.get("device", "").strip(),
             channels=[(round(f * 1e6), t) for f, t in zip(freqs, tones)],
-            sample_rate=RATES[driver][0] if rate == "auto" else int(rate), iq_rate=s.getint("iq_rate", 24000),
-            gain=None if gain == "auto" else float(gain), ppm=s.getfloat("ppm", 0.0),
+            sample_rate=RATES[driver][0] if rate == "auto" else int(rate),
+            iq_rate=s.getint("iq_rate", 24000),
+            gain=None if gain == "auto" else float(gain),
+            ppm=s.getfloat("ppm", 0.0),
             squelch_db=s.getfloat("squelch_db", 8.0),
             tolerance=s.getfloat("ctcss_tolerance", 1.0),
             report_without_tone=s.getboolean("report_without_tone", fallback=False),
-            options=dict(s))
+            options=dict(s),
+        )
+        # Limits of the hardware and of the signal processing.
         if not any(lo <= sdr.sample_rate <= hi for lo, hi in RATES[driver][1]):
-            raise ConfigError(f"[{section}] a {driver} cannot use sample_rate {sdr.sample_rate}. "
-                              "Set it to auto")
+            raise ConfigError(
+                f"[{section}] a {driver} cannot use sample_rate {sdr.sample_rate}. Set it to auto"
+            )
         if not -200 <= sdr.ppm <= 200:
             raise ConfigError(f"[{section}] ppm must be between -200 and 200")
         if driver == "hackrf":
             lna, vga = s.getint("lna_gain", 24), s.getint("vga_gain", 30)
             if lna not in range(0, 41, 8) or vga not in range(0, 63, 2):
-                raise ConfigError(f"[{section}] lna_gain must be 0, 8, 16, 24, 32 or 40, and "
-                                  "vga_gain an even number from 0 to 62")
-            sdr.options.update(lna_gain=lna, vga_gain=vga,
-                               amp=s.getboolean("amp", fallback=False))
-        if not 20000 <= sdr.iq_rate <= 50000 or sdr.sample_rate % sdr.iq_rate \
-                or sdr.sample_rate < 4 * sdr.iq_rate or sdr.iq_rate % 20:
-            raise ConfigError(f"[{section}] sample_rate must be a whole multiple (4 or more) "
-                              "of iq_rate, and iq_rate between 20000 and 50000")
+                raise ConfigError(
+                    f"[{section}] lna_gain must be 0, 8, 16, 24, 32 or 40, and "
+                    "vga_gain an even number from 0 to 62"
+                )
+            sdr.options.update(lna_gain=lna, vga_gain=vga, amp=s.getboolean("amp", fallback=False))
+        if (
+            not 20000 <= sdr.iq_rate <= 50000
+            or sdr.sample_rate % sdr.iq_rate
+            or sdr.sample_rate < 4 * sdr.iq_rate
+            or sdr.iq_rate % 20
+        ):
+            raise ConfigError(
+                f"[{section}] sample_rate must be a whole multiple (4 or more) "
+                "of iq_rate, and iq_rate between 20000 and 50000"
+            )
         if not 0 < sdr.squelch_db <= 60:
             raise ConfigError(f"[{section}] squelch_db must be between 0 and 60 dB")
         if not 0 < sdr.tolerance <= 5:
             raise ConfigError(f"[{section}] ctcss_tolerance must be between 0 and 5 Hz")
-        assert sdr.center_hz      # raises if the channels do not fit
+        assert sdr.center_hz  # raises if the channels do not fit
         sdrs.append(sdr)
+    # All SDRs together: how many, and no two for the same device.
     if not sdrs:
         raise ConfigError("no SDR is enabled: add an [sdr1] section")
     if len(sdrs) > MAX_SDRS:
@@ -228,18 +328,40 @@ def _build(cp):
     for s in sdrs:
         if s.driver != "sim":
             if (s.driver, s.device) in seen:
-                raise ConfigError(f"[{s.name}] another SDR has the same 'device', or both have none. Enter the serial "
-                                  "number of each: sudo rino-receiver --list-sdrs shows them. Turn off what is not "
-                                  "there with enabled = no")
+                raise ConfigError(
+                    f"[{s.name}] another SDR has the same 'device', or both have none. Enter the serial "
+                    "number of each: sudo rino-receiver --list-sdrs shows them. Turn off what is not "
+                    "there with enabled = no"
+                )
             seen.add((s.driver, s.device))
 
     def rec(key, default, lo, hi):
+        """Reads a number from [recording].
+
+        Args:
+            key: Name of the setting.
+            default: Used if it is missing.
+            lo: Smallest value allowed.
+            hi: Largest value allowed.
+
+        Returns:
+            The number.
+
+        Raises:
+            ConfigError: If it is out of range.
+        """
         value = cp.getfloat("recording", key, fallback=default)
         if not lo <= value <= hi:
             raise ConfigError(f"[recording] {key} must be from {lo:g} to {hi:g}")
         return value
-    warnings = [f"[{s}] {k} is not a known setting and is ignored" for s in cp.sections() for k in cp[s]
-                if k not in KNOWN["sdr" if s.startswith("sdr") else s].split() and not k.startswith("sim_")]
+
+    # Typing errors in names of settings are reported, but do not stop anything.
+    warnings = [
+        f"[{s}] {k} is not a known setting and is ignored"
+        for s in cp.sections()
+        for k in cp[s]
+        if k not in KNOWN["sdr" if s.startswith("sdr") else s].split() and not k.startswith("sim_")
+    ]
     log_format = cp.get("recording", "log_format", fallback="text").strip().lower()
     if log_format not in ("text", "json"):
         raise ConfigError("[recording] log_format must be text or json")
@@ -247,25 +369,44 @@ def _build(cp):
     if keeper not in ("auto", "trusted"):
         raise ConfigError("[site] clock must be auto or trusted")
     clock.TRUSTED = keeper == "trusted"
+    # The status page: which port, and who may see it.
     port = cp.getint("site", "status_port", fallback=8443)
     if not 1024 <= port <= 65535:
         raise ConfigError("[site] status_port must be from 1024 to 65535")
     allow = cp.get("site", "status_allow", fallback="local").strip().lower()
     try:
-        networks = [] if allow in ("", "local") else [ipaddress.ip_network(n) for n in allow.replace(",", " ").split()]
+        networks = (
+            []
+            if allow in ("", "local")
+            else [ipaddress.ip_network(n) for n in allow.replace(",", " ").split()]
+        )
     except ValueError as e:
-        raise ConfigError(f"[site] status_allow must be local, or networks such as 192.168.10.0/24: {e}") from None
+        raise ConfigError(
+            f"[site] status_allow must be local, or networks such as 192.168.10.0/24: {e}"
+        ) from None
     if any(n.is_global or n.prefixlen == 0 for n in networks):
-        raise ConfigError("[site] status_allow: the status page has no login, so only private networks are possible")
+        raise ConfigError(
+            "[site] status_allow: the status page has no login, so only private networks are possible"
+        )
     return Config(
-        status_page=cp.getboolean("site", "status_page", fallback=True), status_port=port, status_allow=networks,
+        status_page=cp.getboolean("site", "status_page", fallback=True),
+        status_port=port,
+        status_allow=networks,
         remote_allow=cp.getboolean("remote", "allow", fallback=True),
-        rejected_keep_days=rec("rejected_keep_days", 30, 1, 3650), log_format=log_format, warnings=warnings,
-        site_id=site_id, site_name=cp.get("site", "name", fallback=site_id).strip() or site_id,
-        lat=lat, lon=lon, url=url, token=need("server", "token"),
+        rejected_keep_days=rec("rejected_keep_days", 30, 1, 3650),
+        log_format=log_format,
+        warnings=warnings,
+        site_id=site_id,
+        site_name=cp.get("site", "name", fallback=site_id).strip() or site_id,
+        lat=lat,
+        lon=lon,
+        url=url,
+        token=need("server", "token"),
         ca_file=cp.get("server", "ca_file", fallback="").strip(),
-        rec_dir=cp.get("recording", "directory",
-                       fallback="/var/lib/rino-receiver").strip(),
-        pre_s=rec("pre_seconds", 0.5, 0, 5), max_s=rec("max_seconds", 180, 1, 36000),
-        local_keep_days=rec("local_keep_days", 7, 0, 3650), local_max_gb=rec("local_max_gb", 10, 0.05, 100000),
-        sdrs=sdrs)
+        rec_dir=cp.get("recording", "directory", fallback="/var/lib/rino-receiver").strip(),
+        pre_s=rec("pre_seconds", 0.5, 0, 5),
+        max_s=rec("max_seconds", 180, 1, 36000),
+        local_keep_days=rec("local_keep_days", 7, 0, 3650),
+        local_max_gb=rec("local_max_gb", 10, 0.05, 100000),
+        sdrs=sdrs,
+    )

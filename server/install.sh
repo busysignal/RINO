@@ -1,7 +1,10 @@
 #!/bin/bash
 # Installs or updates the RINO server on Ubuntu 24.04 or later.
-# Unpack the package on this computer, in /usr/local/src (README.md, section 2.6), and start it with bash:
+# People start it with one line, which gets the newest release and runs this file:
+#   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
+# Options go after "-s --", or later:  sudo rino-update server OPTIONS.  Here they are, as this file takes them:
 #
+#   sudo bash install.sh                                       asks whether this is a lab, and for the address
 #   sudo bash install.sh rino.example.org                      Let's Encrypt certificate (free)
 #   sudo bash install.sh rino.example.org you@example.org      the same, with a contact address
 #   sudo bash install.sh rino.example.org --cert FULLCHAIN.pem --key KEY.pem      your own certificate
@@ -20,8 +23,22 @@
 #
 # The first form accepts the Let's Encrypt terms: https://letsencrypt.org/repository/
 set -euo pipefail
+
+# -----------------------------------------------------------------------------
+# 1. Names, folders and functions
+# -----------------------------------------------------------------------------
+
 cd "$(dirname "$0")"
-fail() { echo; echo "STOPPED: $*" >&2; exit 1; }
+
+# Stops with a message.
+# Arguments: the reason
+# Outputs: the message, to STDERR
+# Returns: never; ends with status 1
+fail() {
+    echo
+    echo "STOPPED: $*" >&2
+    exit 1
+}
 [ "$(id -u)" = 0 ] || fail "please run it with sudo."
 
 SITE=/etc/nginx/sites-available/rino
@@ -34,10 +51,13 @@ FQDN="" EMAIL="" CERT="" KEY="" DRY="" YES="" ROLLBACK=""
 # 2.0.1: lab mode. Its certificate authority, certificate and list of addresses are kept here.
 LAB="" ADDRS="" APP="" NAME="" LABDIR=/etc/rino/lab
 for f in rino_server/__init__.py server.conf.example nginx-rino.conf.template rino-server.service; do
-    [ -r "$f" ] || fail "$f is missing next to install.sh. Unpack the whole package and run install.sh in its folder rino/server."
+    [ -r "$f" ] || fail "$f is missing next to install.sh. Install with:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash"
 done
 
-healthy() {         # waits until the service answers. Versions before 1.8 have no /healthz
+# Waits for the service to answer: 40 tries, half a second apart. Versions before 1.8 have no /healthz.
+# Globals: CONF
+# Returns: 0 if it answers, else 1
+healthy() {
     local port
     port=$(awk -F= '/^\[/ {in_net = ($0 ~ /^\[network\]/)} in_net && $1 ~ /^port *$/ {sub("#.*", "", $2); gsub(" ", "", $2); print $2; exit}' $CONF)
     for _ in $(seq 1 40); do
@@ -49,8 +69,12 @@ healthy() {         # waits until the service answers. Versions before 1.8 have 
     return 1
 }
 
-# server-last is what ran until this update, server-before is the last other version.
-go_back() {         # the program only. New data stays: every version can read the present database
+# Puts another version in place. The program only: new data stays, and every version can read the present
+# database. server-last is what ran until this update, server-before is the last other version.
+# Globals: RELEASES
+# Arguments: last or before
+# Returns: 1 if there is none
+go_back() {
     local before
     before=$(readlink "$RELEASES/server-$1" 2>/dev/null) || true
     [ -n "$before" ] && [ -d "$before" ] || return 1
@@ -61,45 +85,108 @@ go_back() {         # the program only. New data stays: every version can read t
     systemctl daemon-reload
     systemctl restart rino-server || true
 }
+
+# Checks an IPv4 address.
+# Arguments: the address
+# Returns: 0 if it is one
 is_ipv4() {
-    local part; local -a parts
+    local part
+    local -a parts
     [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
-    IFS=. read -r -a parts <<< "$1"
+    IFS=. read -r -a parts <<<"$1"
     for part in "${parts[@]}"; do [ "$((10#$part))" -le 255 ] || return 1; done
 }
+
+# -----------------------------------------------------------------------------
+# 2. Options
+# -----------------------------------------------------------------------------
 while [ $# -gt 0 ]; do
     case "$1" in
-        --cert) CERT="${2:-}"; shift ;;
-        --key) KEY="${2:-}"; shift ;;
+        --cert)
+            CERT="${2:-}"
+            shift
+            ;;
+        --key)
+            KEY="${2:-}"
+            shift
+            ;;
         --dry-run) DRY=1 ;;
         --yes) YES=1 ;;
         --rollback) ROLLBACK=1 ;;
         --lab) LAB=1 ;;
-        --name) NAME="${2:-}"; shift ;;
+        --name)
+            NAME="${2:-}"
+            shift
+            ;;
         --with-app) APP=no ;;
         --without-app) APP=yes ;;
         *@*) EMAIL="$1" ;;
         -*) fail "unknown option $1" ;;
         *[!0-9.]*) FQDN="${1,,}" ;;
-        *) is_ipv4 "$1" || fail "'$1' is not an IPv4 address."
-           ADDRS="$ADDRS$1 " ;;
+        *)
+            is_ipv4 "$1" || fail "'$1' is not an IPv4 address."
+            ADDRS="$ADDRS$1 "
+            ;;
     esac
     shift || fail "a value is missing after --cert, --key or --name."
 done
+# --rollback needs nothing else.
 if [ -n "$ROLLBACK" ]; then
     NOW=$(readlink /opt/rino/server) || true
     go_back before || fail "there is no earlier version in $RELEASES to go back to."
-    ln -sfn "$NOW" "$RELEASES/server-before"        # so that a second --rollback returns here
+    ln -sfn "$NOW" "$RELEASES/server-before" # so that a second --rollback returns here
     healthy || fail "the earlier version does not answer. See: journalctl -u rino-server"
     echo "Now running: $(readlink /opt/rino/server). Users, settings and recordings were not touched."
     exit 0
 fi
+
+# -----------------------------------------------------------------------------
+# 3. Which address, which name, which certificate?
+# -----------------------------------------------------------------------------
+
 # An update takes the name (and your own certificate, if used) from the present configuration.
 OLD_CADDY=""
 if [ -e /etc/caddy/Caddyfile ] && grep -qE "RINO|Repeater (Input Recon|Watch)" /etc/caddy/Caddyfile; then
-    OLD_CADDY=1     # versions before 1.5 used Caddy
+    OLD_CADDY=1 # versions before 1.5 used Caddy
 fi
+# ---- 2.1.3: without any option, a new server asks what the client's installer asks: lab or internet?
+
+# Checks a full domain name.
+# Arguments: the name, in small letters
+# Returns: 0 if it is one
+is_fqdn() { [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]]; }
+if [ -z "$FQDN$LAB$ADDRS$CERT$KEY$YES$DRY" ] && [ ! -e "$SITE" ] && [ -z "$OLD_CADDY" ] && [ -t 0 ]; then
+    echo
+    echo "RINO $VERSION: setting up the server. Nothing is changed before you confirm at the end."
+    echo
+    echo "How will people and clients reach this server?"
+    echo "  1  In a lab or test network, by its IP address: $(hostname -I)"
+    echo "  2  On the internet, by a domain name (FQDN) that points to it"
+    while read -r -p "1 or 2: " ANSWER; do
+        case "$ANSWER" in 1 | 2) break ;; *) echo "  Please enter 1 or 2." ;; esac
+    done
+    if [ "$ANSWER" = 1 ]; then
+        LAB=1
+    else
+        while read -r -p "Domain name, such as rino.example.org: " ANSWER; do
+            ANSWER=${ANSWER#https://} ANSWER=${ANSWER%%/*} ANSWER=${ANSWER,,}
+            if ! is_fqdn "$ANSWER"; then
+                echo "  That is not a full domain name. On the internet, an IP address does not work."
+            elif ! getent ahosts "$ANSWER" >/dev/null; then
+                echo "  $ANSWER is not known in DNS yet. Add an A record that points to this server, and wait a few minutes."
+            else
+                FQDN=$ANSWER
+                break
+            fi
+        done
+    fi
+fi
+
 # ---- 2.0.2: the name of this deployment.
+
+# Checks the name of a deployment.
+# Arguments: the name
+# Returns: 0 if it can be used
 good_name() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9\ .-]{0,28}[A-Za-z0-9])?$ ]]; }
 NAME=${NAME#RINO }
 [ -z "$NAME" ] || good_name "$NAME" || fail "a name has 1 to 30 letters, digits, spaces, dots and dashes, such as W2DQ."
@@ -112,7 +199,10 @@ if [ -z "$NAME$OLD_NAME$DRY" ]; then
         echo "website and in authenticator apps, so set it before the first login."
         while read -r -p "Name [$NAME]: " ANSWER; do
             if [ -z "$ANSWER" ]; then break; fi
-            if good_name "${ANSWER#RINO }"; then NAME=${ANSWER#RINO }; break; fi
+            if good_name "${ANSWER#RINO }"; then
+                NAME=${ANSWER#RINO }
+                break
+            fi
             echo "1 to 30 letters, digits, spaces, dots and dashes, please."
         done
     fi
@@ -123,11 +213,11 @@ SHOWN_NAME=${NAME:-$OLD_NAME}
 if [ -z "$FQDN$LAB$ADDRS" ] && [ -r "$LABDIR/addresses" ] && grep -q "$LABDIR/server.pem" "$SITE" 2>/dev/null; then
     LAB=1 ADDRS=$(cat "$LABDIR/addresses")
 fi
-if [ -n "$LAB" ] && [ -z "$ADDRS" ] && [ -r "$LABDIR/addresses" ]; then      # --lab again: the same addresses
+if [ -n "$LAB" ] && [ -z "$ADDRS" ] && [ -r "$LABDIR/addresses" ]; then # --lab again: the same addresses
     ADDRS=$(cat "$LABDIR/addresses")
 fi
 [ -z "$ADDRS" ] || [ -n "$LAB" ] \
-    || fail "a certificate for the internet needs a domain name, not an IP address. For a test network:  sudo bash install.sh --lab $ADDRS"
+    || fail "a certificate for the internet needs a domain name, not an IP address. For a test network:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- --lab $ADDRS"
 [ -z "$APP" ] || [ -n "$LAB" ] || fail "--with-app and --without-app are only for lab mode. With a domain name the app is always required."
 if [ -n "$LAB" ]; then
     # 2.0.2: what was chosen before stays. A new lab starts without required apps.
@@ -136,7 +226,7 @@ if [ -n "$LAB" ]; then
     APP=${APP:-yes}
     [ -z "$FQDN$CERT$KEY$EMAIL" ] || fail "--lab takes only IPv4 addresses. It makes its own certificate."
     HERE=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9.]+$' | tr '\n' ' ' || true)
-    if [ -z "$ADDRS" ]; then        # first the address that this computer uses toward its gateway
+    if [ -z "$ADDRS" ]; then # first the address that this computer uses toward its gateway
         FIRST=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1 || true)
         ADDRS=$(printf '%s\n' $FIRST $HERE | awk 'NF && !seen[$0]++' | tr '\n' ' ')
         [ -n "$ADDRS" ] || fail "this computer has no IPv4 address yet."
@@ -144,13 +234,16 @@ if [ -n "$LAB" ]; then
     for a in $ADDRS; do
         [[ " $HERE " == *" $a "* ]] || echo "Warning: this computer does not have the address $a now. Receivers reach it there only if your network forwards it."
         case "$a" in
-            10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*|169.254.*|127.*) ;;
-            *) echo "Warning: $a is an internet address. Lab mode is meant for a private network. Do not open its ports to the internet."
-               [ "$a" != "${ADDRS%% *}" ] || APP=no ;;     # passwords alone are too weak there
+            10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 100.* | 169.254.* | 127.*) ;;
+            *)
+                echo "Warning: $a is an internet address. Lab mode is meant for a private network. Do not open its ports to the internet."
+                [ "$a" != "${ADDRS%% *}" ] || APP=no
+                ;; # passwords alone are too weak there
         esac
     done
-    FQDN=${ADDRS%% *}       # the address used in links
+    FQDN=${ADDRS%% *} # the address used in links
 fi
+# An update without options: address and certificate are those of the nginx site.
 if [ -z "$FQDN" ] && [ -e "$SITE" ]; then
     FQDN=$(awk '$1 == "server_name" && $2 != "_;" {sub(";", "", $2); print $2; exit}' "$SITE")
     if [ -z "$CERT" ]; then
@@ -161,11 +254,12 @@ if [ -z "$FQDN" ] && [ -e "$SITE" ]; then
 elif [ -z "$FQDN" ] && [ -n "$OLD_CADDY" ]; then
     FQDN=$(awk '$2 == "{" {print tolower($1); exit}' /etc/caddy/Caddyfile)
 fi
-[ -n "$FQDN" ] || fail "give the server's full domain name:  sudo bash install.sh rino.example.org
-For a test network without a domain name:  sudo bash install.sh --lab"
-[ -n "$LAB" ] || [[ "$FQDN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] \
+[ -n "$FQDN" ] || fail "give the server's full domain name:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- rino.example.org
+For a test network without a domain name:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- --lab"
+[ -n "$LAB" ] || is_fqdn "$FQDN" \
     || fail "'$FQDN' is not a fully qualified domain name (FQDN), such as rino.example.org. Leave out https:// and any slash."
 
+# Can the certificate work? Each of the three kinds has its own checks.
 if [ -n "$LAB" ]; then
     OTHERS=$(find /etc/nginx/conf.d /etc/nginx/sites-enabled -mindepth 1 ! -name rino ! -name default 2>/dev/null || true)
     # shellcheck disable=SC2086      # one name per word is meant here
@@ -186,13 +280,18 @@ else
     [ -n "$MATCH" ] || echo "Warning: $FQDN points to $ADDR- not to an address of this server. The certificate request will probably fail."
 fi
 
-# ---- What will happen. Nothing was changed up to here.
+# -----------------------------------------------------------------------------
+# 4. What will happen. Nothing was changed up to here
+# -----------------------------------------------------------------------------
 OLD_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/rino/server/rino_server/__init__.py 2>/dev/null || true)
 if [ -r /etc/os-release ]; then
     # shellcheck source=/dev/null
-    OS=$(. /etc/os-release; echo "$ID $VERSION_ID")
+    OS=$(
+        . /etc/os-release
+        echo "$ID $VERSION_ID"
+    )
     case "$OS" in
-        "ubuntu 24.04"|"ubuntu 24.10"|"ubuntu 2"[5-9]*) ;;
+        "ubuntu 24.04" | "ubuntu 24.10" | "ubuntu 2"[5-9]*) ;;
         *) echo "Warning: this is $OS. RINO is tested only with the packages of Ubuntu 24.04 and 26.04." ;;
     esac
 fi
@@ -224,13 +323,24 @@ elif [ -z "$CERT" ]; then
     echo "  - a certificate from Let's Encrypt, if there is none yet (this accepts their terms)"
 fi
 [ -z "$OLD_VERSION" ] || echo "  - first a copy of the database and settings. If the new version does not start, the old one returns"
-if [ -n "$DRY" ]; then echo; echo "Dry run: nothing was changed."; exit 0; fi
+if [ -n "$DRY" ]; then
+    echo
+    echo "Dry run: nothing was changed."
+    exit 0
+fi
 if [ -z "$YES" ]; then
     [ -t 0 ] || fail "nobody can answer here. Add --yes to go on without a question."
     read -r -p "Go on? [Y/n] " ANSWER
-    case "${ANSWER,,}" in ""|y|yes) ;; *) echo "Nothing was changed."; exit 0 ;; esac
+    case "${ANSWER,,}" in "" | y | yes) ;; *)
+        echo "Nothing was changed."
+        exit 0
+        ;;
+    esac
 fi
 
+# -----------------------------------------------------------------------------
+# 5. Packages, and what earlier versions left
+# -----------------------------------------------------------------------------
 echo "== Installing Ubuntu packages"
 apt-get update -q
 apt-get install -y -q python3 python3-numpy python3-aiohttp nginx openssl gnupg curl
@@ -257,6 +367,9 @@ for OLD in repeater-input-recon repeater-watch; do
     MOVED=1
 done
 
+# -----------------------------------------------------------------------------
+# 6. The program, in a folder of its own beside the running one
+# -----------------------------------------------------------------------------
 echo "== Installing the server"
 id rino >/dev/null 2>&1 || useradd --system --home /nonexistent --shell /usr/sbin/nologin rino
 install -d "$RELEASES" /etc/rino
@@ -275,49 +388,86 @@ if [ -n "${MOVED:-}" ]; then
     chown -R rino:rino /var/lib/rino
     chgrp rino /etc/rino/server.conf
 fi
+
+# -----------------------------------------------------------------------------
+# 7. Settings: what is there stays, what is missing is added
+# -----------------------------------------------------------------------------
 if [ ! -e /etc/rino/server.conf ]; then
     install -m 640 -g rino server.conf.example /etc/rino/server.conf
 fi
 # Settings files from earlier versions lack the newer sections: add them with their comments.
 grep -q '^\[colors\]' /etc/rino/server.conf \
-    || { echo; echo; sed -n '/^#  COLORS of the web pages/,/^search_area/p' server.conf.example; } >> /etc/rino/server.conf
+    || {
+        echo
+        echo
+        sed -n '/^#  COLORS of the web pages/,/^search_area/p' server.conf.example
+    } >>/etc/rino/server.conf
 grep -q '^\[access\]' /etc/rino/server.conf \
-    || { echo; echo; sed -n '/^#  ACCESS - /,/^from = /p' server.conf.example; } >> /etc/rino/server.conf
+    || {
+        echo
+        echo
+        sed -n '/^#  ACCESS - /,/^from = /p' server.conf.example
+    } >>/etc/rino/server.conf
 sed -i "s#^public_url *=.*#public_url = https://$FQDN#" /etc/rino/server.conf
 if [ -n "$NAME" ]; then
     sed -i -e '/^\[website\]/,/^\[[^w]/{/^name *=/d}' $CONF
     sed -i "s/^\[website\] *$/&\nname = $NAME/" $CONF
-    grep -q "^name = $NAME$" $CONF || printf '\n[website]\nname = %s\n' "$NAME" >> $CONF
+    grep -q "^name = $NAME$" $CONF || printf '\n[website]\nname = %s\n' "$NAME" >>$CONF
 fi
 # Outside a lab the app is required again. The program also checks this by itself.
 sed -i '/^lab_without_app *=/d' $CONF
 sed -i "s/^public_url = .*/&\nlab_without_app = ${APP:-no}/" $CONF
 grep -q '^\[location\]' /etc/rino/server.conf \
-    || { echo; echo; sed -n '/^#  LOCATION - /,$p' server.conf.example; } >> /etc/rino/server.conf
+    || {
+        echo
+        echo
+        sed -n '/^#  LOCATION - /,$p' server.conf.example
+    } >>/etc/rino/server.conf
 grep -q '^\[receivers\]' $CONF \
-    || { echo; echo; echo "# ---------------------------------------------------------------------"; \
-         sed -n '/^#  RECEIVERS/,/^position_tolerance_m/p' server.conf.example; } >> $CONF
+    || {
+        echo
+        echo
+        echo "# ---------------------------------------------------------------------"
+        sed -n '/^#  RECEIVERS/,/^position_tolerance_m/p' server.conf.example
+    } >>$CONF
 
 # The new version reads the settings before it replaces the old one.
 # Up to version 1.7 administrators could go without an authenticator app.
 sed -i -E 's/^mfa *= *(off|optional)( |$)/mfa = admins\2/' $CONF
 # Since 1.8.1 a login is always required. "yes" keeps it so if you ever go back to an earlier version.
 sed -i -E 's/^login_required *=.*/login_required = yes/' $CONF
+
+# Runs Python with the new program as the service's own user.
+# Globals: NEW
+# Arguments: those of python3
+# Returns: the status of python3
 as_rino() { (cd / && runuser -u rino -- env PYTHONPATH="$NEW" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 "$@"); }
-as_rino -m rino_server.ctl check-config || { rm -rf "$NEW"; fail "please correct $CONF. The server was not changed."; }
+as_rino -m rino_server.ctl check-config || {
+    rm -rf "$NEW"
+    fail "please correct $CONF. The server was not changed."
+}
+# What nginx and systemd must know, too.
 read -r DATA PORT MAXBODY < <(as_rino -c '
 import math; from rino_server.config import load
 c = load("/etc/rino/server.conf"); print(c.data_dir, c.port, math.ceil(c.max_upload_mb * 1e6 / 2**20) + 1)')
 # A data folder elsewhere: the service gets access to it, and waits until its disk is there.
 DROPIN=/etc/systemd/system/rino-server.service.d
 if [ "$DATA" != /var/lib/rino ]; then
-    case "$DATA" in /home/*|/root/*|/tmp/*) rm -rf "$NEW"; fail "the service cannot use $DATA. Choose a folder outside /home, /root and /tmp." ;; esac
+    case "$DATA" in /home/* | /root/* | /tmp/*)
+        rm -rf "$NEW"
+        fail "the service cannot use $DATA. Choose a folder outside /home, /root and /tmp."
+        ;;
+    esac
     install -d -o rino -g rino -m 750 "$DATA"
     install -d "$DROPIN"
-    printf '# Written by install.sh for [storage] directory\n[Unit]\nRequiresMountsFor=%s\n[Service]\nReadWritePaths=%s\n' "$DATA" "$DATA" > "$DROPIN/storage.conf"
+    printf '# Written by install.sh for [storage] directory\n[Unit]\nRequiresMountsFor=%s\n[Service]\nReadWritePaths=%s\n' "$DATA" "$DATA" >"$DROPIN/storage.conf"
 else
     rm -f "$DROPIN/storage.conf"
 fi
+
+# -----------------------------------------------------------------------------
+# 8. A copy of the database, and the commands
+# -----------------------------------------------------------------------------
 if [ -e "$DATA/rino.db" ]; then
     echo "== Copying the database before the update"
     install -d -o rino -g rino -m 700 "$DATA/before-update"
@@ -327,12 +477,15 @@ os.umask(0o077)
 a, b = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
 a.backup(b)
 assert b.execute("PRAGMA integrity_check").fetchone()[0] == "ok"' "$DATA/rino.db" "$DATA/before-update/rino_${OLD_VERSION:-0}_$STAMP.db" \
-        || { rm -rf "$NEW"; fail "the database could not be copied. The server was not changed."; }
+        || {
+            rm -rf "$NEW"
+            fail "the database could not be copied. The server was not changed."
+        }
     cp -p $CONF "$DATA/before-update/server_${OLD_VERSION:-0}_$STAMP.conf"
     find "$DATA/before-update" -name 'rino_*.db' -printf '%T@ %p\n' | sort -n | head -n -3 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 fi
 # Runs as the service's own user, so the database always stays writable for it.
-cat > /usr/local/bin/rino-ctl <<'EOF'
+cat >/usr/local/bin/rino-ctl <<'EOF'
 #!/bin/sh
 export PYTHONPATH=/opt/rino/server PYTHONDONTWRITEBYTECODE=1
 cd /
@@ -348,7 +501,7 @@ fi
 echo "Please run it with sudo." >&2
 exit 1
 EOF
-cat > /usr/local/bin/rino-backup <<'EOF'
+cat >/usr/local/bin/rino-backup <<'EOF'
 #!/bin/sh
 [ "$(id -u)" = 0 ] || { echo "Please run it with sudo." >&2; exit 1; }
 export PYTHONPATH=/opt/rino/server PYTHONDONTWRITEBYTECODE=1
@@ -359,8 +512,10 @@ chmod 755 /usr/local/bin/rino-ctl /usr/local/bin/rino-backup
 if [ -r ../rino-update.sh ]; then install -m 755 ../rino-update.sh /usr/local/bin/rino-update; fi
 install -m 644 rino-backup.service rino-backup.timer /etc/systemd/system/
 
-# Switch over. Until here the old version was running.
-if [ -d /opt/rino/server ] && [ ! -L /opt/rino/server ]; then       # up to version 1.7
+# -----------------------------------------------------------------------------
+# 9. Switch over. Until here the old version was running
+# -----------------------------------------------------------------------------
+if [ -d /opt/rino/server ] && [ ! -L /opt/rino/server ]; then # up to version 1.7
     mv /opt/rino/server "$RELEASES/server-${OLD_VERSION:-old}"
     ln -sfn "$RELEASES/server-${OLD_VERSION:-old}" /opt/rino/server
     cp /etc/systemd/system/rino-server.service "$RELEASES/server-${OLD_VERSION:-old}/" 2>/dev/null || true
@@ -374,6 +529,7 @@ install -m 644 rino-server.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q rino-server
 systemctl restart rino-server || true
+# Does it answer? If not, the old version comes back.
 if ! healthy; then
     journalctl -u rino-server -n 15 --no-pager 2>/dev/null || true
     if [ -n "$OLD_VERSION" ] && go_back last && healthy; then
@@ -389,20 +545,35 @@ find "$RELEASES" -maxdepth 1 -name 'server-[0-9o]*' -printf '%T@ %p\n' | sort -n
     [ "$d" = "$(readlink /opt/rino/server)" ] || [ "$d" = "$(readlink "$RELEASES/server-before")" ] || [ "$d" = "$(readlink "$RELEASES/server-last")" ] || rm -rf "$d"
 done
 
+# -----------------------------------------------------------------------------
+# 10. nginx and TLS
+# -----------------------------------------------------------------------------
 echo "== Setting up nginx and TLS for $FQDN"
 if [ -n "$OLD_CADDY" ]; then
     systemctl disable -q --now caddy || true
 fi
-back_to_caddy() { if [ -n "$OLD_CADDY" ]; then rm -f /etc/nginx/sites-enabled/rino; systemctl stop nginx || true; systemctl enable -q --now caddy || true; fi; }
+
+# Starts the web server of versions before 1.5 again, if nginx cannot take over.
+# Globals: OLD_CADDY
+back_to_caddy() { if [ -n "$OLD_CADDY" ]; then
+    rm -f /etc/nginx/sites-enabled/rino
+    systemctl stop nginx || true
+    systemctl enable -q --now caddy || true
+fi; }
 # Ubuntu's welcome page would answer for names that are not ours.
 if [ "$(readlink /etc/nginx/sites-enabled/default 2>/dev/null)" = /etc/nginx/sites-available/default ]; then
     rm /etc/nginx/sites-enabled/default
 fi
 install -d -m 755 /var/www/rino-acme
 
-write_site() {      # write_site CERT KEY, or without them: only port 80
+# Writes the nginx site from its template, checks it, and loads it. If nginx refuses it, the site before
+# returns.
+# Globals: FQDN, PORT, MAXBODY, LAB, ADDRS, SITE
+# Arguments: certificate and key; without them, only port 80 is served
+# Returns: never, if nginx refuses the site
+write_site() {
     sed -e "s#@FQDN@#$FQDN#g" -e "s#@CERT@#${1:-}#g" -e "s#@KEY@#${2:-}#g" \
-        -e "s#@PORT@#$PORT#g" -e "s#@MAXBODY@#$MAXBODY#g" nginx-rino.conf.template > "$SITE.new"
+        -e "s#@PORT@#$PORT#g" -e "s#@MAXBODY@#$MAXBODY#g" nginx-rino.conf.template >"$SITE.new"
     if [ -n "$LAB" ]; then
         # Browsers do not name the server they want when its address is an IP address. So RINO itself must
         # answer such requests, instead of the part that turns them away.
@@ -419,8 +590,9 @@ write_site() {      # write_site CERT KEY, or without them: only port 80
     [ -e /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' "$SITE.new"
     # shellcheck disable=SC2046      # one name per word is meant here
     if grep -rqsE "^[^#]*default_server" /etc/nginx/conf.d $(find /etc/nginx/sites-enabled -mindepth 1 ! -name rino); then
-        sed -i '/^#BEGIN-DEFAULT/,/^#END-DEFAULT/d' "$SITE.new"      # another site already has this role
+        sed -i '/^#BEGIN-DEFAULT/,/^#END-DEFAULT/d' "$SITE.new" # another site already has this role
     fi
+    # Without a certificate yet: only what Let's Encrypt has to see.
     if [ -z "${1:-}" ]; then
         sed -i -e '/^#BEGIN-DEFAULT/,/^#END-DEFAULT/d' -e '/^# Port 443/,$d' "$SITE.new"
     fi
@@ -431,43 +603,55 @@ write_site() {      # write_site CERT KEY, or without them: only port 80
     nginx -t -q || {
         mv "$SITE" "$SITE.failed"
         if [ -e "$SITE.before" ]; then mv "$SITE.before" "$SITE"; else rm -f /etc/nginx/sites-enabled/rino; fi
-        back_to_caddy; fail "nginx does not accept its configuration. See the message above."; }
+        back_to_caddy
+        fail "nginx does not accept its configuration. See the message above."
+    }
     systemctl enable -q nginx
     systemctl reload-or-restart nginx
 }
 
-# ---- 2.0.1: the lab's own certificate authority (CA). Receivers trust it, so TLS stays on and is checked.
-# The CA stays the same when the server gets other addresses. It can only vouch for IP addresses, never for
-# the name of a website, in case somebody adds it to a browser.
+# 2.0.1: makes the lab's own certificate authority (CA), and the server's certificate from it. Receivers trust
+# the CA, so TLS stays on and is checked. The CA stays the same when the server gets other addresses. It can
+# only vouch for IP addresses, never for the name of a website, in case somebody adds it to a browser.
+# Globals: LABDIR, ADDRS
 lab_certificate() {
     install -d -m 755 "$LABDIR"
-    local san="" a work; work=$(mktemp -d)
+    local san="" a work
+    work=$(mktemp -d)
     for a in $ADDRS; do san="$san${san:+,}IP:$a"; done
     if [ ! -e "$LABDIR/ca.key" ] || [ ! -e "$LABDIR/ca.pem" ]; then
         printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ca' 'prompt=no' '[dn]' "CN=RINO lab CA $(date +%F)" '[ca]' \
             'basicConstraints=critical,CA:TRUE,pathlen:0' 'keyUsage=critical,keyCertSign,cRLSign' 'subjectKeyIdentifier=hash' \
-            'nameConstraints=critical,permitted;IP:0.0.0.0/0.0.0.0,permitted;DNS:rino-lab.invalid' > "$work/ca.cnf"
-        (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -sha256 \
-            -config "$work/ca.cnf" -keyout "$LABDIR/ca.key" -out "$LABDIR/ca.pem" 2>/dev/null)
+            'nameConstraints=critical,permitted;IP:0.0.0.0/0.0.0.0,permitted;DNS:rino-lab.invalid' >"$work/ca.cnf"
+        (
+            umask 077
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -sha256 \
+                -config "$work/ca.cnf" -keyout "$LABDIR/ca.key" -out "$LABDIR/ca.pem" 2>/dev/null
+        )
     fi
     if [ ! -e "$LABDIR/server.pem" ] || [ "$(cat "$LABDIR/addresses" 2>/dev/null)" != "$ADDRS" ] \
         || ! openssl x509 -in "$LABDIR/server.pem" -noout -checkend $((180 * 86400)) >/dev/null; then
         printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' \
-            'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid' "subjectAltName=$san" > "$work/server.ext"
-        (umask 077; openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=RINO lab server" \
-            -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null)
+            'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid' "subjectAltName=$san" >"$work/server.ext"
+        (
+            umask 077
+            openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=RINO lab server" \
+                -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
+        )
         openssl x509 -req -in "$work/server.csr" -CA "$LABDIR/ca.pem" -CAkey "$LABDIR/ca.key" -set_serial "0x$(openssl rand -hex 16)" \
             -days 820 -sha256 -extfile "$work/server.ext" -out "$work/server.pem" 2>/dev/null
         openssl verify -CAfile "$LABDIR/ca.pem" "$work/server.pem" >/dev/null || fail "the lab certificate could not be made."
         install -m 600 "$work/server.key" "$LABDIR/server.key"
         install -m 644 "$work/server.pem" "$LABDIR/server.pem"
-        printf '%s' "$ADDRS" > "$LABDIR/addresses"
+        printf '%s' "$ADDRS" >"$LABDIR/addresses"
     fi
-    chmod 600 "$LABDIR/ca.key"; chmod 644 "$LABDIR/ca.pem" "$LABDIR/addresses"
-    install -m 644 "$LABDIR/ca.pem" /var/www/rino-acme/rino-lab-ca.crt     # only the public half, for the receivers
+    chmod 600 "$LABDIR/ca.key"
+    chmod 644 "$LABDIR/ca.pem" "$LABDIR/addresses"
+    install -m 644 "$LABDIR/ca.pem" /var/www/rino-acme/rino-lab-ca.crt # only the public half, for the receivers
     rm -rf "$work"
 }
 
+# The three kinds of certificate: made here, from Let's Encrypt, or your own.
 if [ -n "$LAB" ]; then
     lab_certificate
     CERT=$LABDIR/server.pem KEY=$LABDIR/server.key
@@ -480,15 +664,20 @@ elif [ -z "$CERT" ]; then
         certbot certonly --webroot -w /var/www/rino-acme -d "$FQDN" --cert-name "$FQDN" \
             --non-interactive --agree-tos "${CONTACT[@]}" --deploy-hook "systemctl reload nginx" || {
             back_to_caddy
-            fail "no certificate for $FQDN. Check that its DNS record points to this server and that TCP port 80 is open in the Linode Cloud Firewall and in ufw. Then run this script again.
-For a test network without a domain name:  sudo bash install.sh --lab"; }
+            fail "no certificate for $FQDN. Check that its DNS record points to this server and that TCP port 80 is open in the Linode Cloud Firewall and in ufw. Then run it again.
+For a test network without a domain name:  sudo rino-update server --lab"
+        }
     fi
 fi
 write_site "$CERT" "$KEY"
-if [ -z "$LAB" ] && [ -d "$LABDIR" ]; then       # no longer a lab: its CA must not be left lying around
+if [ -z "$LAB" ] && [ -d "$LABDIR" ]; then # no longer a lab: its CA must not be left lying around
     rm -rf "$LABDIR" /var/www/rino-acme/rino-lab-ca.crt
-    echo "Lab mode is over. At each receiver:  sudo bash install.sh --server $FQDN"
+    echo "Lab mode is over. At each client:  sudo rino-update client --server $FQDN"
 fi
+
+# -----------------------------------------------------------------------------
+# 11. What comes next
+# -----------------------------------------------------------------------------
 echo "Certificate: $(openssl x509 -in "$CERT" -noout -enddate | sed 's/notAfter=/valid until /')"
 
 cat <<EOF
@@ -496,7 +685,9 @@ cat <<EOF
 RINO $SHOWN_NAME is installed and running at  https://$FQDN
 Next:
   sudo rino-ctl user add NAME --admin   (yourself, as Super Admin$([ "$APP" = yes ] || echo "; have an authenticator app ready"))
-Then run the installer on each client. It asks to join, and you accept it on the Admin page of the website.
+Then on each client:
+  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
+It asks to join, and you accept it on the Admin page of the website.
 Add other people there, too. Status page of this server:  https://$FQDN/status
 Backups: see "Backups" in README.md.
 EOF
@@ -504,9 +695,9 @@ if [ -n "$LAB" ]; then
     PRINT=$(openssl x509 -in "$LABDIR/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//')
     echo "TCP ports 80 and 443 must be open from the networks of the receivers and viewers (VLAN, ufw)."
     echo
-    echo "LAB MODE. The browser warns about the certificate: see docs/LAB.md. At each receiver, in rino/receiver:"
-    for a in $ADDRS; do echo "  sudo bash install.sh --lab $a"; done
-    [ "$(wc -w <<< "$ADDRS")" -lt 2 ] || echo "  (use the one address that this receiver can reach)"
+    echo "LAB MODE. The browser warns about the certificate: see docs/LAB.md. On each client:"
+    for a in $ADDRS; do echo "  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --lab $a"; done
+    [ "$(wc -w <<<"$ADDRS")" -lt 2 ] || echo "  (use the one address that this receiver can reach)"
     echo "and compare the fingerprint it shows with this one:"
     echo "  $PRINT"
 else

@@ -33,24 +33,19 @@ If the server uses ufw: `sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo 
 
 ## 3. The server
 
-Copy the package to the server, and unpack it **there**, in `/usr/local/src`:
+Log in to the server, run this line, and answer `1` for a lab:
 
 ```
-scp RINO_2026-12-29_v2.1.2.zip YOU@192.168.10.5:
-ssh YOU@192.168.10.5
-sudo apt update && sudo apt install -y unzip
-sudo unzip -q -o RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
-cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/server
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 ```
 
-Then install. Choose one:
+It uses all IPv4 addresses of this computer. To name them yourself, or to answer in advance:
 
 ```
-sudo bash install.sh --lab                              # all IPv4 addresses of this computer
-sudo bash install.sh --lab 192.168.10.5 10.20.0.5       # only these; the first is used in links
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- --lab 192.168.10.5 10.20.0.5 --name W2DQ
 ```
 
-Add `--name W2DQ` to give the deployment a name; otherwise the installer asks. From GitHub: `sudo bash rino-update.sh --install server --lab --name W2DQ` ([GITHUB.md](GITHUB.md)).
+The first address is used in links. **While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
 
 ### Without an authenticator app
 
@@ -58,15 +53,15 @@ In lab mode, Super Admins and Super Users log in with their password alone. Chan
 
 | | |
 |---|---|
-| Require the app in the lab too | `sudo bash install.sh --lab --with-app` |
-| No longer require it | `sudo bash install.sh --lab --without-app` |
+| Require the app in the lab too | `sudo rino-update server --lab --with-app` |
+| No longer require it | `sudo rino-update server --lab --without-app` |
 | Somebody has set up an app already, and does not want it | They click **Turn off** on their Account page, or: `sudo rino-ctl user mfa-reset NAME` |
 
 This works only with a **private** IP address (10.x, 172.16 to 172.31, 192.168.x, 100.64 to 100.127). With a public IP address, or a domain name, the server requires the app whatever the settings say. When you leave lab mode, everybody with rights must set it up before they can go on.
 
 `--lab` without addresses keeps those of an existing lab. If the server's addresses have changed, name them.
 
-At the end the installer shows the **fingerprint** of the lab's CA. Keep it for the next section. Running `sudo bash install.sh` again shows it again.
+At the end the installer shows the **fingerprint** of the lab's CA. Keep it for the next section. Running `sudo rino-update server` again shows it again.
 
 Make your login:
 
@@ -76,14 +71,13 @@ sudo rino-ctl user add YOURNAME --admin
 
 ## 4. Each receiver
 
-Unpack the package in the same way, on the receiver. Use the server address that this receiver can reach:
+Plug in the SDRs, log in to the receiver, and run:
 
 ```
-cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/receiver
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
 ```
 
-Answer `1` to "Where is the RINO server?" and enter its IP address. (`sudo bash install.sh --lab 192.168.10.5` skips that question.) It fetches the CA from the server and shows its fingerprint. **Compare it with the one on the server** and answer. It also asks for site ID, position and SDRs, makes the token, and asks to join. **Accept the client on the server's Admin page.** Each question is explained in [INSTALL-CLIENT.md](INSTALL-CLIENT.md), section 3.
+Answer `1` to "Where is the RINO server?" and enter the server address that this receiver can reach. (`-s -- --lab 192.168.10.5` at the end of the line skips that question.) It fetches the CA from the server and shows its fingerprint. **Compare it with the one on the server** and answer. It also asks for site ID, position and SDRs, makes the token, and asks to join. **Accept the client on the server's Admin page.** Each question is explained in [INSTALL-CLIENT.md](INSTALL-CLIENT.md), section 3.
 
 Each client has a status page for the local network, `https://IP-OF-THE-CLIENT:8443`: see [INSTALL-CLIENT.md](INSTALL-CLIENT.md), section 4.
 
@@ -92,7 +86,7 @@ Each client has a status page for the local network, `https://IP-OF-THE-CLIENT:8
 **Many receivers, or a script:** give the fingerprint instead of comparing it:
 
 ```
-sudo bash install.sh --lab 192.168.10.5 --fingerprint AA:BB:CC:... --yes --id LAB-01 --position=40.949,-73.094
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --lab 192.168.10.5 --fingerprint AA:BB:CC:... --yes --id LAB-01 --position=40.949,-73.094
 ```
 
 The server and a receiver can also run on one computer.
@@ -111,10 +105,10 @@ Open `https://192.168.10.5`. The browser warns, because it does not know the lab
 
 | | On the server | At each receiver |
 |---|---|---|
-| New version | `sudo bash install.sh`: stays in lab mode | `sudo bash install.sh` |
-| The server got another address | `sudo bash install.sh --lab NEW-ADDRESS` | `sudo bash install.sh --lab NEW-ADDRESS`. The CA and its fingerprint stay the same |
-| **From the lab to real use** | `sudo bash install.sh rino.example.org` | `sudo bash install.sh --server rino.example.org` |
-| From real use to the lab | `sudo bash install.sh --lab` | `sudo bash install.sh --lab ADDRESS` |
+| New version | `sudo rino-update`: stays in lab mode | `sudo rino-update` |
+| The server got another address | `sudo rino-update server --lab NEW-ADDRESS` | `sudo rino-update client --lab NEW-ADDRESS`. The CA and its fingerprint stay the same |
+| **From the lab to real use** | `sudo rino-update server rino.example.org` | `sudo rino-update client --server rino.example.org` |
+| From real use to the lab | `sudo rino-update server --lab` | `sudo rino-update client --lab ADDRESS` |
 
 Users, sites, recordings and settings are kept in each case. The receiver's earlier settings are in `/etc/rino/receiver.conf.before`. When you leave lab mode, the server deletes the lab's CA.
 

@@ -40,6 +40,7 @@ Receivers before 1.8 do not report their clock, lost samples or queue. Their rep
 
 - Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
 - The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 2.1.3 changes only the installers. The programs work as in 2.1.2.
 - 2.1.2 adds only `rino-update`.
 - 2.1.1 changes only the client. Any mix with 2.1.0 works.
 - 2.1.0 adds one table (`enrollments`), which earlier versions ignore. Going back with `--rollback` keeps all clients and tokens; requests to join are then not shown. Clients before 2.1.0 work with a server 2.1.0. A client 2.1.0 works with a server before 2.1.0 if it has a token from that server.

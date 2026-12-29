@@ -66,7 +66,7 @@ group_window_seconds = 1.5
 #   everyone = required for all users
 mfa = admins
 
-# Only for lab mode (sudo bash install.sh --lab): yes = nobody has to set up an
+# Only for lab mode (sudo rino-update server --lab): yes = nobody has to set up an
 # authenticator app. It counts only while the server is reached by a private IP
 # address. With a domain name the app is always required.
 lab_without_app = no

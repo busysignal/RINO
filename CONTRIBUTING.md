@@ -14,9 +14,11 @@
 
 ```
 sudo apt install python3-numpy python3-aiohttp python3-requests python3-pytest gnupg openssl shellcheck
-pip install ruff
-ruff check .
-shellcheck -S warning install-*.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
+pip install ruff==0.16.9 shfmt-py==3.7.0.1
+ruff format --check . && ruff check .
+shfmt -i 4 -bn -ci -d *.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
+npx prettier@3.10.3 --check "server/rino_server/static/*.js" server/rino_server/static/style.css
+shellcheck -S warning *.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
 python3 -m pytest tests
 bash demo/run-demo.sh          # the whole system with five simulated sites
 ```
@@ -25,15 +27,15 @@ bash demo/run-demo.sh          # the whole system with five simulated sites
 
 ## Style
 
+[docs/STYLE.md](docs/STYLE.md) says how the code looks and how it is commented: a description for every function, and a comment for every step. These rules come on top:
+
 - Python 3.10 for the receiver and 3.12 for the server. Only packages that Ubuntu ships: a new dependency needs a reason in the pull request, and a line in `tools/sbom.py`.
-- Lines of at most 120 characters. `ruff.toml` holds the rules.
 - Short functions, plain English, comments that say *why*.
 - Nothing that waits for a disk or computes for long runs on the server's event loop. Use `self.read`, `self.write` or `self.media`.
 - One `self.write(work)` is one transaction. Files are removed only after it has been committed.
 - New rights go into `allowed()` in `accounts.py`, the only place that decides them. A test tries every address with every role.
 - Whatever changes something calls `store.audit` in the same transaction: no change without its entry.
 - `canonical()` and `digest()` in `devices.py` (server) and `remote.py` (receiver) must stay the same.
-- Longer files are divided by comments of the form `# ---- what follows ----`. Parts that came with a version carry its number.
 - Text for users says what happened and what to do.
 - Visitors without a login get only the addresses listed in `OPEN` in `accounts.py`, and none of them may hold data. A test goes through every address.
 

@@ -1,40 +1,60 @@
 "use strict";
-const OFFLINE_S = 45, LINGER_S = 10;
+// The map page. State first, then the map, the side panel, and the connection to the server.
+const OFFLINE_S = 45,
+  LINGER_S = 10;
 
-const receivers = new Map();      // site id -> receiver
-const txs = new Map();            // transmission id -> transmission
-const pins = new Map();           // site id -> {marker, look}
-let selected = null;              // transmission opened in the list
-let playing = null;               // reception whose audio is loaded
-let clockOffset = 0;              // server time minus this computer's time
-let map, circle = {show: false};
-let admin = false;                // Super Admin: may change receivers
-let editor = false;               // Super Admin or Super User: may flag, write notes and open devices
-let notices = [];                 // changes of receivers' settings, newest first
-let clicked = null;               // the site whose dot was clicked: it glows
-let locate = false;               // location estimates are on
-let area = null;                  // estimated area of the opened transmission: {id, key, data, layer}
+const receivers = new Map(); // site id -> receiver
+const txs = new Map(); // transmission id -> transmission
+const pins = new Map(); // site id -> {marker, look}
+let selected = null; // transmission opened in the list
+let playing = null; // reception whose audio is loaded
+let clockOffset = 0; // server time minus this computer's time
+let map,
+  circle = {show: false};
+let admin = false; // Super Admin: may change receivers
+let editor = false; // Super Admin or Super User: may flag, write notes and open devices
+let notices = []; // changes of receivers' settings, newest first
+let clicked = null; // the site whose dot was clicked: it glows
+let locate = false; // location estimates are on
+let area = null; // estimated area of the opened transmission: {id, key, data, layer}
 
+// ---- numbers in words ----
 const now = () => Date.now() / 1000 + clockOffset;
 const mhz = (f) => (f / 1e6).toFixed(4).replace(/0$/, "") + " MHz";
 const db = (v) => (v === null ? "" : Math.round(v) + " dB");
-const secs = (s) => (s < 60 ? s.toFixed(1) + " s" : Math.floor(s / 60) + " min " + Math.floor(s % 60) + " s");
-const gps = (r) => `${Math.abs(r.lat).toFixed(5)} ${r.lat < 0 ? "S" : "N"}, ` +
+const secs = (s) =>
+  s < 60 ? s.toFixed(1) + " s" : Math.floor(s / 60) + " min " + Math.floor(s % 60) + " s";
+const gps = (r) =>
+  `${Math.abs(r.lat).toFixed(5)} ${r.lat < 0 ? "S" : "N"}, ` +
   `${Math.abs(r.lon).toFixed(5)} ${r.lon < 0 ? "W" : "E"}`;
-const when = (t) => new Date(t * 1000).toLocaleString([], {
-  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
-const tone = (r) => (r.ctcss_measured === null ? "no tone"
-  : r.ctcss_measured.toFixed(1) + " Hz tone" + (r.ctcss_ok ? "" : " (not the target)"));
-const length = (x) => (x.active ? Math.max(now() - x.start, 0)
-  : x.end ? x.end - x.start : x.duration || 0);
+const when = (t) =>
+  new Date(t * 1000).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+const tone = (r) =>
+  r.ctcss_measured === null
+    ? "no tone"
+    : r.ctcss_measured.toFixed(1) + " Hz tone" + (r.ctcss_ok ? "" : " (not the target)");
+const length = (x) =>
+  x.active ? Math.max(now() - x.start, 0) : x.end ? x.end - x.start : x.duration || 0;
 
 // ---- map ------------------------------------------------------------------
 // The map reports who heard a signal. Every site has the same dot and circle; only popups differ.
 
+/**
+ * Decides what a site's popup lists: the opened transmission if there is one. Otherwise everything
+ * the site hears now, so 2 m and 70 cm appear together, and what ended a moment ago.
+ *
+ * @param {string} id Site ID.
+ * @returns {{tx: object, rx: object}[]}
+ */
 function siteLook(id) {
-  // What a site's popup lists: the opened transmission if there is one. Otherwise everything
-  // the site hears now, so 2 m and 70 cm appear together, and what ended a moment ago.
-  const mine = (t, test) => t.receptions.filter((x) => x.site_id === id && test(x)).map((rx) => ({tx: t, rx}));
+  const mine = (t, test) =>
+    t.receptions.filter((x) => x.site_id === id && test(x)).map((rx) => ({tx: t, rx}));
   const open = selected && txs.get(selected);
   const items = open ? mine(open, () => true) : [];
   if (!open) {
@@ -54,55 +74,120 @@ function siteLook(id) {
   return items;
 }
 
+/**
+ * Says how a site is doing.
+ *
+ * @param {string} id Site ID.
+ * @returns {string} "live" while it receives, "idle", or "off".
+ */
 function siteState(id) {
-  for (const t of txs.values()) if (t.active && t.receptions.some((x) => x.site_id === id && x.active)) return "live";
+  for (const t of txs.values())
+    if (t.active && t.receptions.some((x) => x.site_id === id && x.active)) return "live";
   const r = receivers.get(id);
   return r && r.last_seen && now() - r.last_seen < OFFLINE_S ? "idle" : "off";
 }
 
+/**
+ * Makes the words of a popup.
+ *
+ * @param {string} id Site ID.
+ * @param {string} name Its name.
+ * @param {{tx: object, rx: object}[]} items From siteLook().
+ */
 function popup(id, name, items) {
-  return el("div", {className: "pop"}, el("b", {textContent: id}),
+  return el(
+    "div",
+    {className: "pop"},
+    el("b", {textContent: id}),
     name && name !== id ? el("div", {className: "dim", textContent: name}) : null,
-    ...items.map(({tx, rx}) => el("div", {className: "item" + (rx.active ? "" : " done")},
-      el("div", {className: "big num", textContent: mhz(tx.frequency)}),
-      el("div", {textContent: tone(rx)}),
-      el("div", {className: "num", textContent: `${db(rx.snr_max_db)} above noise, ${secs(length(rx))}`}),
-      el("div", {className: "dim", textContent: rx.active ? "Receiving now" : when(rx.start)}),
-      rx.trusted ? null : el("div", {className: "warn", textContent: "Site not verified"}))));
+    ...items.map(({tx, rx}) =>
+      el(
+        "div",
+        {className: "item" + (rx.active ? "" : " done")},
+        el("div", {className: "big num", textContent: mhz(tx.frequency)}),
+        el("div", {textContent: tone(rx)}),
+        el("div", {
+          className: "num",
+          textContent: `${db(rx.snr_max_db)} above noise, ${secs(length(rx))}`,
+        }),
+        el("div", {className: "dim", textContent: rx.active ? "Receiving now" : when(rx.start)}),
+        rx.trusted ? null : el("div", {className: "warn", textContent: "Site not verified"}),
+      ),
+    ),
+  );
 }
 
+/**
+ * Brings dots, circles and popups up to date. Called twice a second, so it changes only what is
+ * different.
+ */
 function drawMap() {
   // Sites that were removed, or have moved, still appear for an opened old transmission.
   const spots = new Map();
-  for (const r of receivers.values()) if (r.lat !== null) spots.set(r.site_id, [r.lat, r.lon, r.name]);
+  for (const r of receivers.values())
+    if (r.lat !== null) spots.set(r.site_id, [r.lat, r.lon, r.name]);
   const open = selected && txs.get(selected);
   if (open) for (const x of open.receptions) spots.set(x.site_id, [x.lat, x.lon, x.site_name]);
 
-  for (const [id, pin] of pins) if (!spots.has(id)) {
-    pin.marker.remove(); pin.circle.remove(); pins.delete(id);
-  }
+  for (const [id, pin] of pins)
+    if (!spots.has(id)) {
+      pin.marker.remove();
+      pin.circle.remove();
+      pins.delete(id);
+    }
   for (const [id, [lat, lon, name]] of spots) {
     const items = siteLook(id);
     let pin = pins.get(id);
     if (!pin) {
-      const marker = L.marker([lat, lon], {title: `${id} ${name}`, alt: `${id} ${name}`,
-        icon: L.divIcon({className: "", iconSize: [20, 20], iconAnchor: [10, 10], popupAnchor: [0, -8],
-          html: '<div class="bloom"></div><div class="pin"></div>'})}).addTo(map);
+      const marker = L.marker([lat, lon], {
+        title: `${id} ${name}`,
+        alt: `${id} ${name}`,
+        icon: L.divIcon({
+          className: "",
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+          popupAnchor: [0, -8],
+          html: '<div class="bloom"></div><div class="pin"></div>',
+        }),
+      }).addTo(map);
       // The words change all the time. The button below them stays, or a click on it could get lost.
-      const words = el("div", {}), box = el("div", {}, words, editor && el("button", {className: "opendevice",
-        textContent: admin ? "Open and change settings" : "Open device", onclick: () => openDevice(id, admin)}));
+      const words = el("div", {}),
+        box = el(
+          "div",
+          {},
+          words,
+          editor &&
+            el("button", {
+              className: "opendevice",
+              textContent: admin ? "Open and change settings" : "Open device",
+              onclick: () => openDevice(id, admin),
+            }),
+        );
       box.className = "sitebox";
-      marker.bindPopup(box, {autoClose: false, closeOnClick: false, autoPan: false, minWidth: 170});
+      marker.bindPopup(box, {
+        autoClose: false,
+        closeOnClick: false,
+        autoPan: false,
+        minWidth: 170,
+      });
       // With nothing heard, a click shows the site's name instead.
-      marker.on("popupopen", () => { if (!siteLook(id).length) say(pins.get(id), siteCard(id), "card"); });
+      marker.on("popupopen", () => {
+        if (!siteLook(id).length) say(pins.get(id), siteCard(id), "card");
+      });
       // Closed with its x: the site is no longer the clicked one. Later, because a click on the dot
       // also closes the popup first, and is handled below.
-      marker.on("popupclose", () => setTimeout(() => {
-        if (clicked === id && !marker.isPopupOpen()) { clicked = null; bloom(); }
-      }, 0));
+      marker.on("popupclose", () =>
+        setTimeout(() => {
+          if (clicked === id && !marker.isPopupOpen()) {
+            clicked = null;
+            bloom();
+          }
+        }, 0),
+      );
       marker.on("click", () => {
         clicked = clicked === id ? null : id;
-        if (clicked) marker.openPopup(); else marker.closePopup();
+        if (clicked) marker.openPopup();
+        else marker.closePopup();
         bloom();
       });
       pin = {marker, words, circle: L.circle([lat, lon], {radius: 0, interactive: false})};
@@ -112,7 +197,14 @@ function drawMap() {
     pin.circle.setLatLng([lat, lon]);
     if (circle.show) {
       pin.circle.setRadius(circle.meters);
-      pin.circle.setStyle({color: circle.color, weight: circle.width, opacity: 0.9, fillOpacity: circle.fill}).addTo(map);
+      pin.circle
+        .setStyle({
+          color: circle.color,
+          weight: circle.width,
+          opacity: 0.9,
+          fillOpacity: circle.fill,
+        })
+        .addTo(map);
     } else pin.circle.remove();
     const ids = items.map((x) => x.rx.id);
     if (ids.length) {
@@ -121,14 +213,22 @@ function drawMap() {
       if (ids.some((x) => !(pin.shown || []).includes(x))) pin.marker.openPopup();
     } else if (pin.shown && pin.shown.length) {
       // The signal is over. A site that somebody clicked stays open and shows its name instead.
-      if (clicked === id) say(pin, siteCard(id), "card"); else pin.marker.closePopup();
+      if (clicked === id) say(pin, siteCard(id), "card");
+      else pin.marker.closePopup();
     }
     pin.shown = ids;
   }
   bloom();
 }
 
-// Puts new words into a popup. Its size is worked out again only when something was added or removed.
+/**
+ * Puts new words into a popup. Its size is worked out again only when something was added or
+ * removed.
+ *
+ * @param {object} pin From pins.
+ * @param {Node} content
+ * @param {string} look Changes when lines are added or removed.
+ */
 function say(pin, content, look) {
   pin.words.replaceChildren(content);
   if (pin.look !== look && pin.marker.isPopupOpen()) pin.marker.getPopup().update();
@@ -136,13 +236,17 @@ function say(pin, content, look) {
 }
 
 // ---- 2.0: bloom ----
-// Dots glow in orange while their site receives, and in light blue when they were clicked. The idea is
-// the bloom effect of map viewers: light that adds up. It is the same for every site: it says that a
-// site hears something, not how strongly. Its strength is [map] bloom in server.conf.
+/**
+ * Dots glow in orange while their site receives, and in light blue when they were clicked. The
+ * idea is the bloom effect of map viewers: light that adds up. It is the same for every site: it
+ * says that a site hears something, not how strongly. Its strength is [map] bloom in server.conf.
+ */
 function bloom() {
   for (const [id, pin] of pins) {
     const dot = pin.marker.getElement() && pin.marker.getElement().querySelector(".bloom");
-    if (dot) dot.className = "bloom" + (siteState(id) === "live" ? " live" : "") + (clicked === id ? " clicked" : "");
+    if (dot)
+      dot.className =
+        "bloom" + (siteState(id) === "live" ? " live" : "") + (clicked === id ? " clicked" : "");
     // Only the clicked site offers its button. Otherwise popups that open by themselves would cover more of the map.
     pin.words.parentElement.classList.toggle("clicked", clicked === id);
     // Its popup lies above the others, or one of them could cover the button.
@@ -151,178 +255,456 @@ function bloom() {
   }
 }
 
+/**
+ * Makes the words for a site that hears nothing now.
+ *
+ * @param {string} id Site ID.
+ */
 function siteCard(id) {
   const r = receivers.get(id);
-  return el("div", {className: "pop"}, el("b", {textContent: `${id} ${r ? r.name : ""}`}),
+  return el(
+    "div",
+    {className: "pop"},
+    el("b", {textContent: `${id} ${r ? r.name : ""}`}),
     el("div", {className: "dim", textContent: r ? status(r)[1] : "Removed"}),
     r && el("div", {className: "num", textContent: gps(r)}),
-    ...notices.filter((n) => n.site_id === id).slice(0, 1).map((n) => el("div", {className: "small", textContent: noticeText(n)})));
+    ...notices
+      .filter((n) => n.site_id === id)
+      .slice(0, 1)
+      .map((n) => el("div", {className: "small", textContent: noticeText(n)})),
+  );
 }
 
 // ---- 2.0: changes of receivers' settings, beside the map ----
+/**
+ * Describes a change of settings in one line.
+ *
+ * @param {object} n From state().notices.
+ */
 function noticeText(n) {
-  const what = {confirmed: "Changed and confirmed", failed: "Change failed, earlier settings kept", "changed at site": "Changed at the site"}[n.state] || "Change under way";
+  const what =
+    {
+      confirmed: "Changed and confirmed",
+      failed: "Change failed, earlier settings kept",
+      "changed at site": "Changed at the site",
+    }[n.state] || "Change under way";
   return `${what} ${when(n.state_at)}: ${n.summary}`;
 }
+/** Draws the list of changes beside the map. */
 function drawNotices() {
   $("changes").hidden = !notices.length;
-  $("notices").replaceChildren(...notices.slice(0, 6).map((n) => el("li", {className: n.state === "confirmed" ? "" : "open"},
-    el("b", {textContent: n.site_id + (n.frequencies ? ": frequencies" : ": settings")}), el("div", {textContent: noticeText(n)}))));
+  $("notices").replaceChildren(
+    ...notices
+      .slice(0, 6)
+      .map((n) =>
+        el(
+          "li",
+          {className: n.state === "confirmed" ? "" : "open"},
+          el("b", {textContent: n.site_id + (n.frequencies ? ": frequencies" : ": settings")}),
+          el("div", {textContent: noticeText(n)}),
+        ),
+      ),
+  );
 }
 
+/** Moves the map so that all sites are visible. */
 function fit() {
   const sites = [...receivers.values()].filter((r) => r.lat !== null);
   const all = L.latLngBounds([]);
-  for (const r of sites) all.extend(L.latLng(r.lat, r.lon).toBounds(2 * (circle.show ? circle.meters : 3000)));
+  for (const r of sites)
+    all.extend(L.latLng(r.lat, r.lon).toBounds(2 * (circle.show ? circle.meters : 3000)));
   if (sites.length) map.fitBounds(all, {padding: [20, 20]});
   else map.setView([39, -96], 4);
 }
 
 // ---- estimated area -------------------------------------------------------
 
+/** Removes the estimated area from the map. */
 function clearArea() {
   if (area && area.layer) area.layer.remove();
   area = null;
 }
 
-// Fetches the area for the opened transmission, and again when its reports change.
+/** Fetches the area for the opened transmission, and again when its reports change. */
 async function updateArea() {
   const t = selected && txs.get(selected);
-  if (!t || !locate) { clearArea(); return; }
-  const key = JSON.stringify([t.id, t.active, t.silent, t.receptions.map((r) => [r.id, r.active, r.snr_avg_db])]);
+  if (!t || !locate) {
+    clearArea();
+    return;
+  }
+  const key = JSON.stringify([
+    t.id,
+    t.active,
+    t.silent,
+    t.receptions.map((r) => [r.id, r.active, r.snr_avg_db]),
+  ]);
   if (area && area.key === key) return;
   clearArea();
-  const mine = area = {id: t.id, key, data: null, layer: null};
+  const mine = (area = {id: t.id, key, data: null, layer: null});
   if (t.active) return;
-  try { mine.data = await api(`/api/transmission/${t.id}/location`); } catch (e) { mine.data = {reason: e.message}; }
-  if (area !== mine) return;                        // another one was opened meanwhile
+  try {
+    mine.data = await api(`/api/transmission/${t.id}/location`);
+  } catch (e) {
+    mine.data = {reason: e.message};
+  }
+  if (area !== mine) return; // another one was opened meanwhile
   if (mine.data.rows) mine.layer = drawArea(mine.data).addTo(map);
   drawLog();
 }
 
+/**
+ * Turns the answer into a layer for the map.
+ *
+ * @param {object} a The answer of /api/transmission/ID/location. Rows of 0, 1 and 2, north first.
+ */
 function drawArea(a) {
-  const c = el("canvas", {width: a.rows[0].length, height: a.rows.length}), g = c.getContext("2d");
+  const c = el("canvas", {width: a.rows[0].length, height: a.rows.length}),
+    g = c.getContext("2d");
   g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--search-area");
-  a.rows.forEach((row, y) => [...row].forEach((v, x) => {
-    if (v !== "0") { g.globalAlpha = v === "2" ? 0.5 : 0.25; g.fillRect(x, y, 1, 1); }
-  }));
-  return L.imageOverlay(c.toDataURL(), [[a.south, a.west], [a.north, a.east]], {pane: "area", alt: "Estimated area"});
+  a.rows.forEach((row, y) =>
+    [...row].forEach((v, x) => {
+      if (v !== "0") {
+        g.globalAlpha = v === "2" ? 0.5 : 0.25;
+        g.fillRect(x, y, 1, 1);
+      }
+    }),
+  );
+  return L.imageOverlay(
+    c.toDataURL(),
+    [
+      [a.south, a.west],
+      [a.north, a.east],
+    ],
+    {pane: "area", alt: "Estimated area"},
+  );
 }
 
+/**
+ * Describes the estimated area, and what it cannot say.
+ *
+ * @param {object} t The opened transmission.
+ */
 function areaText(t) {
   if (!locate) return null;
   const a = area && area.id === t.id ? area.data : null;
-  if (t.active) return el("p", {className: "area", textContent: "Estimated area: shown when the transmission ends."});
+  if (t.active)
+    return el("p", {
+      className: "area",
+      textContent: "Estimated area: shown when the transmission ends.",
+    });
   if (!a) return el("p", {className: "area", textContent: "Estimated area: calculating."});
   const left = a.left_out && a.left_out.length ? ` Not used: ${a.left_out.join("; ")}.` : "";
-  if (!a.rows) return el("p", {className: "area", textContent: `No estimated area: ${a.reason}.${left}`});
+  if (!a.rows)
+    return el("p", {className: "area", textContent: `No estimated area: ${a.reason}.${left}`});
   const size = (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + " sq mi";
-  return el("div", {className: "area"},
+  return el(
+    "div",
+    {className: "area"},
     el("b", {textContent: "Estimated area of the transmitter"}),
     el("div", {}, el("i", {className: "key likely"}), `50% likely: within ${size(a.area50)}`),
     el("div", {}, el("i", {className: "key possible"}), `90% likely: within ${size(a.area90)}`),
-    el("div", {textContent: `From ${a.heard} sites that heard it` +
-      (t.silent.length ? `. Listening, but heard nothing: ${t.silent.join(", ")}` : "") + "." + left}),
-    el("p", {className: "small", textContent: "This is a search area, not a position. It assumes one transmitter that did not move, " +
-      "similar antennas at all sites, and typical terrain. It says nothing about who was transmitting."}),
-    el("button", {textContent: "Zoom to area", onclick: () => {
-      for (const p of pins.values()) p.marker.closePopup();
-      map.fitBounds([[a.south, a.west], [a.north, a.east]], {padding: [20, 20]});
-    }}));
+    el("div", {
+      textContent:
+        `From ${a.heard} sites that heard it` +
+        (t.silent.length ? `. Listening, but heard nothing: ${t.silent.join(", ")}` : "") +
+        "." +
+        left,
+    }),
+    el("p", {
+      className: "small",
+      textContent:
+        "This is a search area, not a position. It assumes one transmitter that did not move, " +
+        "similar antennas at all sites, and typical terrain. It says nothing about who was transmitting.",
+    }),
+    el("button", {
+      textContent: "Zoom to area",
+      onclick: () => {
+        for (const p of pins.values()) p.marker.closePopup();
+        map.fitBounds(
+          [
+            [a.south, a.west],
+            [a.north, a.east],
+          ],
+          {padding: [20, 20]},
+        );
+      },
+    }),
+  );
 }
 
 // ---- side panel -----------------------------------------------------------
 
+/**
+ * Says what a site does, or what is wrong with it.
+ *
+ * @param {object} r The receiver.
+ * @returns {[boolean, string]} Whether there is a problem, and the text.
+ */
 function status(r) {
   if (!r.last_seen) return [true, "Never connected"];
   if (now() - r.last_seen >= OFFLINE_S) return [true, "Offline since " + when(r.last_seen)];
   const bad = r.sdrs.filter((s) => s.error).map((s) => `${s.name}: ${s.error}`);
-  if (r.status !== "approved") bad.unshift("Not verified: " + (r.reason || "position waiting for approval on the Admin page"));
+  if (r.status !== "approved")
+    bad.unshift(
+      "Not verified: " + (r.reason || "position waiting for approval on the Admin page"),
+    );
   if (r.health.clock_synced === false) bad.push("clock is not synchronized");
-  if (Math.abs(r.clock_error) > 2) bad.push(`clock is off by ${Math.abs(r.clock_error).toFixed(0)} s`);
+  if (Math.abs(r.clock_error) > 2)
+    bad.push(`clock is off by ${Math.abs(r.clock_error).toFixed(0)} s`);
   if (bad.length) return [true, bad.join("; ")];
   return [false, r.sdrs.flatMap((s) => s.channels.map((c) => mhz(c.frequency))).join(", ")];
 }
 
+/** Draws the list of sites. */
 function drawReceivers() {
   const items = [...receivers.values()].map((r) => {
-    const [problem, text] = status(r), kind = siteState(r.site_id);
-    return el("li", {}, el("button", {
-        onclick: () => { clicked = r.site_id; if (r.lat !== null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 11)); }},
-      el("span", {className: "dot " + kind}),
-      el("span", {textContent: r.site_id}),
-      el("span", {className: "dim", textContent: r.name || ""}),
-      el("span", {className: "detail" + (problem ? " problem" : ""), textContent: text}),
-      r.lat !== null && el("span", {className: "detail num", textContent: gps(r)})));
+    const [problem, text] = status(r),
+      kind = siteState(r.site_id);
+    return el(
+      "li",
+      {},
+      el(
+        "button",
+        {
+          onclick: () => {
+            clicked = r.site_id;
+            if (r.lat !== null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 11));
+          },
+        },
+        el("span", {className: "dot " + kind}),
+        el("span", {textContent: r.site_id}),
+        el("span", {className: "dim", textContent: r.name || ""}),
+        el("span", {className: "detail" + (problem ? " problem" : ""), textContent: text}),
+        r.lat !== null && el("span", {className: "detail num", textContent: gps(r)}),
+      ),
+    );
   });
-  $("receivers").replaceChildren(...(items.length ? items
-    : [el("li", {className: "empty", textContent: "None yet. Install a client, and accept it on the Admin page"})]));
+  $("receivers").replaceChildren(
+    ...(items.length
+      ? items
+      : [
+          el("li", {
+            className: "empty",
+            textContent: "None yet. Install a client, and accept it on the Admin page",
+          }),
+        ]),
+  );
 }
 
+/**
+ * Says whether the filters let a transmission through.
+ *
+ * @param {object} t
+ */
 function visible(t) {
-  return (!$("freq").value || t.frequency === Number($("freq").value)) &&
-         (!$("flagged").checked || t.flagged);
+  return (
+    (!$("freq").value || t.frequency === Number($("freq").value)) &&
+    (!$("flagged").checked || t.flagged)
+  );
 }
 
+/**
+ * Draws the opened transmission: who heard it, recordings, doubts, area, note and flag.
+ *
+ * @param {object} t
+ */
 function details(t) {
-  const rows = t.receptions.map((r) => el("tr", {},
-    el("td", {textContent: r.site_id, title: r.site_name || ""}),
-    el("td", {className: "num", textContent: db(r.snr_max_db)}),
-    el("td", {className: "num", textContent: r.ctcss_measured === null ? "none" : r.ctcss_measured.toFixed(1)}),
-    el("td", {className: "num", textContent: r.offset_hz === null ? "" : Math.round(r.offset_hz)}),
-    el("td", {}, ...(r.iq_bytes ? [
-      r.iq_bytes <= 80e6 && el("button", {textContent: "Listen", onclick: () => { playing = r.id; drawLog(); }}), " ",
-      el("a", {href: `/api/reception/${r.id}/iq`, textContent: "IQ",
-               title: `${(r.iq_bytes / 1e6).toFixed(1)} MB, SigMF format`})]
-      : [el("span", {className: "dim", textContent: r.active ? "recording"
-        : {deleted: "deleted", missing: "missing"}[r.iq_state] || "no file"})]))));
-  const note = el("input", {value: t.note, placeholder: "Note", maxLength: 2000, "aria-label": "Note"});
-  const save = () => api(`/api/transmission/${t.id}`, {note: note.value}).catch((e) => alert(e.message));
-  note.addEventListener("keydown", (e) => { if (e.key === "Enter") { save(); note.blur(); } });
-  return el("div", {className: "body"},
-    el("table", {}, el("thead", {}, el("tr", {},
-      ...["Site", "Signal", "Tone Hz", "Offset Hz", "Recording"].map((h) => el("th", {textContent: h})))),
-      el("tbody", {}, ...rows)),
+  const rows = t.receptions.map((r) =>
+    el(
+      "tr",
+      {},
+      el("td", {textContent: r.site_id, title: r.site_name || ""}),
+      el("td", {className: "num", textContent: db(r.snr_max_db)}),
+      el("td", {
+        className: "num",
+        textContent: r.ctcss_measured === null ? "none" : r.ctcss_measured.toFixed(1),
+      }),
+      el("td", {
+        className: "num",
+        textContent: r.offset_hz === null ? "" : Math.round(r.offset_hz),
+      }),
+      el(
+        "td",
+        {},
+        ...(r.iq_bytes
+          ? [
+              r.iq_bytes <= 80e6 &&
+                el("button", {
+                  textContent: "Listen",
+                  onclick: () => {
+                    playing = r.id;
+                    drawLog();
+                  },
+                }),
+              " ",
+              el("a", {
+                href: `/api/reception/${r.id}/iq`,
+                textContent: "IQ",
+                title: `${(r.iq_bytes / 1e6).toFixed(1)} MB, SigMF format`,
+              }),
+            ]
+          : [
+              el("span", {
+                className: "dim",
+                textContent: r.active
+                  ? "recording"
+                  : {deleted: "deleted", missing: "missing"}[r.iq_state] || "no file",
+              }),
+            ]),
+      ),
+    ),
+  );
+  const note = el("input", {
+    value: t.note,
+    placeholder: "Note",
+    maxLength: 2000,
+    "aria-label": "Note",
+  });
+  const save = () =>
+    api(`/api/transmission/${t.id}`, {note: note.value}).catch((e) => alert(e.message));
+  note.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      save();
+      note.blur();
+    }
+  });
+  return el(
+    "div",
+    {className: "body"},
+    el(
+      "table",
+      {},
+      el(
+        "thead",
+        {},
+        el(
+          "tr",
+          {},
+          ...["Site", "Signal", "Tone Hz", "Offset Hz", "Recording"].map((h) =>
+            el("th", {textContent: h}),
+          ),
+        ),
+      ),
+      el("tbody", {}, ...rows),
+    ),
     ...t.doubts.map((d) => el("p", {className: "warn", textContent: d})),
-    t.grouping === "tentative" && el("p", {className: "small", textContent:
-      "Grouped by time and frequency. Two stations transmitting together can look like one."}),
-    t.unknown.length > 0 && el("p", {className: "small", textContent:
-      `Not known whether they were listening: ${t.unknown.join(", ")}.`}),
+    t.grouping === "tentative" &&
+      el("p", {
+        className: "small",
+        textContent:
+          "Grouped by time and frequency. Two stations transmitting together can look like one.",
+      }),
+    t.unknown.length > 0 &&
+      el("p", {
+        className: "small",
+        textContent: `Not known whether they were listening: ${t.unknown.join(", ")}.`,
+      }),
     areaText(t),
-    playing && t.receptions.some((r) => r.id === playing) &&
+    playing &&
+      t.receptions.some((r) => r.id === playing) &&
       el("audio", {controls: true, autoplay: true, src: `/api/reception/${playing}/audio.wav`}),
     !editor && t.note ? el("p", {className: "area", textContent: `Note: ${t.note}`}) : null,
-    editor && el("div", {className: "note"}, note, el("button", {textContent: "Save", onclick: save}),
-      el("button", {className: "toggle", textContent: t.flagged ? "Remove flag" : "Flag as possible Interference",
-        onclick: () => api(`/api/transmission/${t.id}`, {flagged: !t.flagged}).catch((e) => alert(e.message))})));
+    editor &&
+      el(
+        "div",
+        {className: "note"},
+        note,
+        el("button", {textContent: "Save", onclick: save}),
+        el("button", {
+          className: "toggle",
+          textContent: t.flagged ? "Remove flag" : "Flag as possible Interference",
+          onclick: () =>
+            api(`/api/transmission/${t.id}`, {flagged: !t.flagged}).catch((e) => alert(e.message)),
+        }),
+      ),
+  );
 }
 
-const sig = (t) => JSON.stringify([t.active, t.flagged, t.note, t.start, t.end, t.id === selected,
-  t.id === selected && playing, t.receptions.map((r) => [r.id, r.active, r.snr_max_db, r.iq_bytes,
-    r.ctcss_measured, r.iq_state, r.trusted]), t.doubts, t.silent, t.unknown, t.id === selected && area && area.id === t.id && area.data]);
+/**
+ * Everything that a row of the list shows. A row is drawn again only if this has changed.
+ *
+ * @param {object} t
+ */
+const sig = (t) =>
+  JSON.stringify([
+    t.active,
+    t.flagged,
+    t.note,
+    t.start,
+    t.end,
+    t.id === selected,
+    t.id === selected && playing,
+    t.receptions.map((r) => [
+      r.id,
+      r.active,
+      r.snr_max_db,
+      r.iq_bytes,
+      r.ctcss_measured,
+      r.iq_state,
+      r.trusted,
+    ]),
+    t.doubts,
+    t.silent,
+    t.unknown,
+    t.id === selected && area && area.id === t.id && area.data,
+  ]);
 
+/** Draws the list of transmissions. Rows in which somebody types or listens are left alone. */
 function drawLog() {
   const list = [...txs.values()].filter(visible).sort((a, b) => b.start - a.start);
   const old = new Map([...$("log").children].map((li) => [li.dataset.id, li]));
   const items = list.map((t) => {
-    const was = old.get(String(t.id)), s = sig(t);
+    const was = old.get(String(t.id)),
+      s = sig(t);
     if (was && was.dataset.sig === s) return was;
-    const li = el("li", {className: (t.active ? "active " : "") + (t.id === selected ? "selected" : "")},
-      el("button", {className: "head", onclick: () => select(t.id), "aria-expanded": String(t.id === selected)},
-        el("span", {}, el("span", {className: "freq num", textContent: mhz(t.frequency)}), " ",
+    const li = el(
+      "li",
+      {className: (t.active ? "active " : "") + (t.id === selected ? "selected" : "")},
+      el(
+        "button",
+        {
+          className: "head",
+          onclick: () => select(t.id),
+          "aria-expanded": String(t.id === selected),
+        },
+        el(
+          "span",
+          {},
+          el("span", {className: "freq num", textContent: mhz(t.frequency)}),
+          " ",
           t.flagged ? el("span", {className: "flag", textContent: "Flagged"}) : null,
-          t.doubts.length ? el("span", {className: "flag", textContent: " Uncertain", title: t.doubts.join(" ")}) : null),
-        el("span", {className: "dur num", textContent: t.active ? "Live " + secs(length(t)) : secs(length(t))}),
-        el("span", {className: "sites", textContent: `${when(t.start)}, heard by ` +
-          [...new Set(t.receptions.map((r) => r.site_id))].join(", ") + (t.note ? `. ${t.note}` : "")})),
-      t.id === selected && details(t));
-    li.dataset.id = t.id; li.dataset.sig = s; li.dataset.playing = playing || "";
-    const busy = was && t.id === selected && was.querySelector(".body") && was.dataset.playing === li.dataset.playing &&
+          t.doubts.length
+            ? el("span", {className: "flag", textContent: " Uncertain", title: t.doubts.join(" ")})
+            : null,
+        ),
+        el("span", {
+          className: "dur num",
+          textContent: t.active ? "Live " + secs(length(t)) : secs(length(t)),
+        }),
+        el("span", {
+          className: "sites",
+          textContent:
+            `${when(t.start)}, heard by ` +
+            [...new Set(t.receptions.map((r) => r.site_id))].join(", ") +
+            (t.note ? `. ${t.note}` : ""),
+        }),
+      ),
+      t.id === selected && details(t),
+    );
+    li.dataset.id = t.id;
+    li.dataset.sig = s;
+    li.dataset.playing = playing || "";
+    const busy =
+      was &&
+      t.id === selected &&
+      was.querySelector(".body") &&
+      was.dataset.playing === li.dataset.playing &&
       ((was.contains(document.activeElement) && document.activeElement.tagName === "INPUT") ||
-       (was.querySelector("audio") && !was.querySelector("audio").paused));
+        (was.querySelector("audio") && !was.querySelector("audio").paused));
     if (!busy) return li;
     // The note is being typed or the audio is playing: update only the rest of the row.
-    for (const part of [".head", "table", ".area", ".toggle"]) if (was.querySelector(part)) was.querySelector(part).replaceWith(li.querySelector(part));
+    for (const part of [".head", "table", ".area", ".toggle"])
+      if (was.querySelector(part)) was.querySelector(part).replaceWith(li.querySelector(part));
     was.className = li.className;
     was.dataset.sig = s;
     return was;
@@ -330,35 +712,65 @@ function drawLog() {
   // Move rows only when the order changed: moving one would interrupt typing or audio.
   const cur = [...$("log").children];
   if (!items.length) {
-    $("log").replaceChildren(el("li", {className: "empty", textContent:
-      $("flagged").checked ? "Nothing flagged yet." : "Nothing heard yet. Signals appear here as they are received."}));
+    $("log").replaceChildren(
+      el("li", {
+        className: "empty",
+        textContent: $("flagged").checked
+          ? "Nothing flagged yet."
+          : "Nothing heard yet. Signals appear here as they are received.",
+      }),
+    );
   } else {
     const keep = new Set(items);
     for (const c of cur) if (!keep.has(c)) c.remove();
-    items.forEach((li, i) => { if ($("log").children[i] !== li) $("log").insertBefore(li, $("log").children[i] || null); });
+    items.forEach((li, i) => {
+      if ($("log").children[i] !== li) $("log").insertBefore(li, $("log").children[i] || null);
+    });
   }
 }
 
+/**
+ * Opens a transmission, or closes it if it is open.
+ *
+ * @param {?number} id
+ */
 function select(id) {
   selected = selected === id ? null : id;
   playing = null;
   if (selected) {
-    for (const p of pins.values()) { p.marker.closePopup(); p.shown = []; }
+    for (const p of pins.values()) {
+      p.marker.closePopup();
+      p.shown = [];
+    }
     const pts = txs.get(selected).receptions.map((r) => [r.lat, r.lon]);
-    if (!pts.every((p) => map.getBounds().contains(p))) map.fitBounds(pts, {padding: [90, 90], maxZoom: 12});
+    if (!pts.every((p) => map.getBounds().contains(p)))
+      map.fitBounds(pts, {padding: [90, 90], maxZoom: 12});
   }
   draw();
 }
 
+/** Offers every known frequency in the filter. */
 function drawFreqs() {
   const want = new Set([...txs.values()].map((t) => t.frequency));
-  for (const r of receivers.values()) for (const s of r.sdrs) for (const c of s.channels) want.add(c.frequency);
+  for (const r of receivers.values())
+    for (const s of r.sdrs) for (const c of s.channels) want.add(c.frequency);
   const have = new Set([...$("freq").options].map((o) => Number(o.value)));
-  for (const f of [...want].sort((a, b) => a - b)) if (!have.has(f)) $("freq").add(new Option(mhz(f), f));
+  for (const f of [...want].sort((a, b) => a - b))
+    if (!have.has(f)) $("freq").add(new Option(mhz(f), f));
 }
 
-function draw() { $("live").hidden = !selected; updateArea(); drawFreqs(); drawReceivers(); drawNotices(); drawLog(); drawMap(); }
+/** Draws everything. */
+function draw() {
+  $("live").hidden = !selected;
+  updateArea();
+  drawFreqs();
+  drawReceivers();
+  drawNotices();
+  drawLog();
+  drawMap();
+}
 
+/** Twice a second: counts the seconds of live signals. */
 function tick() {
   for (const li of $("log").querySelectorAll("li.active")) {
     const t = txs.get(Number(li.dataset.id));
@@ -369,6 +781,7 @@ function tick() {
 
 // ---- data -----------------------------------------------------------------
 
+/** Loads everything from the server. The first time, this also makes the map. */
 async function refresh() {
   const s = await api("/api/state");
   clockOffset = s.time - Date.now() / 1000;
@@ -386,25 +799,34 @@ async function refresh() {
   $("who").textContent = s.user || "";
   receivers.clear();
   for (const r of s.receivers) receivers.set(r.site_id, r);
-  for (const t of txs.values()) t.active = 0;     // the new list says what is live now
+  for (const t of txs.values()) t.active = 0; // the new list says what is live now
   for (const t of s.transmissions) txs.set(t.id, t);
   if (!map) {
     map = L.map("map");
-    map.createPane("area").style.zIndex = 300;      // above the streets, below the circles
-    L.tileLayer(s.tile_url, {maxZoom: 19, attribution: el("span", {textContent: s.tile_attribution}).innerHTML}).addTo(map);
+    map.createPane("area").style.zIndex = 300; // above the streets, below the circles
+    L.tileLayer(s.tile_url, {
+      maxZoom: 19,
+      attribution: el("span", {textContent: s.tile_attribution}).innerHTML,
+    }).addTo(map);
     fit();
     $("more").hidden = s.transmissions.length < 200;
   }
   draw();
 }
 
+/** Follows the changes that the server sends. */
 function listen() {
   const es = new EventSource("/api/stream");
   // On every (re)connection, fetch everything: events may have been missed.
   es.addEventListener("hello", () => {
-    refresh().then(() => { $("link").textContent = "Live"; $("link").className = ""; }).catch(console.error);
+    refresh()
+      .then(() => {
+        $("link").textContent = "Live";
+        $("link").className = "";
+      })
+      .catch(console.error);
   });
-  es.addEventListener("settings", () => refresh().catch(console.error));    // changed on the Admin page
+  es.addEventListener("settings", () => refresh().catch(console.error)); // changed on the Admin page
   es.addEventListener("tx", (e) => {
     const t = JSON.parse(e.data);
     txs.set(t.id, t);
@@ -420,10 +842,16 @@ function listen() {
   es.onerror = () => {
     $("link").textContent = "Connection lost, retrying";
     $("link").className = "lost";
-    if (es.readyState === EventSource.CLOSED) setTimeout(() => api("/api/state").then(listen, () => setTimeout(listen, 5000)), 3000);
+    if (es.readyState === EventSource.CLOSED)
+      setTimeout(() => api("/api/state").then(listen, () => setTimeout(listen, 5000)), 3000);
   };
 }
 
+/**
+ * Loads older transmissions.
+ *
+ * @param {boolean} reset Start from the newest, after a filter was changed.
+ */
 async function older(reset) {
   const shown = [...txs.values()].filter(visible);
   const q = new URLSearchParams();
@@ -436,9 +864,15 @@ async function older(reset) {
   draw();
 }
 
+// ---- start ----
 $("live").onclick = () => select(selected);
 $("more").onclick = () => older(false);
-$("freq").onchange = $("flagged").onchange = () => { drawLog(); older(true); };
-setInterval(() => { if (map) tick(); }, 500);
+$("freq").onchange = $("flagged").onchange = () => {
+  drawLog();
+  older(true);
+};
+setInterval(() => {
+  if (map) tick();
+}, 500);
 setInterval(drawReceivers, 10000);
 listen();

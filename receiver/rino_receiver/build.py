@@ -1,5 +1,9 @@
-"""2.1: which build this is. git writes commit and date into this file when a package is made (see .gitattributes);
-after "git clone" the installer does it."""
+"""2.1: which build this is.
+
+git writes commit and date into this file when a package is made: see .gitattributes. After
+"git clone" the installer does it.
+"""
+
 COMMIT, DATE = "$Format:%h$", "$Format:%cs$"
 
 

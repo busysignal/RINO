@@ -1,17 +1,47 @@
 """Strict checks of what receivers and browsers send. Every problem becomes a clear 400."""
+
 import math
 
 from aiohttp import web
 
 
 def bad(what):
+    """Makes the answer to a request that is wrong.
+
+    Args:
+        what: What is wrong.
+
+    Returns:
+        An exception to raise: HTTP 400.
+    """
     return web.HTTPBadRequest(text=what)
 
 
 def number(v, name, lo, hi, required=False, whole=False):
+    """Checks a number.
+
+    Args:
+        v: The value to check.
+        name: Its name, for the message.
+        lo: Smallest value allowed.
+        hi: Largest value allowed.
+        required: Whether it may not be missing.
+        whole: Whether it must be a whole number.
+
+    Returns:
+        The number, or None if it is missing.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
     if v is None and not required:
         return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+    if (
+        isinstance(v, bool)
+        or not isinstance(v, (int, float))
+        or not math.isfinite(v)
+        or not lo <= v <= hi
+    ):
         raise bad(f"{name} must be a number from {lo:g} to {hi:g}")
     if whole and v != int(v):
         raise bad(f"{name} must be a whole number")
@@ -19,6 +49,19 @@ def number(v, name, lo, hi, required=False, whole=False):
 
 
 def boolean(v, name, required=False):
+    """Checks for true or false.
+
+    Args:
+        v: The value to check.
+        name: Its name, for the message.
+        required: Whether it may not be missing.
+
+    Returns:
+        The value, or None if it is missing.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
     if v is None and not required:
         return None
     if not isinstance(v, bool):
@@ -27,6 +70,20 @@ def boolean(v, name, required=False):
 
 
 def text(v, name, longest, required=False):
+    """Checks a text, and cuts it to its longest length.
+
+    Args:
+        v: The value to check.
+        name: Its name, for the message.
+        longest: Characters that are kept.
+        required: Whether it may not be missing.
+
+    Returns:
+        The text, or None if it is missing.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
     if v is None and not required:
         return None
     if not isinstance(v, str) or "\0" in v:
@@ -35,6 +92,19 @@ def text(v, name, longest, required=False):
 
 
 def items(v, name, most):
+    """Checks a list of objects.
+
+    Args:
+        v: The value to check.
+        name: Its name, for the message.
+        most: How many it may have.
+
+    Returns:
+        The list, empty if it is missing.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
     if v is None:
         return []
     if not isinstance(v, list) or len(v) > most or not all(isinstance(i, dict) for i in v):
@@ -42,52 +112,117 @@ def items(v, name, most):
     return v
 
 
-HEALTH = {"queue_pending": 1e9, "queue_rejected": 1e9, "queue_corrupt": 1e9, "queue_oldest_s": 1e10,
-          "queue_bytes": 1e15, "lost_recordings": 1e9, "live_dropped": 1e9, "orphans": 1e9,
-          "clock_error_ms": 1e12, "disk_free": 1e16, "temperature_c": 200}
+HEALTH = {
+    "queue_pending": 1e9,
+    "queue_rejected": 1e9,
+    "queue_corrupt": 1e9,
+    "queue_oldest_s": 1e10,
+    "queue_bytes": 1e15,
+    "lost_recordings": 1e9,
+    "live_dropped": 1e9,
+    "orphans": 1e9,
+    "clock_error_ms": 1e12,
+    "disk_free": 1e16,
+    "temperature_c": 200,
+}
 
 
 def heartbeat(b, site, now):
+    """Checks what a client says about itself.
+
+    Args:
+        b: The body of the request.
+        site: Site ID of the receiver.
+        now: When it arrived, in Unix seconds.
+
+    Returns:
+        Only the known fields.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong.
+    """
     sdrs = []
     for s in items(b.get("sdrs"), "sdrs", 3):
-        sdrs.append({
-            "name": text(s.get("name"), "sdr name", 20, True), "driver": text(s.get("driver"), "sdr driver", 20),
-            "ok": boolean(s.get("ok"), "sdr ok", True), "error": text(s.get("error"), "sdr error", 200),
-            "noise_dbfs": number(s.get("noise_dbfs"), "noise_dbfs", -300, 100),
-            "lost_ms": number(s.get("lost_ms"), "lost_ms", 0, 1e13),
-            "channels": [{"frequency": number(c.get("frequency"), "frequency", 1e6, 6e9, True),
-                          "ctcss": number(c.get("ctcss"), "ctcss", 60, 260, True),
-                          "squelch_db": number(c.get("squelch_db"), "squelch_db", 0, 60)}
-                         for c in items(s.get("channels"), "channels", 20)]})
+        sdrs.append(
+            {
+                "name": text(s.get("name"), "sdr name", 20, True),
+                "driver": text(s.get("driver"), "sdr driver", 20),
+                "ok": boolean(s.get("ok"), "sdr ok", True),
+                "error": text(s.get("error"), "sdr error", 200),
+                "noise_dbfs": number(s.get("noise_dbfs"), "noise_dbfs", -300, 100),
+                "lost_ms": number(s.get("lost_ms"), "lost_ms", 0, 1e13),
+                "channels": [
+                    {
+                        "frequency": number(c.get("frequency"), "frequency", 1e6, 6e9, True),
+                        "ctcss": number(c.get("ctcss"), "ctcss", 60, 260, True),
+                        "squelch_db": number(c.get("squelch_db"), "squelch_db", 0, 60),
+                    }
+                    for c in items(s.get("channels"), "channels", 20)
+                ],
+            }
+        )
     h = b.get("health")
     if h is not None and not isinstance(h, dict):
         raise bad("health must be an object")
     health = {k: number(h.get(k), k, 0, top) for k, top in HEALTH.items()} if h else {}
     if h:
         health["clock_synced"] = boolean(h.get("clock_synced"), "clock_synced")
-    return {"name": text(b.get("name"), "name", 80) or site, "lat": number(b.get("lat"), "lat", -90, 90, True),
-            "lon": number(b.get("lon"), "lon", -180, 180, True), "received": now,
-            "clock_error": round(number(b.get("time"), "time", 0, 1e11, True) - now, 2),
-            "version": text(b.get("version"), "version", 20), "sdrs": sdrs, "health": health,
-            "system": system(b.get("system")), "remote": remote(b.get("remote"))}
+    return {
+        "name": text(b.get("name"), "name", 80) or site,
+        "lat": number(b.get("lat"), "lat", -90, 90, True),
+        "lon": number(b.get("lon"), "lon", -180, 180, True),
+        "received": now,
+        "clock_error": round(number(b.get("time"), "time", 0, 1e11, True) - now, 2),
+        "version": text(b.get("version"), "version", 20),
+        "sdrs": sdrs,
+        "health": health,
+        "system": system(b.get("system")),
+        "remote": remote(b.get("remote")),
+    }
 
 
 # ---- 2.0: what a receiver says about its computer and its settings ----
 
+
 def system(b):
+    """Checks when a client's computer and program started.
+
+    Args:
+        b: That part of the heartbeat, or None from old clients.
+
+    Returns:
+        Only the known fields, or None.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong.
+    """
     if b is None:
         return None
     if not isinstance(b, dict):
         raise bad("system must be an object")
-    return {"boot_id": text(b.get("boot_id"), "boot_id", 64, True),
-            "booted": number(b.get("booted"), "booted", 0, 1e11, True),
-            "started": number(b.get("started"), "started", 0, 1e11, True)}
+    return {
+        "boot_id": text(b.get("boot_id"), "boot_id", 64, True),
+        "booted": number(b.get("booted"), "booted", 0, 1e11, True),
+        "started": number(b.get("started"), "started", 0, 1e11, True),
+    }
 
 
 def remote(b):
+    """Checks the settings that a client reports.
+
+    Args:
+        b: That part of the heartbeat, or None from old clients.
+
+    Returns:
+        Only the known fields, or None.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong.
+    """
     if b is None:
         return None
     from .devices import check_settings
+
     if not isinstance(b, dict) or not isinstance(b.get("limits"), dict):
         raise bad("remote must be an object with limits")
     settings, limits = check_settings(b.get("settings")), {}
@@ -95,21 +230,44 @@ def remote(b):
         d = b["limits"].get(name)
         if not isinstance(d, dict):
             raise bad(f"limits of {name[:20]} are missing")
-        limits[name] = {"driver": text(d.get("driver"), "driver", 20, True),
-                        "sample_rate": number(d.get("sample_rate"), "sample_rate", 1, 1e9, True, whole=True),
-                        "iq_rate": number(d.get("iq_rate"), "iq_rate", 1000, 1e7, True, whole=True)}
+        limits[name] = {
+            "driver": text(d.get("driver"), "driver", 20, True),
+            "sample_rate": number(d.get("sample_rate"), "sample_rate", 1, 1e9, True, whole=True),
+            "iq_rate": number(d.get("iq_rate"), "iq_rate", 1000, 1e7, True, whole=True),
+        }
     r = b.get("result")
     if r is not None and not isinstance(r, dict):
         raise bad("result must be an object")
-    return {"allow": boolean(b.get("allow"), "allow", True), "settings": settings, "limits": limits,
-            "revision": number(b.get("revision"), "revision", 0, 1e9, True, whole=True),
-            "sha256": text(b.get("sha256"), "sha256", 64) or "", "source": text(b.get("source"), "source", 20) or "",
-            "result": r and {"revision": number(r.get("revision"), "revision", 0, 1e9, True, whole=True),
-                             "state": text(r.get("state"), "state", 20, True),
-                             "detail": text(r.get("detail"), "detail", 300) or ""}}
+    return {
+        "allow": boolean(b.get("allow"), "allow", True),
+        "settings": settings,
+        "limits": limits,
+        "revision": number(b.get("revision"), "revision", 0, 1e9, True, whole=True),
+        "sha256": text(b.get("sha256"), "sha256", 64) or "",
+        "source": text(b.get("source"), "source", 20) or "",
+        "result": r
+        and {
+            "revision": number(r.get("revision"), "revision", 0, 1e9, True, whole=True),
+            "state": text(r.get("state"), "state", 20, True),
+            "detail": text(r.get("detail"), "detail", 300) or "",
+        },
+    }
 
 
 def reception(b, site, id_re):
+    """Checks a report of a signal.
+
+    Args:
+        b: The body of the request.
+        site: Site ID of the receiver.
+        id_re: What the ID of a reception looks like.
+
+    Returns:
+        Only the known fields.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong or does not fit another one.
+    """
     m = id_re.fullmatch(text(b.get("id"), "id", 200, True))
     if not m or m.group(1) != site:
         raise bad("this reception id does not belong to this site")
@@ -117,23 +275,28 @@ def reception(b, site, id_re):
         raise bad("state must be start, update or end")
     incomplete = boolean(b.get("incomplete"), "incomplete") or False
     final = b["state"] == "end"
-    r = {"id": b["id"], "state": b["state"], "incomplete": incomplete,
-         "sdr": text(b.get("sdr"), "sdr", 20, True),
-         "frequency": number(b.get("frequency"), "frequency", 1e6, 6e9, True, whole=True),
-         "start": number(b.get("start"), "start", 0, 1e11, True),
-         "end": number(b.get("end"), "end", 0, 1e11, final and not incomplete),
-         "duration": number(b.get("duration"), "duration", 0, 1e8, True),
-         "iq_rate": number(b.get("iq_rate"), "iq_rate", 1000, 1e7, True, whole=True),
-         "iq_samples": number(b.get("iq_samples"), "iq_samples", 0, 1e12, whole=True),
-         "ctcss_ok": boolean(b.get("ctcss_ok"), "ctcss_ok", True),
-         "ctcss_expected": number(b.get("ctcss_expected"), "ctcss_expected", 0, 1000),
-         "ctcss_measured": number(b.get("ctcss_measured"), "ctcss_measured", 0, 1000),
-         "lost_ms": number(b.get("lost_ms"), "lost_ms", 0, 1e10) or 0,
-         "clock_synced": boolean(b.get("clock_synced"), "clock_synced"),
-         "clock_jump": boolean(b.get("clock_jump"), "clock_jump") or False,
-         "clock_error_ms": number(b.get("clock_error_ms"), "clock_error_ms", 0, 1e12)}
+    r = {
+        "id": b["id"],
+        "state": b["state"],
+        "incomplete": incomplete,
+        "sdr": text(b.get("sdr"), "sdr", 20, True),
+        "frequency": number(b.get("frequency"), "frequency", 1e6, 6e9, True, whole=True),
+        "start": number(b.get("start"), "start", 0, 1e11, True),
+        "end": number(b.get("end"), "end", 0, 1e11, final and not incomplete),
+        "duration": number(b.get("duration"), "duration", 0, 1e8, True),
+        "iq_rate": number(b.get("iq_rate"), "iq_rate", 1000, 1e7, True, whole=True),
+        "iq_samples": number(b.get("iq_samples"), "iq_samples", 0, 1e12, whole=True),
+        "ctcss_ok": boolean(b.get("ctcss_ok"), "ctcss_ok", True),
+        "ctcss_expected": number(b.get("ctcss_expected"), "ctcss_expected", 0, 1000),
+        "ctcss_measured": number(b.get("ctcss_measured"), "ctcss_measured", 0, 1000),
+        "lost_ms": number(b.get("lost_ms"), "lost_ms", 0, 1e10) or 0,
+        "clock_synced": boolean(b.get("clock_synced"), "clock_synced"),
+        "clock_jump": boolean(b.get("clock_jump"), "clock_jump") or False,
+        "clock_error_ms": number(b.get("clock_error_ms"), "clock_error_ms", 0, 1e12),
+    }
     for k in ("snr_db", "snr_max_db", "snr_avg_db", "rssi_dbfs", "offset_hz"):
         r[k] = number(b.get(k), k, -1e6, 1e6)
+    # A final report must not contradict itself.
     if final and r["end"] is not None:
         if r["end"] < r["start"]:
             raise bad("end is before start")

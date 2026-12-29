@@ -13,8 +13,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: pip install --break-system-packages ruff
-      - run: ruff check .
+      - run: pip install --break-system-packages ruff==0.16.9 shfmt-py==3.7.0.1
+      - run: ruff format --check . && ruff check .
+      - run: shfmt -i 4 -bn -ci -d *.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
+      - run: npx --yes prettier@3.10.3 --check "server/rino_server/static/*.js" server/rino_server/static/style.css
       - run: sudo apt-get update -q && sudo apt-get install -y -q shellcheck
       - run: shellcheck -S warning rino-update.sh install-server.sh install-client.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
       - run: for f in server/rino_server/static/*.js; do node --check "$f"; done

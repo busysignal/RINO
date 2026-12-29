@@ -2,6 +2,20 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.1.3 - 2026-12-29
+
+The programs work as in 2.1.2. This release changes how they are installed, and how the code is written down.
+
+### New
+
+- **Installing is one line**, `curl -fsSL .../install-server.sh | sudo bash` or `.../install-client.sh | sudo bash`. The guide, all documents and the messages of the installers now say so. Nobody has to download or unpack a zip file. While the repository is private, a new computer needs `rino-update.sh` instead: docs/GITHUB.md, section 2.
+- The server's installer asks what the client's asks already: is this a lab with IP addresses, or a server on the internet with a domain name? Options on the command line still work.
+- `sudo rino-update server OPTIONS` and `sudo rino-update client OPTIONS` hand options to the installers, such as `--setup` or `--rollback`.
+
+### Changed
+
+- **The code follows the standard style of its languages, and is commented throughout**: a description for every function and class, a comment for every step of the longer ones, and headings for the sections. docs/STYLE.md holds the rules, and GitHub checks them for every change.
+
 ## 2.1.2 - 2026-12-29
 
 ### New

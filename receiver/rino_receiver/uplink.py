@@ -4,6 +4,7 @@ Live messages go out at once and are allowed to fail. The final record and the
 IQ file wait on disk (as a .pending file) until the server confirms them, so an
 internet outage or a reboot loses nothing.
 """
+
 import glob
 import hashlib
 import json
@@ -23,13 +24,27 @@ from .status import temperature
 
 log = logging.getLogger("uplink")
 HEARTBEAT_S = 15
-FILES = (".sigmf-data", ".sigmf-meta", ".recording", ".pending", ".rejected", ".corrupt", ".orphan")
+FILES = (
+    ".sigmf-data",
+    ".sigmf-meta",
+    ".recording",
+    ".pending",
+    ".rejected",
+    ".corrupt",
+    ".orphan",
+)
 
 
 class Uplink:
+    """Everything that goes to the server: heartbeats, live reports and recordings.
+
+    Three threads do the work. Recordings wait on the disk, so nothing is lost while the server
+    is away.
+    """
+
     def __init__(self, cfg, status, remote=None):
         self.cfg, self.status, self.remote = cfg, status, remote
-        self.beat = threading.Event()       # set when there is news for the server
+        self.beat = threading.Event()  # set when there is news for the server
         self.dir = os.path.join(cfg.rec_dir, "recordings")
         self.live = queue.Queue(maxsize=500)
         self.wake, self.stopping = threading.Event(), threading.Event()
@@ -37,30 +52,43 @@ class Uplink:
         # 2.0.2: for the status page
         self.last_contact, self.problem, self.deployment, self.heard = None, "", "", {}
         self.live_dropped, self.not_before = 0, 0.0
-        self.tries, self.retry_at = {}, {}      # for reports that fail by themselves
+        self.tries, self.retry_at = {}, {}  # for reports that fail by themselves
         try:
             with open(os.path.join(cfg.rec_dir, "losses.log"), "rb") as fh:
                 self.losses = sum(1 for _ in fh)
         except OSError:
             self.losses = 0
-        self.threads = [threading.Thread(target=f, daemon=True, name=f.__name__.strip("_"))
-                        for f in (self._live, self._heartbeat, self._upload)]
+        self.threads = [
+            threading.Thread(target=f, daemon=True, name=f.__name__.strip("_"))
+            for f in (self._live, self._heartbeat, self._upload)
+        ]
 
     def session(self):
+        """Makes an HTTP session that logs in with this site's token.
+
+        Returns:
+            A requests session.
+        """
         s = requests.Session()
-        s.headers.update({"Authorization": "Bearer " + self.cfg.token,
-                          "X-Site-ID": self.cfg.site_id,
-                          "User-Agent": "rino/" + __version__})
+        s.headers.update(
+            {
+                "Authorization": "Bearer " + self.cfg.token,
+                "X-Site-ID": self.cfg.site_id,
+                "User-Agent": "rino/" + __version__,
+            }
+        )
         if self.cfg.ca_file:
             s.verify = self.cfg.ca_file
-            s.trust_env = False     # otherwise REQUESTS_CA_BUNDLE would win over ca_file
+            s.trust_env = False  # otherwise REQUESTS_CA_BUNDLE would win over ca_file
         return s
 
     def start(self):
+        """Starts the three threads."""
         for t in self.threads:
             t.start()
 
     def stop(self):
+        """Asks the threads to end, and waits for them for a few seconds."""
         self.stopping.set()
         self.beat.set()
         self.wake.set()
@@ -68,22 +96,52 @@ class Uplink:
             t.join(timeout=5)
 
     def send(self, record):
+        # For the status page.
+        """Queues a live report. Never waits, so a slow network cannot disturb the radio.
+
+        Args:
+            record: The report from Reception.record().
+        """
         self.heard[(record.get("sdr"), record.get("frequency"))] = {
-            "receiving": record.get("state") != "end", "last_heard": record.get("end") or time.time()}
+            "receiving": record.get("state") != "end",
+            "last_heard": record.get("end") or time.time(),
+        }
         try:
             self.live.put_nowait(record)
         except queue.Full:
             self.live_dropped += 1
 
     def finished(self):
+        """Tells the upload thread that a recording is ready."""
         self.wake.set()
 
     def heartbeat(self, session):
-        r = session.post(self.cfg.url + "/api/v1/heartbeat", timeout=10, json={
-            "time": time.time(), "version": __version__, "name": self.cfg.site_name,
-            "lat": self.cfg.lat, "lon": self.cfg.lon, "sdrs": self.status(),
-            "health": self.health(), "system": system(),
-            "remote": self.remote and self.remote.report()})
+        """Checks in with the server.
+
+        Args:
+            session: The requests session to use.
+
+        Returns:
+            Its answer, which can carry new settings.
+
+        Raises:
+            requests.RequestException: If the server cannot be reached or refuses.
+        """
+        r = session.post(
+            self.cfg.url + "/api/v1/heartbeat",
+            timeout=10,
+            json={
+                "time": time.time(),
+                "version": __version__,
+                "name": self.cfg.site_name,
+                "lat": self.cfg.lat,
+                "lon": self.cfg.lon,
+                "sdrs": self.status(),
+                "health": self.health(),
+                "system": system(),
+                "remote": self.remote and self.remote.report(),
+            },
+        )
         r.raise_for_status()
         answer = r.json()
         self.last_contact, self.deployment = time.time(), str(answer.get("deployment") or "")[:60]
@@ -98,11 +156,21 @@ class Uplink:
         """Recordings longer than the server accepts would all be refused, so they are cut in time."""
         if limit_mb and self.longest_mb() > limit_mb:
             seconds = int(limit_mb * 1e6 / 4 / max(s.iq_rate for s in self.cfg.sdrs)) - 1
-            log.warning("max_seconds = %g is more than the server accepts (%g MB): recording at most %d s",
-                        self.cfg.max_s, limit_mb, seconds)
+            log.warning(
+                "max_seconds = %g is more than the server accepts (%g MB): recording at most %d s",
+                self.cfg.max_s,
+                limit_mb,
+                seconds,
+            )
             self.cfg.max_s = max(seconds, 1)
 
     def _set_online(self, ok, why=""):
+        """Notes whether the server can be reached. Logs only changes.
+
+        Args:
+            ok: Whether the last heartbeat arrived.
+            why: The reason if not.
+        """
         self.problem = why
         if ok != self.online:
             self.online = ok
@@ -113,6 +181,7 @@ class Uplink:
                 log.warning("cannot reach the server: %s", why)
 
     def _heartbeat(self):
+        """Sends a heartbeat every 15 seconds, or sooner when there is news."""
         s = self.session()
         while not self.stopping.is_set():
             wait = HEARTBEAT_S
@@ -131,16 +200,17 @@ class Uplink:
             self.beat.clear()
 
     def _live(self):
+        """Sends the live reports as they come. Those that cannot be sent are dropped."""
         s = self.session()
         while not self.stopping.is_set() or not self.live.empty():
             try:
                 rec = self.live.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if self.online is False:        # nobody is watching live; the final report waits on disk
+            if self.online is False:  # nobody is watching live; the final report waits on disk
                 self.live_dropped += 1
                 continue
-            for _ in range(2):      # the second try covers a keep-alive connection gone stale
+            for _ in range(2):  # the second try covers a keep-alive connection gone stale
                 try:
                     r = s.post(self.cfg.url + "/api/v1/reception", json=rec, timeout=5)
                     if r.status_code >= 400:
@@ -161,14 +231,17 @@ class Uplink:
     # Whatever is deleted without having reached the server is written to losses.log.
 
     def _upload(self):
+        """Uploads finished recordings, with growing pauses while the server refuses them."""
         s, last_clean, delay = self.session(), 0, 0
         while not self.stopping.is_set():
             self.wake.wait(delay or 60)
             self.wake.clear()
+            # Woken too early: wait on, but stop at once if the program ends.
             if delay and time.monotonic() < self.not_before:
                 self.stopping.wait(min(self.not_before - time.monotonic(), 5))
                 self.wake.set()
                 continue
+            # The random part keeps many sites from coming back at the same moment.
             wait = self.upload_all(s)
             # Longer and longer, and never all sites at the same moment after an outage.
             delay = min(max(delay * 2, wait, 5), 600) * random.uniform(0.7, 1.3) if wait else 0
@@ -178,9 +251,12 @@ class Uplink:
                 self.clean()
 
     def upload_all(self, s):
-        """Sends what waits, oldest first. Returns 0, or the seconds to wait if the server has a problem."""
+        """Sends what waits, oldest first.
+
+        Returns 0, or the seconds to wait if the server has a problem.
+        """
         for path in sorted(glob.glob(self.dir + "/*.pending"), key=modified):
-            base = path[:-len(".pending")]
+            base = path[: -len(".pending")]
             if self.stopping.is_set():
                 return 0
             if self.retry_at.get(base, 0) > time.monotonic():
@@ -188,7 +264,11 @@ class Uplink:
             try:
                 with open(path) as fh:
                     rec = json.load(fh)
-                if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or "iq_samples" not in rec:
+                if (
+                    not isinstance(rec, dict)
+                    or not isinstance(rec.get("id"), str)
+                    or "iq_samples" not in rec
+                ):
                     raise ValueError("not a report")
             except FileNotFoundError:
                 continue
@@ -213,20 +293,32 @@ class Uplink:
                     self._delete(base)
             elif code in (400, 409, 413) or code == 404 and step != "report":
                 self._reject(base, rec, code, r.text[:300])
-            elif code in (422, 500):        # a problem with this one: the others go on
+            elif code in (422, 500):  # a problem with this one: the others go on
                 tries = self.tries[base] = self.tries.get(base, 0) + 1
                 log.warning("%s will be retried: %s %s", rec["id"], code, r.text[:200])
-                self.retry_at[base] = time.monotonic() + min(30 * 2 ** tries, 3600)
-            else:                           # a problem with the server or this site's token
+                self.retry_at[base] = time.monotonic() + min(30 * 2**tries, 3600)
+            else:  # a problem with the server or this site's token
                 log.warning("uploads wait: %s %s", code, r.text[:200])
                 after = r.headers.get("Retry-After", "")
                 return max(int(after) if after.isdigit() else 0, 30)
         return 0
 
     def _reject(self, base, rec, code, text):
+        """Sets a report aside that the server will never take. People can look into it.
+
+        Args:
+            base: Path of the recording without its ending.
+            rec: The report.
+            code: HTTP status of the server.
+            text: What the server said.
+        """
         log.error("the server rejected %s: %s %s. It is kept as .rejected", rec["id"], code, text)
         with open(base + ".tmp", "w") as fh:
-            json.dump({**rec, "rejected": {"status": code, "text": text, "time": time.time()}}, fh, indent=1)
+            json.dump(
+                {**rec, "rejected": {"status": code, "text": text, "time": time.time()}},
+                fh,
+                indent=1,
+            )
         os.replace(base + ".tmp", base + ".rejected")
         os.remove(base + ".pending")
 
@@ -234,7 +326,7 @@ class Uplink:
         """Gives rejected reports another chance, for example after the server was corrected."""
         n = 0
         for path in glob.glob(self.dir + "/*.rejected"):
-            base = path[:-len(".rejected")]
+            base = path[: -len(".rejected")]
             with open(path) as fh:
                 rec = json.load(fh)
             rec.pop("rejected", None)
@@ -246,11 +338,22 @@ class Uplink:
         return n
 
     def _upload_one(self, s, base, rec):
+        # 1. The report. The answer says whether the IQ is still wanted.
+        """Uploads one recording: the final report, then the IQ, then its description.
+
+        Args:
+            s: The requests session to use.
+            base: Path of the recording without its ending.
+            rec: The final report.
+
+        Returns:
+            (the last answer of the server, which step it belongs to).
+        """
         r = s.post(self.cfg.url + "/api/v1/reception", json=rec, timeout=15)
         if r.status_code >= 400:
             return r, "report"
         try:
-            iq = r.json().get("iq", "wanted")       # servers before 1.8 do not say
+            iq = r.json().get("iq", "wanted")  # servers before 1.8 do not say
         except ValueError:
             iq = "wanted"
         if iq == "deleted" or not rec["iq_samples"] or not os.path.exists(base + ".sigmf-data"):
@@ -258,20 +361,28 @@ class Uplink:
         with open(base + ".sigmf-meta", "rb") as fh:
             meta = fh.read()
         u = f"{self.cfg.url}/api/v1/reception/{rec['id']}"
+        # 2. The IQ, with its SHA-256, so that damage on the way is noticed.
         if iq != "stored":
             digest = hashlib.sha256()
             with open(base + ".sigmf-data", "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     digest.update(chunk)
                 fh.seek(0)
-                r = s.put(u + "/iq", data=fh, timeout=(10, 120),
-                          headers={"X-SHA256": digest.hexdigest()})
+                r = s.put(
+                    u + "/iq", data=fh, timeout=(10, 120), headers={"X-SHA256": digest.hexdigest()}
+                )
             if r.status_code >= 400:
                 return r, "iq"
+        # 3. The description, in SigMF format.
         return s.put(u + "/meta", data=meta, timeout=15), "meta"
 
     @staticmethod
     def _delete(base):
+        """Deletes all files of a recording.
+
+        Args:
+            base: Path of the recording without its ending.
+        """
         for ext in FILES:
             try:
                 os.remove(base + ext)
@@ -291,8 +402,11 @@ class Uplink:
         self._delete(base)
 
     def clean(self):
-        """Deletes old local copies. Over the size limit, confirmed ones go first, then rejected ones,
-        and those that still wait only when nothing else is left."""
+        """Deletes old local copies.
+
+        Over the size limit, confirmed ones go first, then rejected ones, and those that still wait
+        only when nothing else is left.
+        """
         items = {}
         try:
             names = os.listdir(self.dir)
@@ -312,19 +426,29 @@ class Uplink:
         now, order = time.time(), []
         for base, i in items.items():
             if ".recording" in i["ext"]:
-                continue                    # being recorded now
-            state = 2 if ".pending" in i["ext"] else 1 if i["ext"] & {".rejected", ".corrupt", ".orphan"} else 0
+                continue  # being recorded now
+            state = (
+                2
+                if ".pending" in i["ext"]
+                else 1
+                if i["ext"] & {".rejected", ".corrupt", ".orphan"}
+                else 0
+            )
             order.append((state, i["time"], base, i["size"]))
         total = sum(i["size"] for i in items.values())
         for state, when, base, size in sorted(order):
-            days = {0: self.cfg.local_keep_days, 1: self.cfg.rejected_keep_days, 2: float("inf")}[state]
+            days = {0: self.cfg.local_keep_days, 1: self.cfg.rejected_keep_days, 2: float("inf")}[
+                state
+            ]
             over = total > self.cfg.local_max_gb * 1e9
             if not over and now - when <= days * 86400:
                 continue
             if state == 0:
                 self._delete(base)
             else:
-                self._lose(base, "local_max_gb was reached" if over else "kept for rejected_keep_days")
+                self._lose(
+                    base, "local_max_gb was reached" if over else "kept for rejected_keep_days"
+                )
             total -= size
 
     def health(self):
@@ -347,14 +471,28 @@ class Uplink:
         except OSError:
             free = None
         synced, error_ms = clock.state()
-        return {"queue_pending": n[".pending"], "queue_rejected": n[".rejected"], "queue_corrupt": n[".corrupt"],
-                "orphans": n[".orphan"], "queue_oldest_s": round(max(time.time() - oldest, 0)) if oldest else 0,
-                "queue_bytes": size, "lost_recordings": self.losses, "live_dropped": self.live_dropped,
-                "clock_synced": synced, "clock_error_ms": error_ms, "disk_free": free,
-                "temperature_c": temperature()}
+        return {
+            "queue_pending": n[".pending"],
+            "queue_rejected": n[".rejected"],
+            "queue_corrupt": n[".corrupt"],
+            "orphans": n[".orphan"],
+            "queue_oldest_s": round(max(time.time() - oldest, 0)) if oldest else 0,
+            "queue_bytes": size,
+            "lost_recordings": self.losses,
+            "live_dropped": self.live_dropped,
+            "clock_synced": synced,
+            "clock_error_ms": error_ms,
+            "disk_free": free,
+            "temperature_c": temperature(),
+        }
 
 
 def modified(path):
+    """Returns when a file was changed, or 0 if it does not exist.
+
+    Args:
+        path: Path of the file.
+    """
     try:
         return os.path.getmtime(path)
     except OSError:
@@ -362,6 +500,14 @@ def modified(path):
 
 
 def explain(e):
+    """Turns an error of the connection into words that help.
+
+    Args:
+        e: The exception.
+
+    Returns:
+        The text.
+    """
     text = str(e)
     if "CERTIFICATE_VERIFY_FAILED" in text:
         return "the server's TLS certificate is not trusted (see ca_file in receiver.conf)"

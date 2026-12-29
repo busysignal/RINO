@@ -1,4 +1,5 @@
 """Watches the configured frequencies: detects, records and reports each signal."""
+
 import json
 import logging
 import os
@@ -16,14 +17,22 @@ from .sources import BufferedSource, SourceError
 log = logging.getLogger("monitor")
 
 BLOCK_S = 0.05
-HANG_S = 0.5            # a drop-out shorter than this does not end a reception
-UPDATE_S = 2.0          # how often an ongoing reception is refreshed on the map
-NO_TONE_AFTER_S = 1.5   # with report_without_tone: wait this long for a tone first
-MIN_PURITY = 0.45       # share of sub-audible energy that must be in one tone
-MIN_TONE_DEV = 120.0    # Hz; real transmitters send CTCSS at about 500 to 800 Hz
+HANG_S = 0.5  # a drop-out shorter than this does not end a reception
+UPDATE_S = 2.0  # how often an ongoing reception is refreshed on the map
+NO_TONE_AFTER_S = 1.5  # with report_without_tone: wait this long for a tone first
+MIN_PURITY = 0.45  # share of sub-audible energy that must be in one tone
+MIN_TONE_DEV = 120.0  # Hz; real transmitters send CTCSS at about 500 to 800 Hz
 
 
 def iso(t):
+    """Formats a time as ISO 8601 in UTC, with milliseconds.
+
+    Args:
+        t: Unix seconds.
+
+    Returns:
+        Such as 2026-12-29T14:05:09.123Z.
+    """
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
@@ -34,17 +43,25 @@ class Running:
         self.n, self.total, self.top, self.last = 0, 0.0, -1e9, deque(maxlen=20)
 
     def add(self, v):
+        """Takes in one more value.
+
+        Args:
+            v: The value.
+        """
         v = float(v)
         self.n, self.total, self.top = self.n + 1, self.total + v, max(self.top, v)
         self.last.append(v)
 
     def mean(self):
+        """Returns the mean of all values, or None if there are none."""
         return round(self.total / self.n, 1) if self.n else None
 
     def recent(self):
+        """Returns the mean of the last 20 values, or None if there are none."""
         return round(sum(self.last) / len(self.last), 1) if self.n else None
 
     def highest(self):
+        """Returns the largest value, or None if there are none."""
         return round(self.top, 1) if self.n else None
 
 
@@ -55,6 +72,11 @@ class Sampled:
         self.values, self.most, self.step, self.skip = [], most, 1, 0
 
     def add(self, v):
+        """Takes in one more value. When the list is full, every second one is dropped.
+
+        Args:
+            v: The value.
+        """
         self.skip += 1
         if self.skip < self.step:
             return
@@ -64,6 +86,7 @@ class Sampled:
             self.values, self.step = self.values[::2], self.step * 2
 
     def median(self):
+        """Returns the median of the kept values, or None if there are none."""
         return round(float(np.median(self.values)), 2) if self.values else None
 
 
@@ -75,12 +98,18 @@ class Reception:
         self.blocks = list(preroll)
         self.rec_start = start - len(preroll) * BLOCK_S
         self.fh, self.samples = None, 0
-        self.active = False         # reported to the server
+        self.active = False  # reported to the server
         self.tone_ok = False
         self.hits = 0
-        self.tones, self.offsets, self.snrs, self.rssis = Sampled(), Sampled(), Running(), Running()
-        self.lost_ms, self.gaps = 0, []     # gaps: (sample number, time) where the IQ goes on after a loss
-        self.stopped = False                # the IQ file is at its limit, or could not be written
+        self.tones, self.offsets, self.snrs, self.rssis = (
+            Sampled(),
+            Sampled(),
+            Running(),
+            Running(),
+        )
+        # gaps: (sample number, time) where the IQ goes on after a loss
+        self.lost_ms, self.gaps = 0, []
+        self.stopped = False  # the IQ file is at its limit, or could not be written
         self.clock_offset = clock.offset()
         self.last_heard = self.last_update = start
         stamp = datetime.fromtimestamp(start, timezone.utc).strftime("%Y%m%dT%H%M%S%f")[:-3]
@@ -88,16 +117,28 @@ class Reception:
         self.path = os.path.join(mon.cfg.rec_dir, "recordings", self.id)
 
     def add(self, iq):
+        """Takes in the IQ of one block: into the file, or into memory until the tone is known.
+
+        Args:
+            iq: Complex samples at the IQ rate.
+        """
         if self.fh:
             self._write(iq)
             return
         self.blocks.append(iq)
         keep = int((self.mon.cfg.pre_s + 5) / BLOCK_S)
-        if len(self.blocks) > keep:     # still waiting for the tone: keep the recent part
+        if len(self.blocks) > keep:  # still waiting for the tone: keep the recent part
             self.rec_start += (len(self.blocks) - keep) * BLOCK_S
             self.blocks = self.blocks[-keep:]
 
     def _write(self, iq):
+        """Appends samples to the IQ file as pairs of 16-bit numbers.
+
+        Stops at the length limit, and at the first error, such as a full disk.
+
+        Args:
+            iq: Complex samples at the IQ rate.
+        """
         if self.stopped or self.samples >= self.mon.cfg.max_s * self.mon.sdr.iq_rate:
             self.stopped = True
             return
@@ -113,6 +154,7 @@ class Reception:
             self.stopped = True
 
     def activate(self):
+        """Starts to report this signal: opens its file, and writes what waited in memory."""
         self.active = True
         try:
             # Says that a recording is under way. After a power cut, recover() finds it.
@@ -133,11 +175,17 @@ class Reception:
             self.gaps.append((self.samples, round(t - BLOCK_S, 3)))
 
     def finish_file(self):
+        """Closes the IQ file safely.
+
+        Returns:
+            How many samples it really holds.
+        """
         if not self.fh:
             return 0
+        # Everything must be on the disk before anybody is told that the file is complete.
         try:
             self.fh.flush()
-            self.fh.truncate(self.samples * 4)      # a full disk can leave part of a block
+            self.fh.truncate(self.samples * 4)  # a full disk can leave part of a block
             os.fsync(self.fh.fileno())
         except OSError as e:
             log.error("cannot finish the recording: %s", e)
@@ -147,6 +195,7 @@ class Reception:
             except OSError:
                 pass
         try:
+            # Trust the disk, not the counter.
             size = os.path.getsize(self.path + ".sigmf-data")
         except OSError:
             size = 0
@@ -154,14 +203,27 @@ class Reception:
         return self.samples
 
     def record(self, state, end=None):
+        """Describes this signal for the server.
+
+        Args:
+            state: "start", "update" or "end".
+            end: When it ended, in Unix seconds, or None.
+
+        Returns:
+            A dictionary, as docs/API.md describes it.
+        """
         synced, error_ms = clock.state()
         last = end or self.last_heard
         return {
-            "id": self.id, "state": state, "sdr": self.mon.sdr.name,
-            "frequency": self.mon.freq, "start": round(self.start, 3),
+            "id": self.id,
+            "state": state,
+            "sdr": self.mon.sdr.name,
+            "frequency": self.mon.freq,
+            "start": round(self.start, 3),
             "end": round(end, 3) if end else None,
             "duration": round(max(last - self.start, 0), 2),
-            "ctcss_expected": self.mon.tone, "ctcss_ok": self.tone_ok,
+            "ctcss_expected": self.mon.tone,
+            "ctcss_ok": self.tone_ok,
             "ctcss_measured": self.tones.median(),
             "snr_db": self.snrs.recent(),
             "snr_max_db": self.snrs.highest(),
@@ -169,8 +231,11 @@ class Reception:
             "rssi_dbfs": self.rssis.recent(),
             "offset_hz": self.offsets.median(),
             "record_start": round(self.rec_start, 3),
-            "iq_rate": self.mon.sdr.iq_rate, "iq_samples": self.samples,
-            "lost_ms": self.lost_ms, "clock_synced": synced, "clock_error_ms": error_ms,
+            "iq_rate": self.mon.sdr.iq_rate,
+            "iq_samples": self.samples,
+            "lost_ms": self.lost_ms,
+            "clock_synced": synced,
+            "clock_error_ms": error_ms,
             "clock_jump": abs(clock.offset() - self.clock_offset) > 0.5,
         }
 
@@ -188,9 +253,18 @@ class ChannelMonitor:
         self.cfg_error = None
 
     def process(self, x, t_end, n0, lost=0):
+        """Takes in one block of the SDR's samples, and acts on what it holds.
+
+        Args:
+            x: Complex samples at the SDR's rate.
+            t_end: When the block ended, in Unix seconds.
+            n0: Noise density of the SDR at the moment.
+            lost: Blocks that were lost just before this one.
+        """
         iq, fm, power = self.chan.process(x)
         snr = 10 * np.log10(power / (n0 * self.chan.noise_bw) + 1e-12)
         start = t_end - BLOCK_S
+        # Quiet so far. Does a signal begin?
         if self.rx is None:
             if snr >= self.sdr.squelch_db:
                 self.meter.reset()
@@ -199,10 +273,11 @@ class ChannelMonitor:
             else:
                 self.preroll.append(iq)
                 return
+        # A signal is going on. Losses are noted, because the IQ has a gap there.
         rx = self.rx
         if lost:
             rx.lost(lost, t_end)
-            self.meter.reset()      # its phase does not go on across a gap
+            self.meter.reset()  # its phase does not go on across a gap
         rx.add(iq)
         # 2 dB of hysteresis, so a signal near the threshold does not chatter.
         if snr >= self.sdr.squelch_db - 2:
@@ -214,35 +289,51 @@ class ChannelMonitor:
         elif t_end - rx.last_heard >= HANG_S:
             self.close()
             return
-        if not rx.active and (rx.tone_ok or (self.sdr.report_without_tone and
-                                             t_end - rx.start >= NO_TONE_AFTER_S)):
+        # Report it once its tone is right, or after a while if any tone is wanted.
+        if not rx.active and (
+            rx.tone_ok or (self.sdr.report_without_tone and t_end - rx.start >= NO_TONE_AFTER_S)
+        ):
             rx.activate()
             rx.last_update = t_end
-            log.info("%s %.4f MHz: signal, tone %s, SNR %.0f dB", self.sdr.name, self.freq / 1e6,
-                     rx.record("start")["ctcss_measured"], snr)
+            log.info(
+                "%s %.4f MHz: signal, tone %s, SNR %.0f dB",
+                self.sdr.name,
+                self.freq / 1e6,
+                rx.record("start")["ctcss_measured"],
+                snr,
+            )
             self.emit(rx.record("start"))
         elif rx.active and t_end - rx.last_update >= UPDATE_S:
             rx.last_update = t_end
             self.emit(rx.record("update"))
 
     def _tone(self, rx, offset):
+        """Measures the tone, and decides whether it is the right one.
+
+        Args:
+            rx: The reception under way.
+            offset: Mean frequency error of this block in Hz.
+        """
         m = self.meter.measure()
         if m is None:
             return
         hz, dev, purity = m
         rx.offsets.add(offset)
+        # No clear tone in this window.
         if purity < MIN_PURITY or dev < MIN_TONE_DEV:
             rx.hits = 0
             return
+        # Three good readings in a row are needed, so that noise cannot pass.
         match = abs(hz - self.tone) <= self.sdr.tolerance
         rx.hits = rx.hits + 1 if match else 0
         if rx.hits >= 3 and not rx.tone_ok:
             rx.tone_ok = True
-            rx.tones = Sampled()           # drop readings from before the tone settled
+            rx.tones = Sampled()  # drop readings from before the tone settled
         if match or not rx.tone_ok:
             rx.tones.add(hz)
 
     def close(self):
+        """Ends the reception under way: finishes its file, and sends the final report."""
         rx, self.rx = self.rx, None
         self.preroll.clear()
         if rx is None or not rx.active:
@@ -250,8 +341,9 @@ class ChannelMonitor:
         rx.finish_file()
         final = rx.record("end", rx.last_heard)
         write_sidecars(self.cfg, rx.path, final, rx.gaps)
-        log.info("%s %.4f MHz: ended after %.1f s", self.sdr.name, self.freq / 1e6,
-                 final["duration"])
+        log.info(
+            "%s %.4f MHz: ended after %.1f s", self.sdr.name, self.freq / 1e6, final["duration"]
+        )
         self.emit(final)
         self.finished()
 
@@ -269,19 +361,30 @@ def write_sidecars(cfg, path, rec, gaps=()):
     """Writes the SigMF description, and the .pending file that queues the upload."""
     meta = {
         "global": {
-            "core:datatype": "ci16_le", "core:sample_rate": rec["iq_rate"],
-            "core:version": "1.0.0", "core:recorder": f"rino {__version__}",
+            "core:datatype": "ci16_le",
+            "core:sample_rate": rec["iq_rate"],
+            "core:version": "1.0.0",
+            "core:recorder": f"rino {__version__}",
             "core:description": f"{cfg.site_id} {cfg.site_name}, {rec['sdr']}, "
-                                f"CTCSS {rec['ctcss_measured']} Hz",
+            f"CTCSS {rec['ctcss_measured']} Hz",
             "core:geolocation": {"type": "Point", "coordinates": [cfg.lon, cfg.lat]},
         },
-        "captures": [{"core:sample_start": 0, "core:frequency": rec["frequency"],
-                      "core:datetime": iso(rec["record_start"])}],
+        "captures": [
+            {
+                "core:sample_start": 0,
+                "core:frequency": rec["frequency"],
+                "core:datetime": iso(rec["record_start"]),
+            }
+        ],
         "annotations": [],
     }
-    # After lost samples a new capture begins, with its own time: that is how SigMF describes a gap.
-    meta["captures"] += [{"core:sample_start": n, "core:frequency": rec["frequency"], "core:datetime": iso(t)}
-                         for n, t in gaps if 0 < n < rec["iq_samples"]]
+    # After lost samples a new capture begins, with its own time: that is how SigMF describes a
+    # gap.
+    meta["captures"] += [
+        {"core:sample_start": n, "core:frequency": rec["frequency"], "core:datetime": iso(t)}
+        for n, t in gaps
+        if 0 < n < rec["iq_samples"]
+    ]
     try:
         write_json(path + ".sigmf-meta", meta)
         write_json(path + ".pending", rec)
@@ -293,10 +396,13 @@ def write_sidecars(cfg, path, rec, gaps=()):
 
 
 def recover(cfg):
-    """At start: finishes recordings that a power cut or crash interrupted. Returns (finished, orphans).
+    """At start: finishes recordings that a power cut or crash interrupted.
+
+    Returns (finished, orphans).
 
     What cannot be known any more is left open: such a recording has no end time and is marked
-    incomplete. Files without any description are renamed to .orphan and kept."""
+    incomplete. Files without any description are renamed to .orphan and kept.
+    """
     folder, finished, orphans = os.path.join(cfg.rec_dir, "recordings"), 0, 0
     names = set(os.listdir(folder))
     for name in sorted(names):
@@ -305,13 +411,21 @@ def recover(cfg):
             os.remove(os.path.join(folder, name))
         elif ext == ".recording":
             short = os.path.basename(base)
-            if short + ".pending" in names or short + ".sigmf-meta" in names and short + ".rejected" in names:
+            if (
+                short + ".pending" in names
+                or short + ".sigmf-meta" in names
+                and short + ".rejected" in names
+            ):
                 os.remove(base + ext)
                 continue
             try:
                 with open(base + ext) as fh:
                     rec = json.load(fh)
-                size = os.path.getsize(base + ".sigmf-data") if os.path.exists(base + ".sigmf-data") else 0
+                size = (
+                    os.path.getsize(base + ".sigmf-data")
+                    if os.path.exists(base + ".sigmf-data")
+                    else 0
+                )
                 rec.update(state="end", end=None, incomplete=True, iq_samples=size // 4)
                 heard = rec["record_start"] + rec["iq_samples"] / rec["iq_rate"] - rec["start"]
                 rec["duration"] = round(max(heard, rec["duration"]), 2)
@@ -324,12 +438,17 @@ def recover(cfg):
                 os.replace(base + ext, base + ".corrupt")
         elif ext == ".sigmf-data":
             short = os.path.basename(base)
-            if not any(short + e in names for e in (".recording", ".sigmf-meta", ".pending", ".rejected")):
+            if not any(
+                short + e in names for e in (".recording", ".sigmf-meta", ".pending", ".rejected")
+            ):
                 os.replace(base + ext, base + ".orphan")
                 orphans += 1
     if finished or orphans:
-        log.warning("after an interruption: %d recordings finished, %d files without description set aside",
-                    finished, orphans)
+        log.warning(
+            "after an interruption: %d recordings finished, %d files without description set aside",
+            finished,
+            orphans,
+        )
     return finished, orphans
 
 
@@ -340,12 +459,20 @@ class SdrWorker(threading.Thread):
         super().__init__(name=sdr.name, daemon=True)
         self.cfg, self.sdr, self.emit, self.finished = cfg, sdr, emit, finished
         self.stopping = threading.Event()
-        self.status = {"name": sdr.name, "driver": sdr.driver, "ok": False,
-                       "error": "starting", "noise_dbfs": None, "lost_ms": 0,
-                       "channels": [{"frequency": f, "ctcss": t, "squelch_db": sdr.squelch_db}
-                                    for f, t in sdr.channels]}
+        self.status = {
+            "name": sdr.name,
+            "driver": sdr.driver,
+            "ok": False,
+            "error": "starting",
+            "noise_dbfs": None,
+            "lost_ms": 0,
+            "channels": [
+                {"frequency": f, "ctcss": t, "squelch_db": sdr.squelch_db} for f, t in sdr.channels
+            ],
+        }
 
     def run(self):
+        """Receives until stopped. After an error, tries again after 2 to 60 seconds."""
         delay = 2
         while not self.stopping.is_set():
             started = time.monotonic()
@@ -363,36 +490,55 @@ class SdrWorker(threading.Thread):
             delay = min(delay * 2, 60)
 
     def _receive(self):
+        # One source, and one monitor for each frequency that it carries.
+        """Opens the SDR, and hands its samples to the monitors of its channels.
+
+        Raises:
+            SourceError: If the SDR cannot be opened or stops.
+        """
         block_len = int(self.sdr.sample_rate * BLOCK_S)
         source = BufferedSource(self.sdr, block_len)
-        chans = [ChannelMonitor(self.cfg, self.sdr, f, t, block_len, self.emit, self.finished)
-                 for f, t in self.sdr.channels]
-        log.info("%s: listening on %s", self.sdr.name, ", ".join(
-            f"{f / 1e6:.4f} MHz (CTCSS {t})" for f, t in self.sdr.channels))
+        chans = [
+            ChannelMonitor(self.cfg, self.sdr, f, t, block_len, self.emit, self.finished)
+            for f, t in self.sdr.channels
+        ]
+        log.info(
+            "%s: listening on %s",
+            self.sdr.name,
+            ", ".join(f"{f / 1e6:.4f} MHz (CTCSS {t})" for f, t in self.sdr.channels),
+        )
         count = dropped = 0
         shift = clock.offset()
         try:
             while not self.stopping.is_set():
                 t_end, x = source.read()
+                # The noise of the whole band is the reference for every channel.
                 n0 = noise_density(x, self.sdr.sample_rate) + 1e-20
                 if all(c.rx is None for c in chans):
-                    shift = clock.offset()      # never during a reception: see clock.py
+                    shift = clock.offset()  # never during a reception: see clock.py
                 for c in chans:
                     c.process(x, t_end + shift, n0, source.lost)
                 count += 1
+                # About twice a second, refresh what the status page and the server see.
                 if count % 20 == 0:
                     err = next((c.cfg_error for c in chans if c.cfg_error), None)
                     if source.dropped > dropped:
-                        self.status["lost_ms"] += round((source.dropped - dropped) * BLOCK_S * 1000)
+                        self.status["lost_ms"] += round(
+                            (source.dropped - dropped) * BLOCK_S * 1000
+                        )
                         dropped = source.dropped
                         err = "this computer is too slow: samples were dropped"
                         log.warning("%s: %s", self.sdr.name, err)
-                    self.status.update(ok=True, error=err,
-                                       noise_dbfs=round(10 * np.log10(n0 * chans[0].chan.noise_bw), 1))
+                    self.status.update(
+                        ok=True,
+                        error=err,
+                        noise_dbfs=round(10 * np.log10(n0 * chans[0].chan.noise_bw), 1),
+                    )
         finally:
             for c in chans:
                 c.close()
             source.close()
 
     def stop(self):
+        """Asks the thread to end. It finishes the recording under way first."""
         self.stopping.set()

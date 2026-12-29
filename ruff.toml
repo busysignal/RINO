@@ -1,7 +1,24 @@
-line-length = 120
+# Style of the Python code: PEP 8 and PEP 257, with descriptions in Google style. See docs/STYLE.md.
+line-length = 99
+target-version = "py310"        # what clients on Ubuntu 22.04 have
 exclude = ["server/rino_server/static"]
+
 [lint]
-select = ["E", "W", "F", "B", "ASYNC"]
-ignore = ["B008", "B905", "E741", "ASYNC240"]       # ASYNC240: single, quick looks at local files
+select = ["E", "W", "F", "B", "ASYNC", "D"]
+ignore = [
+    "ASYNC240",     # single, quick looks at local files
+    "B008",
+    "B905",
+    "D105",         # methods such as __enter__ need no description
+    "D107",         # __init__ is described by its class
+    "E741",
+]
+
+[lint.pycodestyle]
+max-line-length = 120       # only for text and SQL: ruff format breaks all code at 99
+
+[lint.pydocstyle]
+convention = "google"
+
 [lint.per-file-ignores]
-"tests/*" = ["B", "ASYNC", "E", "F"]
+"tests/*" = ["ASYNC", "B", "D", "E", "F"]
