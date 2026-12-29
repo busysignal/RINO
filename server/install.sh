@@ -40,7 +40,7 @@ done
 healthy() {         # waits until the service answers. Versions before 1.8 have no /healthz
     local port
     port=$(awk -F= '/^\[/ {in_net = ($0 ~ /^\[network\]/)} in_net && $1 ~ /^port *$/ {sub("#.*", "", $2); gsub(" ", "", $2); print $2; exit}' $CONF)
-    for _ in $(seq 1 "${1:-40}"); do
+    for _ in $(seq 1 40); do
         sleep 0.5
         for page in healthz login/info; do
             if curl -fs --noproxy '*' -m 3 -o /dev/null "http://127.0.0.1:${port:-8080}/$page"; then return 0; fi
