@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--setup` | Ask everything again |
 | `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.1.3` | This release, not the newest |
+| `--release v2.2.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks

@@ -16,8 +16,10 @@ RINO's log follows the technical parts of these documents:
 |---|---|
 | Login, failed login, wrong authenticator code, logout | User and network address. A name that does not exist is not written down, because people sometimes type their password there |
 | Login with the shared password | "Shared access N" and network address |
+| Map opened with the link that needs no login | "Map link N" and network address. Loading the page again within 10 minutes makes no new entry |
+| Automatic logout | User and network address, "after a time without activity", if the browser was still open |
 | Users added, removed, disabled, changed; password, email address and app changes | Who did it, for whom, network address |
-| Settings of the website, shared password made or ended | Who, what, network address |
+| Settings of the website, shared password or map link made or ended, list of transmissions cleared or brought back | Who, what, network address |
 | Settings of a receiver: ordered, sent, checked, confirmed, failed, cancelled | Who, reason, exact change, SHA-256, network address |
 | Receiver connects from a new address, reboots, is refused | Site and network address |
 | Client asks to join, is accepted or refused | Site, code, network address, and who decided |
@@ -25,7 +27,7 @@ RINO's log follows the technical parts of these documents:
 | IQ recordings, reports and the log itself downloaded | Who, which, network address |
 | Server started, log shortened, entries of an earlier version taken over | The server |
 
-Each entry has a number, the time (UTC, to the millisecond), who, network address, action, subject, detail, and two checksums. Passwords, codes, tokens and keys are never logged. nginx keeps its own access log with the network address of each request in `/var/log/nginx/` (Ubuntu deletes it after 14 days). Opening the map and playing audio is only in that one.
+Each entry has a number, the time (UTC, to the millisecond), who, network address, action, subject, detail, and two checksums. Passwords, codes, tokens and keys are never logged. nginx keeps its own access log with the network address of each request in `/var/log/nginx/` (Ubuntu deletes it after 14 days). Opening the map as a user, and playing audio, is only in that one.
 
 **Two addresses in one entry of nginx or a proxy:** RINO trusts only the address that nginx on the same computer reports. A visitor cannot invent one.
 
@@ -73,6 +75,8 @@ When the log is shortened, an entry says up to which number and with which last 
 | CM-3, CM-5, CM-6: changes of settings | Revisions with reason, double check, going back | Agree who may order changes |
 | SC-8, SC-28: encryption | TLS 1.2 or later; encrypted backups | Turn on disk encryption at Linode if you need it: the database itself is not encrypted |
 
-### The shared password is an exception
+### The shared password and the link to the map are exceptions
 
 NIST and ISO want each person to be identified (AC-2, IA-2). With one password for many people, the log shows *that* somebody was there, when and from which address, but **not who**. RINO therefore gives it read only rights, ends it after at most 30 days, shows it only once, and logs each use. Better is an account for each person. If you use it, write down who received it, and renew it early when somebody should no longer have it.
+
+The link to the map (since 2.2) is weaker still: it has no end date, and whoever gets it can pass it on. That is why it shows so little: which sites are online, about where they are, and what they hear at the moment. Without need, do not make one. `sudo rino-ctl map-link end` ends it at once.

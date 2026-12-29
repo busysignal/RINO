@@ -1,7 +1,7 @@
 "use strict";
 // The map page. State first, then the map, the side panel, and the connection to the server.
-const OFFLINE_S = 45,
-  LINGER_S = 10;
+const LINGER_S = 10;
+let offlineS = 150; // from the server: without a heartbeat for this long, a site is offline
 
 const receivers = new Map(); // site id -> receiver
 const txs = new Map(); // transmission id -> transmission
@@ -75,6 +75,15 @@ function siteLook(id) {
 }
 
 /**
+ * Says whether a site belongs on the map: offline ones only if they were asked for (2.2).
+ *
+ * @param {object} r The receiver.
+ */
+function onMap(r) {
+  return $("showoffline").checked || siteState(r.site_id) !== "off";
+}
+
+/**
  * Says how a site is doing.
  *
  * @param {string} id Site ID.
@@ -84,7 +93,7 @@ function siteState(id) {
   for (const t of txs.values())
     if (t.active && t.receptions.some((x) => x.site_id === id && x.active)) return "live";
   const r = receivers.get(id);
-  return r && r.last_seen && now() - r.last_seen < OFFLINE_S ? "idle" : "off";
+  return r && r.last_seen && now() - r.last_seen < offlineS ? "idle" : "off";
 }
 
 /**
@@ -122,10 +131,12 @@ function popup(id, name, items) {
  * different.
  */
 function drawMap() {
-  // Sites that were removed, or have moved, still appear for an opened old transmission.
+  if (!map) return; // news came before the first answer
+  // Offline sites only if they were asked for. An opened transmission shows all sites that heard it,
+  // also if they are offline now, were removed, or have moved.
   const spots = new Map();
   for (const r of receivers.values())
-    if (r.lat !== null) spots.set(r.site_id, [r.lat, r.lon, r.name]);
+    if (r.lat !== null && onMap(r)) spots.set(r.site_id, [r.lat, r.lon, r.name]);
   const open = selected && txs.get(selected);
   if (open) for (const x of open.receptions) spots.set(x.site_id, [x.lat, x.lon, x.site_name]);
 
@@ -244,6 +255,8 @@ function say(pin, content, look) {
 function bloom() {
   for (const [id, pin] of pins) {
     const dot = pin.marker.getElement() && pin.marker.getElement().querySelector(".bloom");
+    // Offline sites, if they are shown at all, are gray.
+    if (dot) dot.nextElementSibling.classList.toggle("off", siteState(id) === "off");
     if (dot)
       dot.className =
         "bloom" + (siteState(id) === "live" ? " live" : "") + (clicked === id ? " clicked" : "");
@@ -265,7 +278,8 @@ function siteCard(id) {
   return el(
     "div",
     {className: "pop"},
-    el("b", {textContent: `${id} ${r ? r.name : ""}`}),
+    el("b", {textContent: r && r.name ? r.name : id}),
+    r && r.name ? el("div", {className: "dim", textContent: id}) : null,
     el("div", {className: "dim", textContent: r ? status(r)[1] : "Removed"}),
     r && el("div", {className: "num", textContent: gps(r)}),
     ...notices
@@ -309,7 +323,8 @@ function drawNotices() {
 
 /** Moves the map so that all sites are visible. */
 function fit() {
-  const sites = [...receivers.values()].filter((r) => r.lat !== null);
+  const known = [...receivers.values()].filter((r) => r.lat !== null);
+  const sites = known.some(onMap) ? known.filter(onMap) : known;
   const all = L.latLngBounds([]);
   for (const r of sites)
     all.extend(L.latLng(r.lat, r.lon).toBounds(2 * (circle.show ? circle.meters : 3000)));
@@ -442,7 +457,7 @@ function areaText(t) {
  */
 function status(r) {
   if (!r.last_seen) return [true, "Never connected"];
-  if (now() - r.last_seen >= OFFLINE_S) return [true, "Offline since " + when(r.last_seen)];
+  if (now() - r.last_seen >= offlineS) return [true, "Offline since " + when(r.last_seen)];
   const bad = r.sdrs.filter((s) => s.error).map((s) => `${s.name}: ${s.error}`);
   if (r.status !== "approved")
     bad.unshift(
@@ -455,25 +470,31 @@ function status(r) {
   return [false, r.sdrs.flatMap((s) => s.channels.map((c) => mhz(c.frequency))).join(", ")];
 }
 
-/** Draws the list of sites. */
+/** Draws the list of sites: name and ID one above the other, those that are online first. */
 function drawReceivers() {
-  const items = [...receivers.values()].map((r) => {
+  const kind = new Map([...receivers.keys()].map((id) => [id, siteState(id)]));
+  const sorted = [...receivers.values()].sort(
+    (a, b) => (kind.get(a.site_id) === "off") - (kind.get(b.site_id) === "off"),
+  );
+  const items = sorted.map((r) => {
     const [problem, text] = status(r),
-      kind = siteState(r.site_id);
+      shown = r.lat !== null && onMap(r);
     return el(
       "li",
       {},
       el(
         "button",
         {
+          title: shown ? "Show on the map" : "Not on the map while it is offline",
           onclick: () => {
+            if (!shown) return;
             clicked = r.site_id;
-            if (r.lat !== null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 11));
+            map.setView([r.lat, r.lon], Math.max(map.getZoom(), 11));
           },
         },
-        el("span", {className: "dot " + kind}),
-        el("span", {textContent: r.site_id}),
-        el("span", {className: "dim", textContent: r.name || ""}),
+        el("span", {className: "bullet " + kind.get(r.site_id)}),
+        el("span", {className: "sitename", textContent: r.name || r.site_id}),
+        el("span", {className: "detail", textContent: r.site_id}),
         el("span", {className: "detail" + (problem ? " problem" : ""), textContent: text}),
         r.lat !== null && el("span", {className: "detail num", textContent: gps(r)}),
       ),
@@ -491,6 +512,75 @@ function drawReceivers() {
   );
 }
 
+// ---- 2.2: which days and times ----
+
+/**
+ * Computes the chosen days, in the time zone of this browser.
+ *
+ * @returns {[?number, ?number]} From and to in Unix seconds. Null means without a limit.
+ */
+function chosenDays() {
+  const day = (back) => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime() / 1000;
+  };
+  const picked = (id, more) => {
+    if (!$(id).value) return null;
+    const [y, m, d] = $(id).value.split("-").map(Number);
+    return new Date(y, m - 1, d + more).getTime() / 1000;
+  };
+  const kind = $("days").value;
+  if (kind === "dates") return [picked("from", 0), picked("to", 1)];
+  if (kind === "0") return [day(0), null];
+  if (kind === "1") return [day(1), day(0)];
+  return kind ? [day(Number(kind) - 1), null] : [null, null];
+}
+
+/**
+ * Reads the chosen times of day.
+ *
+ * @returns {?[number, number]} First and last minute of the day, or null for any time.
+ */
+function chosenTimes() {
+  if ($("times").value !== "choose" || !$("after").value || !$("before").value) return null;
+  return ["after", "before"].map((id) => {
+    const [h, m] = $(id).value.split(":").map(Number);
+    return h * 60 + m;
+  });
+}
+
+/**
+ * Says whether a moment lies within the chosen days and times. The server does the same in
+ * history().
+ *
+ * @param {number} start Unix seconds.
+ */
+function inTime(start) {
+  const [from, to] = chosenDays(),
+    times = chosenTimes();
+  if ((from !== null && start < from) || (to !== null && start >= to)) return false;
+  if (!times) return true;
+  const d = new Date(start * 1000),
+    minute = d.getHours() * 60 + d.getMinutes(),
+    [first, last] = times;
+  // From 22:00 to 06:00 goes across midnight.
+  return first <= last ? minute >= first && minute <= last : minute >= first || minute <= last;
+}
+
+/** Shows the fields that belong to the choice, and loads what fits. */
+function filterChanged() {
+  $("dates").hidden = $("days").value !== "dates";
+  $("clock").hidden = $("times").value !== "choose";
+  $("nofilter").hidden = !filtered();
+  drawLog();
+  older(true).catch(console.error);
+}
+
+/** Says whether anything is filtered at all. */
+function filtered() {
+  return Boolean($("days").value || $("times").value || $("freq").value || $("flagged").checked);
+}
+
 /**
  * Says whether the filters let a transmission through.
  *
@@ -499,7 +589,8 @@ function drawReceivers() {
 function visible(t) {
   return (
     (!$("freq").value || t.frequency === Number($("freq").value)) &&
-    (!$("flagged").checked || t.flagged)
+    (!$("flagged").checked || t.flagged) &&
+    inTime(t.start)
   );
 }
 
@@ -715,8 +806,8 @@ function drawLog() {
     $("log").replaceChildren(
       el("li", {
         className: "empty",
-        textContent: $("flagged").checked
-          ? "Nothing flagged yet."
+        textContent: filtered()
+          ? "Nothing fits what you have chosen above."
           : "Nothing heard yet. Signals appear here as they are received.",
       }),
     );
@@ -794,8 +885,9 @@ async function refresh() {
   $("account").hidden = s.shared;
   document.documentElement.style.setProperty("--bloom", s.bloom);
   locate = s.locate;
+  offlineS = s.offline_s;
   document.body.classList.toggle("darkmap", s.map_style === "dark");
-  setTitle(s.title);
+  setTitle(s.brand);
   $("who").textContent = s.user || "";
   receivers.clear();
   for (const r of s.receivers) receivers.set(r.site_id, r);
@@ -827,6 +919,13 @@ function listen() {
       .catch(console.error);
   });
   es.addEventListener("settings", () => refresh().catch(console.error)); // changed on the Admin page
+  // A Super Admin cleared the list, or brought it back.
+  es.addEventListener("cleared", () => {
+    selected = null;
+    playing = null;
+    txs.clear();
+    refresh().catch(console.error);
+  });
   es.addEventListener("tx", (e) => {
     const t = JSON.parse(e.data);
     txs.set(t.id, t);
@@ -858,18 +957,132 @@ async function older(reset) {
   if (!reset && shown.length) q.set("before", Math.min(...shown.map((t) => t.start)));
   if ($("freq").value) q.set("frequency", $("freq").value);
   if ($("flagged").checked) q.set("flagged", "1");
+  const [from, to] = chosenDays(),
+    times = chosenTimes();
+  if (from !== null) q.set("from", from);
+  if (to !== null) q.set("to", to);
+  if (times) {
+    q.set("minutes", times.join("-"));
+    q.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone || "");
+    q.set("offset", -new Date().getTimezoneOffset());
+  }
   const got = await api("/api/history?" + q);
   for (const t of got) txs.set(t.id, t);
   $("more").hidden = got.length < 100;
   draw();
 }
 
+// ---- 2.2: the panel can be made wider or narrower, or folded away ----
+
+const PANEL_WIDTH = 390,
+  PANEL_MIN = 320,
+  PANEL_SNAP = 200; // dragged to less than this, it closes
+
+/**
+ * Reads something that this browser remembers.
+ *
+ * @param {string} name
+ * @returns {string} Nothing if it was never kept, or cannot be read.
+ */
+function kept(name) {
+  try {
+    return localStorage.getItem("rino-" + name) || "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Lets this browser remember something.
+ *
+ * @param {string} name
+ * @param {string|number} value
+ */
+function keep(name, value) {
+  try {
+    localStorage.setItem("rino-" + name, String(value));
+  } catch {
+    /* a private window: then it counts only until the page closes */
+  }
+}
+
+/**
+ * Sets the width of the panel.
+ *
+ * @param {number} wanted Pixels.
+ * @param {boolean} remember Whether the user chose it.
+ */
+function setWidth(wanted, remember) {
+  const width = Math.round(Math.max(PANEL_MIN, Math.min(wanted, innerWidth * 0.75)));
+  $("panel").style.setProperty("--panel-width", width + "px");
+  $("grip").setAttribute("aria-valuenow", width);
+  if (remember) keep("panel-width", width);
+  if (map) map.invalidateSize({pan: false});
+}
+
+/**
+ * Folds the panel away, or brings it back.
+ *
+ * @param {boolean} closed
+ */
+function fold(closed) {
+  document.body.classList.toggle("folded", closed);
+  $("fold").textContent = closed ? "\u25C0" : "\u25B6";
+  $("fold").title = closed ? "Show the panel" : "Hide the panel";
+  $("fold").setAttribute("aria-label", $("fold").title);
+  $("fold").setAttribute("aria-expanded", String(!closed));
+  keep("panel-closed", closed ? "1" : "");
+  if (map) map.invalidateSize({pan: false});
+}
+
+$("fold").onclick = () => fold(!document.body.classList.contains("folded"));
+$("grip").onpointerdown = (down) => {
+  const before = $("panel").offsetWidth;
+  $("grip").setPointerCapture(down.pointerId);
+  document.body.classList.add("dragging");
+  $("grip").onpointermove = (e) => {
+    const width = innerWidth - e.clientX;
+    if (width < PANEL_SNAP) {
+      // Opened again, it has the width that it had before.
+      if (!document.body.classList.contains("folded")) {
+        fold(true);
+        setWidth(before, true);
+      }
+    } else {
+      if (document.body.classList.contains("folded")) fold(false);
+      setWidth(width, true);
+    }
+  };
+};
+$("grip").onpointerup = $("grip").onpointercancel = () => {
+  $("grip").onpointermove = null;
+  document.body.classList.remove("dragging");
+};
+$("grip").ondblclick = () => setWidth(PANEL_WIDTH, true);
+$("grip").onkeydown = (e) => {
+  const step = {ArrowLeft: 30, ArrowRight: -30}[e.key];
+  if (!step) return;
+  e.preventDefault();
+  setWidth($("panel").offsetWidth + step, true);
+};
+setWidth(Number(kept("panel-width")) || PANEL_WIDTH, false);
+fold(kept("panel-closed") === "1");
+
 // ---- start ----
 $("live").onclick = () => select(selected);
 $("more").onclick = () => older(false);
-$("freq").onchange = $("flagged").onchange = () => {
-  drawLog();
-  older(true);
+for (const id of ["freq", "flagged", "days", "times", "from", "to", "after", "before"])
+  $(id).onchange = filterChanged;
+$("nofilter").onclick = () => {
+  for (const id of ["freq", "days", "times"]) $(id).value = "";
+  $("flagged").checked = false;
+  filterChanged();
+};
+$("showoffline").checked = kept("offline") === "1";
+$("showoffline").onchange = () => {
+  keep("offline", $("showoffline").checked ? "1" : "");
+  drawReceivers();
+  drawMap();
 };
 setInterval(() => {
   if (map) tick();

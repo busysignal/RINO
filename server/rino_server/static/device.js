@@ -148,7 +148,7 @@ async function openDevice(site, canEdit) {
  */
 function facts(d) {
   const r = d.receiver,
-    on = r.last_seen && Date.now() / 1000 - r.last_seen < 60;
+    on = r.last_seen && Date.now() / 1000 - r.last_seen < d.offline_s;
   const rows = [
     ["Name", r.name || "None"],
     ["State", on ? "Online" : "Offline since " + deviceTime(r.last_seen)],

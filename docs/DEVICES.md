@@ -9,10 +9,10 @@
 | Map, listen, download IQ, estimated areas | Yes | Yes | Yes |
 | See that a receiver's frequencies changed | Yes | Yes | Yes |
 | Flag transmissions, write notes | No | Yes | Yes |
-| Devices page: uptime, events, revisions, reports, alerts | No | Yes | Yes |
+| Devices page: uptime, events, revisions, reports, alerts, CSV of all receivers | No | Yes | Yes |
 | Network addresses | No | No | Yes |
 | **Change settings of a receiver** | No | No | **Yes** |
-| Users, sites, tokens, clients that ask to join, access, shared password, log | No | No | Yes |
+| Users, sites, tokens, clients that ask to join, access, shared password, link to the map, clearing the list, offline time, log | No | No | Yes |
 
 Super Admins and Super Users need an authenticator app (not in lab mode). A change of settings also needs a login, or a password-and-code check, from the last 15 minutes. The server checks all this for each request; hiding a button is not the protection.
 
@@ -103,11 +103,13 @@ Two independent records are kept, one on the server and one at the site. They ho
 Each receiver checks in every 15 seconds. The server counts these heartbeats in slots of 5 minutes and keeps them for 30 days (`[receivers] heartbeat_keep_days`, up to 400).
 
 - **Uptime** is the share of heartbeats that arrived. One missed heartbeat in 5 minutes is not counted. Only time during which the server itself was running is measured, so a server that was off lowers nobody's uptime. Days are UTC days.
-- **Offline** is noted after 60 seconds without a heartbeat.
+- **Offline** is a receiver after 2.5 minutes without a heartbeat. A Super Admin changes this for all receivers at the bottom of the Devices page (0.5 to 60 minutes), or in `server.conf` under `[receivers] offline_minutes`; the page wins. It decides everywhere: on the map, in the lists, on the status page, in the alerts and in the events.
 - **Reboots** are recognized by Linux's boot number. They are noted as an event and shown as an alert for 24 hours. A restart of only the RINO program is an event too, and an alert from the third in a day.
 - **Events** also hold: online again and after how long, new version, new network address, and each step of a change of settings. They are kept as long as the log (400 days).
 
 ## 6. Reports
+
+**All receivers:** above the table, **Download the details of all receivers (CSV)** gives one line for each: ID, name, state, last contact, trust, approved and reported position, version, SDRs, frequencies and tones, problems, uptime and reboots of 30 days, running times, temperature, disk space, clock, waiting recordings, and the state of its settings. Super Admins also get the network addresses. **The file holds exact positions, so store it with care.**
 
 In each device: **uptime by day**, **events** and **all revisions** as CSV files for a spreadsheet, for the last 30 days. For another period, change `days=30` in the address of the download, up to the time that is kept. Each download is noted in the log. On the server:
 

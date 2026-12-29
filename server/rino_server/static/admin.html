@@ -9,7 +9,7 @@
 </head>
 <body class="page">
 <header>
-  <h1><span id="mark">RINO</span> <span id="title">Admin</span></h1>
+  <h1><span id="mark">RINO</span> <span id="title">Repeater Input Network Observatory</span> <span id="server"></span> <span id="page">Admin</span></h1>
   <span class="spacer"></span>
   <a class="button" href="/map">Map</a>
   <a class="button" href="/devices">Devices</a>
@@ -85,6 +85,9 @@
           <option value="everyone">Required for everyone</option>
         </select></div>
       <p class="hint" id="labapp" hidden><b>Lab mode:</b> at the moment nobody has to use an app, unless you choose "Required for everyone".</p>
+      <div class="two"><label for="lm">Log out after this many minutes without activity (0 = never)</label>
+        <input id="lm" name="logout_minutes" type="number" min="0" max="1440" step="1" required></div>
+      <p class="hint">Clicks, keys and touches count as activity, in any tab. A map that is only open does not. One minute before the end there is a question.</p>
       <p class="hint">Users who need an app and have none yet are asked to set one up before they can go on.</p>
       <p class="result" role="alert"></p>
       <button>Save access</button>
@@ -98,6 +101,28 @@
     <div id="sharednew" class="notice" hidden><p>The new password. It is shown only now, so copy it:</p><code id="sharedtext"></code></div>
     <p class="result" id="sharedresult" role="alert"></p>
     <div class="actions"><button id="makeshared"></button><button id="endshared" class="danger">End it now</button></div>
+  </section>
+
+  <section>
+    <h2>Link to the map without a login</h2>
+    <p>Whoever has this link sees only the map: the sites that are online, roughly where they are, and which of them receives something now. No recordings, no list of transmissions, no notes. The link works until you end it. The log notes the network address of everybody who opens it.</p>
+    <p id="linkstate"></p>
+    <div id="linknew" class="notice" hidden><p>The new link. It is shown only now, so copy it:</p><code id="linktext"></code></div>
+    <p class="result" id="linkresult" role="alert"></p>
+    <div class="actions"><button id="makelink"></button><button id="endlink" class="danger">End it now</button></div>
+    <div id="visited" hidden>
+      <h3>Who opened it</h3>
+      <div class="scroll tall"><table id="visitors"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>List of transmissions</h2>
+    <p>Clearing takes all finished transmissions out of the list, for everybody. Nothing is deleted: reports and recordings stay on the server for as long as its settings say, and you can bring the list back.</p>
+    <p id="liststate"></p>
+    <p class="result" id="listresult" role="alert"></p>
+    <label class="check"><input type="checkbox" id="clearflagged"> Take out flagged transmissions, too</label>
+    <div class="actions"><button id="clearlist" class="danger">Clear the list</button><button id="restorelist">Bring back what was cleared</button></div>
   </section>
 
   <section>
@@ -136,6 +161,7 @@
   </section>
 </div>
 <script src="/static/common.js"></script>
+<script src="/static/session.js"></script>
 <script src="/static/admin.js"></script>
 </body>
 </html>

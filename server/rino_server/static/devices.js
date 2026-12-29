@@ -1,6 +1,7 @@
 "use strict";
 // 2.0: the Devices page, for Super Admins and Super Users.
 let canEdit = false;
+let offlineS = 150; // from the server: without a heartbeat for this long, a site is offline
 
 /**
  * Makes one row of the table.
@@ -10,7 +11,7 @@ let canEdit = false;
  * @returns {HTMLElement}
  */
 function row(r, columns) {
-  const on = r.last_seen && Date.now() / 1000 - r.last_seen < 60;
+  const on = r.last_seen && Date.now() / 1000 - r.last_seen < offlineS;
   const cells = {
     site: el("td", {}, el("b", {textContent: r.site_id}), el("div", {textContent: r.name || ""})),
     state: el(
@@ -66,7 +67,11 @@ function row(r, columns) {
 async function load() {
   const s = await api("/api/devices?days=30");
   canEdit = s.admin;
-  setTitle(s.title, "Devices");
+  offlineS = s.offline_s;
+  $("offlinebox").hidden = !s.admin;
+  // Not while somebody is typing a new value.
+  if (document.activeElement !== $("om")) $("om").value = s.offline_s / 60;
+  setTitle(s.brand, "Devices");
   $("who").textContent = s.user;
   $("admin").hidden = !s.admin;
   $("intro").textContent =
@@ -119,6 +124,12 @@ async function load() {
     ),
   );
 }
+onSubmit($("offline"), async (f) => {
+  await api("/api/admin/settings", {offline_minutes: Number(f.elements.minutes.value)});
+  $("om").blur();
+  await load();
+  return "Saved. Open maps change at once.";
+});
 // An address such as /devices#NORTH-01 opens that device.
 load()
   .then(() => {

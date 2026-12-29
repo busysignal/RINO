@@ -10,7 +10,7 @@
 </head>
 <body>
 <header>
-  <h1><span id="mark">RINO</span> <span id="title">Repeater Input Network Observatory</span></h1>
+  <h1><span id="mark">RINO</span> <span id="title">Repeater Input Network Observatory</span> <span id="server"></span></h1>
   <span id="link" class="lost">Connecting</span>
   <span class="spacer"></span>
   <span id="who"></span>
@@ -20,10 +20,14 @@
   <button id="logout">Log out</button>
 </header>
 <main>
-  <div id="mapbox"><div id="map"></div><button id="live" hidden>Back to live view</button></div>
-  <aside>
+  <div id="mapbox"><div id="map"></div><button id="live" hidden>Back to live view</button><button id="fold" aria-controls="panel" aria-expanded="true" title="Hide the panel"></button></div>
+  <div id="grip" role="separator" aria-orientation="vertical" aria-label="Width of the panel" aria-controls="panel" tabindex="0" title="Drag to change the width. Double-click: normal width"></div>
+  <aside id="panel">
     <section>
-      <h2>Receivers</h2>
+      <div class="row">
+        <h2>Receivers</h2>
+        <label class="check"><input type="checkbox" id="showoffline"> Offline ones on the map</label>
+      </div>
       <ul id="receivers"></ul>
     </section>
     <section id="changes" hidden>
@@ -36,13 +40,39 @@
         <select id="freq" aria-label="Frequency"><option value="">All frequencies</option></select>
         <label class="check"><input type="checkbox" id="flagged"> Flagged</label>
       </div>
-      <ol id="log"></ol>
-      <button id="more" hidden>Show older</button>
+      <div class="row filter">
+        <select id="days" aria-label="Days">
+          <option value="">All days</option>
+          <option value="0">Today</option>
+          <option value="1">Yesterday</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="dates">Choose dates</option>
+        </select>
+        <select id="times" aria-label="Time of day">
+          <option value="">Any time of day</option>
+          <option value="choose">Choose times</option>
+        </select>
+        <button id="nofilter" hidden>Show all</button>
+      </div>
+      <div class="row filter" id="dates" hidden>
+        <label>From <input type="date" id="from"></label>
+        <label>to <input type="date" id="to"></label>
+      </div>
+      <div class="row filter" id="clock" hidden>
+        <label>Between <input type="time" id="after" value="00:00"></label>
+        <label>and <input type="time" id="before" value="23:59"></label>
+      </div>
+      <div id="logbox">
+        <ol id="log"></ol>
+        <button id="more" hidden>Show older</button>
+      </div>
     </section>
   </aside>
 </main>
 <script src="/static/leaflet/leaflet.js"></script>
 <script src="/static/common.js"></script>
+<script src="/static/session.js"></script>
 <script src="/static/device.js"></script>
 <script src="/static/app.js"></script>
 </body>

@@ -54,7 +54,8 @@ group_window_seconds = 1.5
 #
 #  Users are Super Admin, Super User or Read only. Manage them on the Admin page, or with
 #  sudo rino-ctl user ...
-#  Without a login, only the main page with "About this page" can be seen.
+#  Without a login, only the main page with "About this page" can be seen. A
+#  Super Admin can make a secret link on the Admin page that shows only the map.
 #  mfa can also be changed on the Admin page. What is chosen there is used
 #  instead of the value here.
 # ---------------------------------------------------------------------
@@ -74,6 +75,11 @@ lab_without_app = no
 # The shared password gives read only access without a user name. A Super Admin
 # makes it on the Admin page. It ends after this many days: 1 to 30.
 shared_password_days = 30
+
+# People are logged out after this many minutes without using mouse, keyboard
+# or touch screen: 1 to 1440, or 0 = never. This can also be changed on the
+# Admin page, and that value then wins.
+logout_minutes = 60
 
 # Address of this website, used for links in emails. install.sh fills it in.
 public_url =
@@ -217,6 +223,11 @@ join = yes
 
 # Heartbeats and uptime are kept for this many days (30 to 400).
 heartbeat_keep_days = 30
+
+# A receiver counts as offline when no heartbeat has come for this many minutes
+# (0.5 to 60). Receivers send one every 15 seconds. Offline receivers are not on
+# the map. This can also be changed on the Devices page, and that value then wins.
+offline_minutes = 2.5
 
 
 # ---------------------------------------------------------------------

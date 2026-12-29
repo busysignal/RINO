@@ -348,11 +348,18 @@ setInterval(() => loadHealth().catch(() => {}), 30000);
 
 // ---- 2.0: the shared password, and the log ----
 
+/**
+ * Says how often something was done.
+ *
+ * @param {number} n
+ */
+const times = (n) => (n === 0 ? "never" : n === 1 ? "once" : `${n} times`);
+
 /** Draws the state of the shared password. */
 function drawShared() {
   const s = state.shared;
   $("sharedstate").textContent = s
-    ? `It works until ${when(s.expires)}. Made by ${s.created_by} on ${when(s.created)}, used ${s.uses} times` +
+    ? `It works until ${when(s.expires)}. Made by ${s.created_by} on ${when(s.created)}, used ${times(s.uses)}` +
       (s.last_used ? `, last on ${when(s.last_used)}.` : ".")
     : "There is none now, so nobody can log in without a user name.";
   $("makeshared").textContent = s
@@ -392,6 +399,118 @@ $("endshared").onclick = () => {
   if (confirm("End the shared password now? Everybody who uses it will be logged out."))
     sharedAction("end");
 };
+
+// ---- 2.2: the link to the map, and clearing the list ----
+
+/** Draws the state of the link, and who opened it. */
+function drawLink() {
+  const s = state.map_link;
+  $("linkstate").textContent = s
+    ? `It works. Made by ${s.created_by} on ${when(s.created)}, opened ${times(s.uses)}` +
+      (s.last_used ? `, last on ${when(s.last_used)}.` : ".")
+    : "There is none now, so nobody sees the map without a login.";
+  $("makelink").textContent = s ? "Make a new link, and end this one" : "Make the link";
+  $("endlink").hidden = !s;
+  $("visited").hidden = !state.map_visitors.length;
+  $("visitors").replaceChildren(
+    el(
+      "thead",
+      {},
+      el(
+        "tr",
+        {},
+        ...["Network address", "Times", "First", "Last"].map((h) => el("th", {textContent: h})),
+      ),
+    ),
+    el(
+      "tbody",
+      {},
+      ...state.map_visitors.map((v) =>
+        el(
+          "tr",
+          {},
+          el("td", {className: "num", textContent: v.address || "Unknown"}),
+          el("td", {className: "num", textContent: v.times}),
+          el("td", {textContent: when(v.first)}),
+          el("td", {textContent: when(v.last)}),
+        ),
+      ),
+    ),
+  );
+}
+
+/**
+ * Makes or ends the link.
+ *
+ * @param {string} action "new" or "end".
+ */
+async function linkAction(action) {
+  const out = $("linkresult");
+  out.className = "result";
+  out.textContent = "";
+  try {
+    const r = await api("/api/admin/map-link", {action});
+    $("linknew").hidden = !r.key;
+    $("linktext").textContent = r.key ? `${location.origin}/#map=${r.key}` : "";
+    out.className = "result good";
+    out.textContent = r.key
+      ? "The link works now."
+      : "Ended. All maps that were opened with it close.";
+  } catch (e) {
+    out.className = "result bad";
+    out.textContent = e.message;
+  }
+  await load(false);
+}
+$("makelink").onclick = () => {
+  if (!state.map_link || confirm("The present link stops working for everybody. Go on?"))
+    linkAction("new");
+};
+$("endlink").onclick = () => {
+  if (confirm("End the link now? All maps that were opened with it close.")) linkAction("end");
+};
+
+/** Draws how many transmissions are listed, and how many were cleared. */
+function drawList() {
+  $("liststate").textContent =
+    `Listed: ${state.listed}. Cleared, but still on the server: ${state.cleared}.`;
+  $("restorelist").hidden = !state.cleared;
+}
+
+/**
+ * Clears the list of transmissions, or brings it back.
+ *
+ * @param {object} body What to send.
+ * @param {function(number): string} words Says what was done.
+ */
+async function listAction(body, words) {
+  const out = $("listresult");
+  out.className = "result";
+  out.textContent = "";
+  try {
+    const r = await api("/api/admin/transmissions", body);
+    out.className = "result good";
+    out.textContent = words(r.count);
+  } catch (e) {
+    out.className = "result bad";
+    out.textContent = e.message;
+  }
+  await load(false);
+}
+$("clearlist").onclick = () => {
+  const flagged = $("clearflagged").checked;
+  if (
+    confirm(
+      `Clear the list for everybody? Flagged transmissions ${flagged ? "go, too" : "stay in it"}. You can bring everything back.`,
+    )
+  )
+    listAction(
+      {action: "clear", flagged},
+      (n) => `${n} transmissions were taken out of the list.`,
+    );
+};
+$("restorelist").onclick = () =>
+  listAction({action: "restore"}, (n) => `${n} transmissions are back in the list.`);
 
 /**
  * Loads the log and draws it.
@@ -590,7 +709,7 @@ function preview() {
  */
 async function load(settings) {
   state = await api("/api/admin");
-  setTitle(state.title, "Admin");
+  setTitle(state.brand, "Admin");
   $("users").replaceChildren(
     el(
       "thead",
@@ -639,6 +758,8 @@ async function load(settings) {
     $("healthtext").textContent = e.message;
   });
   drawShared();
+  drawLink();
+  drawList();
   drawWaiting();
   if (settings !== false) loadLog().catch(() => {});
   $("ap").required = !state.mail;
@@ -656,6 +777,8 @@ async function load(settings) {
     circle_color: "circle color",
     circle_width: "circle line",
     circle_fill: "circle fill",
+    offline_minutes: "when receivers count as offline",
+    logout_minutes: "automatic logout",
   };
   $("changed").textContent = state.changed.length
     ? `Changed on this page, and used instead of server.conf: ${state.changed.map((k) => names[k]).join(", ")}.`
@@ -666,6 +789,7 @@ async function load(settings) {
     a = $("access").elements,
     c = $("circles").elements;
   a.mfa.value = s.mfa;
+  a.logout_minutes.value = s.logout_minutes;
   $("labapp").hidden = !state.lab_without_app;
   c.circle_show.checked = s.circle_show;
   for (const k of ["circle_miles", "circle_width", "circle_fill"]) c[k].value = s[k];
@@ -703,7 +827,10 @@ onSubmit($("token"), async (f) => {
   return `${r.site} was added.`;
 });
 onSubmit($("access"), async (f) => {
-  await api("/api/admin/settings", {mfa: f.elements.mfa.value});
+  await api("/api/admin/settings", {
+    mfa: f.elements.mfa.value,
+    logout_minutes: Number(f.elements.logout_minutes.value),
+  });
   await load();
   return "Saved.";
 });

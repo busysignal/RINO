@@ -89,17 +89,12 @@ server {
     # RINO never sends compressed requests. A small one could unpack to something huge.
     if ($http_content_encoding) { return 415; }
 
-    # Page files (styles, scripts, fonts) come straight from nginx.
+    # Page files (styles, scripts, map library). The application decides who may have them: before the
+    # login only what the main page needs.
     location /static/ {
-        alias /opt/rino/server/rino_server/static/;
+        proxy_pass http://127.0.0.1:@PORT@;
         gzip on;
-        gzip_types text/css application/javascript;
-        add_header Strict-Transport-Security "max-age=31536000" always;
-        add_header X-Frame-Options DENY always;
-        add_header X-Content-Type-Options nosniff always;
-        add_header Referrer-Policy strict-origin-when-cross-origin always;
-        add_header Content-Security-Policy $rino_csp always;
-        add_header Cache-Control no-cache always;
+        gzip_types text/css application/javascript text/javascript;
     }
 
     # Live updates to the map: a connection that stays open.

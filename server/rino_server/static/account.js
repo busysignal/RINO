@@ -2,7 +2,7 @@
 // The Account page: password, email, and authenticator app.
 async function load() {
   const a = await api("/api/account");
-  setTitle(a.title, "Account");
+  setTitle(a.brand, "Account");
   $("me").textContent =
     `You are logged in as ${a.user} (${{admin: "Super Admin", superuser: "Super User"}[a.role] || "Read only"}).`;
   $("enroll").hidden = a.stage !== "enroll";

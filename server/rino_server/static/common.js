@@ -31,7 +31,7 @@ function el(tag, props = {}, ...children) {
  * Talks to the server. Goes to the login when the session is over, and asks for the password when
  * a change needs it.
  *
- * @param {string} path Address, such as "/api/state".
+ * @param {string} path Address, that the page knows.
  * @param {object} [body] What to send. Without it, the request is a GET.
  * @returns {Promise<object>} The answer.
  * @throws {Error} With a text for people, if the server refuses.
@@ -68,91 +68,20 @@ async function api(path, body) {
 }
 
 /**
- * Asks for the password again, and for a code if the user has an authenticator app. Resolves when
- * the server has accepted them.
+ * Fills in the heading: the mark on orange, what it stands for, the name of this deployment, and
+ * the name of the page.
  *
- * @param {boolean} app Whether the user has an authenticator app.
- * @returns {Promise<void>}
+ * @param {{mark: string, title: string, name: string}} brand From brand() in config.py.
+ * @param {string} [page] Name of this page. The map and the main page have none.
  */
-function verify(app) {
-  return new Promise((resolve, reject) => {
-    const pass = el("input", {
-      type: "password",
-      id: "vp",
-      autocomplete: "current-password",
-      required: true,
-    });
-    const code = el("input", {
-      id: "vc",
-      inputMode: "numeric",
-      autocomplete: "one-time-code",
-      autocapitalize: "none",
-      required: app,
-    });
-    const out = el("p", {className: "result"}),
-      ok = el("button", {textContent: "Confirm"});
-    out.setAttribute("role", "alert");
-    let done = false;
-    const form = el(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
-          ok.disabled = true;
-          try {
-            await api("/api/account/verify", {current: pass.value, code: code.value});
-            done = true;
-            box.close();
-          } catch (err) {
-            out.className = "result bad";
-            out.textContent = err.message;
-            code.value = "";
-          }
-          ok.disabled = false;
-        },
-      },
-      el("label", {htmlFor: "vp", textContent: "Your password"}),
-      pass,
-      app && el("label", {htmlFor: "vc", textContent: "New code from your authenticator app"}),
-      app && code,
-      out,
-      el(
-        "div",
-        {className: "row"},
-        ok,
-        el("button", {type: "button", textContent: "Cancel", onclick: () => box.close()}),
-      ),
-    );
-    const box = el(
-      "dialog",
-      {},
-      el("h2", {textContent: "Confirm that it is you"}),
-      el("p", {
-        textContent: "Changes to users, sites and settings need this once every 15 minutes.",
-      }),
-      form,
-    );
-    box.addEventListener("close", () => {
-      box.remove();
-      if (done) resolve();
-      else reject(new Error("Not confirmed, so nothing was changed."));
-    });
-    document.body.append(box);
-    box.showModal();
-  });
-}
-
-/**
- * "RINO W2DQ - Repeater Input ..." becomes the name plate and the words after it.
- *
- * @param {string} title The title from server.conf.
- * @param {string} [page] Name of this page, instead of the words.
- */
-function setTitle(title, page) {
-  const [mark, ...rest] = title.split(" - ");
-  $("mark").textContent = mark;
-  if ($("title")) $("title").textContent = page || rest.join(" - ");
-  document.title = page ? `${page} - ${mark}` : title;
+function setTitle(brand, page) {
+  $("mark").textContent = brand.mark;
+  $("title").textContent = brand.title;
+  $("server").textContent = brand.name;
+  if ($("page")) $("page").textContent = page || "";
+  document.title = [page, `${brand.mark} ${brand.name}`.trim(), page ? "" : brand.title]
+    .filter(Boolean)
+    .join(" - ");
 }
 
 /**
@@ -183,10 +112,3 @@ function onSubmit(form, action) {
     button.disabled = false;
   });
 }
-
-// The button is on every page that has a user.
-if ($("logout"))
-  $("logout").onclick = async () => {
-    await api("/logout", {});
-    location.href = "/";
-  };

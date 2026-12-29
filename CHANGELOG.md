@@ -2,6 +2,36 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.2.0 - 2026-12-29
+
+### Read this before you update
+
+- **People are now logged out after 60 minutes without activity.** An open map does not count as activity. Change the time, or turn it off with 0, on the Admin page under Access. For a screen that always shows the map, use the new link to the map.
+- **Offline receivers are no longer on the map.** Tick "Offline ones on the map" to see them. Offline now means 2.5 minutes without a heartbeat, everywhere. Before, it was 45 seconds, 60 seconds or 5 minutes, depending on the page.
+- The server's installer rewrites the nginx site, as at every update. If you changed that file by hand, note that `/static/` must now go to the application.
+
+### New
+
+- **Heading:** RINO in white on orange, "Repeater Input Network Observatory" in white on blue, then the name of the server in orange on blue. The same on all pages, also on the status pages.
+- **Side panel:** drag its edge to change the width, or fold it away with the arrow at the edge of the map. The browser remembers it.
+- **Receiver list:** name and ID one above the other, with an orange dot: filled = online, glowing = receiving, a ring = offline.
+- **When a receiver is offline** is one setting for all receivers, on the Devices page.
+- **CSV file with the details of all receivers**, on the Devices page.
+- **Automatic logout** with a question one minute before, for all tabs together. The server ends the session, too.
+- **Link to the map without a login**, made and ended on the Admin page or with `rino-ctl map-link`. It shows online sites with rounded positions and what they receive now, and nothing else. Every network address that opens it is logged and listed.
+- **Filter transmissions by days and time of day**, also across midnight.
+- **Clear the list of transmissions**, on the Admin page. Nothing is deleted, and it can be brought back.
+- A wide scroll bar for the transmissions. Only the list scrolls now, the filters stay in place.
+
+### Security
+
+- **Pages, scripts and page names behind the login are no longer served without one.** Before, nginx sent the scripts of all pages to anybody. They held no data, but showed which pages exist. Every address but those of the main page now gives the same answer, whether it exists or not.
+
+### Fixed
+
+- CSV files had an apostrophe in empty cells.
+- An error in the browser if news arrived before the map was ready.
+
 ## 2.1.3 - 2026-12-29
 
 The programs work as in 2.1.2. This release changes how they are installed, and how the code is written down.

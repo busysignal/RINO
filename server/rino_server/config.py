@@ -77,6 +77,9 @@ class Config:
     status_page: str  # 2.1: auto, login or local
     log_keep_days: float
     access_days: float
+    offline_minutes: float  # 2.2: without a heartbeat for this long, a site is offline
+    logout_minutes: float  # 2.2: without activity for this long, a user is logged out. 0 = never
+    brand: dict  # 2.2: the three parts of the heading: mark, title and name of the deployment
     warnings: list = field(default_factory=list)
 
     @property
@@ -89,10 +92,10 @@ KNOWN = {
     "website": "name status_page title about session_hours group_window_seconds",
     "network": "listen port tls_cert tls_key log_format",
     "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb",
-    "receivers": "position_tolerance_m heartbeat_keep_days join",
+    "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes",
     "logging": "keep_days",
     "map": "style circle_show circle_miles circle_color circle_width circle_fill tile_url attribution bloom",
-    "access": "login_required mfa lab_without_app public_url shared_password_days",
+    "access": "login_required mfa lab_without_app public_url shared_password_days logout_minutes",
     "email": "enabled host port security username password from",
     "location": "enabled min_sites distance_exponent spread_db reach_miles",
     "colors": " ".join(COLORS),
@@ -134,6 +137,20 @@ def named(title, name):
         )
     mark, dash, rest = title.partition(" - ")
     return f"{mark} {name}{dash}{rest}"
+
+
+def brand(title, name):
+    """2.2: takes the heading of the pages apart: RINO, what it stands for, and whose it is.
+
+    Args:
+        title: The title from server.conf.
+        name: Name of the deployment, or nothing.
+
+    Returns:
+        A dictionary with mark, title and name.
+    """
+    mark, _, rest = title.partition(" - ")
+    return {"mark": mark, "title": rest, "name": name}
 
 
 def private_address(url):
@@ -259,6 +276,12 @@ def _load(path):
         heartbeat_keep_days=num("receivers", "heartbeat_keep_days", 30),
         log_keep_days=num("logging", "keep_days", 400),
         access_days=num("access", "shared_password_days", 30),
+        offline_minutes=num("receivers", "offline_minutes", 2.5),
+        logout_minutes=num("access", "logout_minutes", 60),
+        brand=brand(
+            get("website", "title", "RINO - Repeater Input Network Observatory"),
+            get("website", "name", ""),
+        ),
         circle_width=num("map", "circle_width", 2.5),
         circle_fill=num("map", "circle_fill", 14),
         mfa=get("access", "mfa", "admins").lower(),

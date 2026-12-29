@@ -186,7 +186,7 @@ class Health:
                     + (s["reason"] or "its position is waiting for approval")
                     + "."
                 )
-            if s["last_seen"] and now - s["last_seen"] > 300:
+            if s["last_seen"] and now - s["last_seen"] > self.offline_s():
                 out.append(
                     f"{name} has been offline for {(now - s['last_seen']) / 60:.0f} minutes."
                 )

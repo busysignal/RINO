@@ -92,7 +92,7 @@ def test_shows_settings_and_nothing_secret(site):
     assert code == 200 and "default-src 'none'" in headers["Content-Security-Policy"]
     for part in (
         "Connected",
-        "RINO W2DQ",
+        "<i>W2DQ</i>",
         "1 of 2 working",
         "441.6250 MHz",
         "441.7000 MHz",

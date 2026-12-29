@@ -9,7 +9,7 @@
 </head>
 <body class="page">
 <header>
-  <h1><span id="mark">RINO</span> <span id="title">Devices</span></h1>
+  <h1><span id="mark">RINO</span> <span id="title">Repeater Input Network Observatory</span> <span id="server"></span> <span id="page">Devices</span></h1>
   <span class="spacer"></span>
   <span id="who"></span>
   <a class="button" href="/map">Map</a>
@@ -26,10 +26,22 @@
     <h2>Remote receivers</h2>
     <p id="intro"></p>
     <p class="result" id="deviceresult" role="alert"></p>
+    <p><a href="/api/devices.csv" download>Download the details of all receivers (CSV)</a></p>
     <div class="scroll"><table id="devices"></table></div>
+  </section>
+  <section id="offlinebox" hidden>
+    <h2>When is a receiver offline?</h2>
+    <form id="offline" class="grid">
+      <div class="two"><label for="om">Minutes without a heartbeat (0.5 to 60)</label>
+        <input id="om" name="minutes" type="number" min="0.5" max="60" step="0.5" required></div>
+      <p class="hint">This counts for all receivers. They send a heartbeat every 15 seconds. Offline receivers are not on the map, unless somebody turns them on there.</p>
+      <p class="result" role="alert"></p>
+      <button>Save for all receivers</button>
+    </form>
   </section>
 </div>
 <script src="/static/common.js"></script>
+<script src="/static/session.js"></script>
 <script src="/static/device.js"></script>
 <script src="/static/devices.js"></script>
 </body>

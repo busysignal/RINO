@@ -421,7 +421,10 @@ def test_cr003_cr017_every_route(tmp_path):
             ("/nothing", 302),
             ("/map", 302),
             ("/api/nothing", 401),
-            ("/static/none.js", 404),
+            ("/static/none.js", 302),
+            ("/static/app.js", 302),
+            ("/static/leaflet/leaflet.js", 302),
+            ("/static/", 302),
         ):
             async with srv.http.get(srv.base + url, allow_redirects=False) as a:
                 assert a.status == status and want <= set(a.headers)
@@ -471,7 +474,7 @@ def test_cr005_backup_and_restore(tmp_path):
     f, m = backup.create(cfg, str(live / "server.conf"), str(tmp_path / "b"), str(key))
     assert (
         os.path.basename(f).startswith("RINO_20")
-        and "_v2.1.3_backup_" in f
+        and "_v2.2.0_backup_" in f
         and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     )
     raw = open(f, "rb").read()
@@ -922,7 +925,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
             name, data = support.bundle(srv.cfg, str(tmp_path / "server.conf"))
         finally:
             monkey.undo()
-        assert name.startswith("RINO_20") and name.endswith("_v2.1.3_support_server.tar.gz")
+        assert name.startswith("RINO_20") and name.endswith("_v2.2.0_support_server.tar.gz")
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             text = "".join(tar.extractfile(m).read().decode() for m in tar)
         for private in (

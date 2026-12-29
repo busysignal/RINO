@@ -102,6 +102,27 @@ input[type="checkbox"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 2.2: the name of this deployment, in orange on blue. Large and bold, so that it can be read. */
+#server {
+  flex: none;
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  max-width: 30vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#server:empty,
+#page:empty {
+  display: none;
+}
+#page {
+  flex: none;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
 
 header {
   display: flex;
@@ -181,13 +202,58 @@ main {
   background: var(--receiving);
   color: var(--on-accent);
 }
-aside {
-  width: 390px;
+#panel {
+  width: min(var(--panel-width, 390px), 75vw);
   display: flex;
   flex-direction: column;
   background: var(--panel);
   border-left: 1px solid var(--line);
   min-height: 0;
+}
+/* 2.2: the edge of the panel can be dragged, and the button folds the panel away. */
+#grip {
+  flex: none;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+}
+#grip::before {
+  content: "";
+  width: 3px;
+  height: 46px;
+  background: var(--line);
+}
+#grip:hover,
+.dragging #grip {
+  background: var(--accent);
+}
+.dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+.dragging #map {
+  pointer-events: none;
+}
+#fold {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 1;
+  width: 26px;
+  height: 64px;
+  margin-top: -32px;
+  padding: 0;
+  font-size: 13px;
+  background: var(--panel);
+  border-right: 0;
+}
+.folded #panel,
+.folded #grip {
+  display: none;
 }
 section {
   padding: 12px 14px;
@@ -196,18 +262,76 @@ section {
 section.grow {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   border: 0;
 }
+/* 2.2: only the list scrolls, with a bar that is easy to catch. */
+#logbox {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+  overflow-y: scroll;
+  padding-right: 4px;
+}
+#logbox #log {
+  margin-top: 0;
+}
+.filter {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.filter select {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.filter label {
+  flex: 1 1 110px;
+  font-size: 14px;
+}
+.filter input {
+  width: 100%;
+  padding: 3px 6px;
+}
+#nofilter {
+  padding: 3px 9px;
+  font-size: 14px;
+}
 aside,
-#receivers,
-section.grow {
+#receivers {
   scrollbar-color: var(--line) transparent;
+}
+#logbox {
+  scrollbar-width: auto;
+  scrollbar-color: var(--line) var(--field);
+}
+/* Chrome, Edge and Safari can make it even wider. They do so only without scrollbar-color. */
+@supports selector(::-webkit-scrollbar) {
+  #logbox {
+    scrollbar-color: auto;
+  }
+  #logbox::-webkit-scrollbar {
+    width: 20px;
+  }
+  #logbox::-webkit-scrollbar-track {
+    background: var(--field);
+  }
+  #logbox::-webkit-scrollbar-thumb {
+    min-height: 60px;
+    background: var(--line);
+    border: 3px solid var(--field);
+  }
+  #logbox::-webkit-scrollbar-thumb:hover {
+    background: var(--accent);
+  }
 }
 .row {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+section.grow > .row {
+  flex-wrap: wrap;
 }
 .row h2 {
   flex: 1;
@@ -230,7 +354,7 @@ ol {
 }
 
 #receivers {
-  max-height: 44vh;
+  max-height: 34vh;
   overflow-y: auto;
 }
 #receivers button {
@@ -241,7 +365,7 @@ ol {
   padding: 5px 6px;
   color: inherit;
   display: grid;
-  grid-template-columns: 16px 1fr auto;
+  grid-template-columns: 18px 1fr;
   column-gap: 6px;
   align-items: baseline;
 }
@@ -259,6 +383,24 @@ ol {
 .dot.live {
   background: var(--receiving);
   box-shadow: 0 0 10px var(--receiving);
+}
+/* 2.2: always orange. Full while the site is online, glowing while it receives, a ring when offline. */
+.bullet {
+  align-self: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--accent);
+}
+.bullet.off {
+  background: none;
+}
+.bullet.live {
+  box-shadow: 0 0 10px 3px var(--receiving);
+}
+.sitename {
+  font-weight: 600;
 }
 #receivers .detail {
   grid-column: 2 / -1;
@@ -452,6 +594,10 @@ ol {
     0 1px 5px rgb(0 0 0 / 0.5);
 }
 
+.pin.off {
+  background: var(--offline);
+}
+
 .leaflet-popup {
   filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.55));
 }
@@ -574,6 +720,13 @@ main.card {
 }
 .login h1 {
   margin: 0 0 0 -26px;
+}
+.login #server {
+  display: block;
+}
+.login #server:empty,
+#note:empty {
+  display: none;
 }
 .login #mark {
   font-size: 40px;
@@ -843,9 +996,41 @@ pre {
   }
 }
 
-@media (max-width: 900px) {
-  #title {
+/* Pages with many buttons need the room earlier. */
+@media (max-width: 1150px) {
+  header:has(#logout) #title {
     display: none;
+  }
+}
+@media (max-width: 700px) {
+  header #title {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  #who,
+  header #page {
+    display: none;
+  }
+  header h1 {
+    flex: none;
+    max-width: 55vw;
+  }
+  /* Only its square is left, which changes its color. */
+  #link {
+    font-size: 0;
+  }
+  /* Super Admins have four buttons: they go into a second row. */
+  header {
+    gap: 6px 8px;
+    flex-wrap: wrap;
+    height: auto;
+    padding-bottom: 5px;
+  }
+  header .button,
+  header button {
+    padding: 4px 7px;
+    font-size: 14px;
   }
 }
 @media (max-width: 760px) {
@@ -856,15 +1041,24 @@ pre {
     flex: none;
     height: 48dvh;
   }
-  aside {
+  #panel {
     width: auto;
     flex: 1;
     border-left: 0;
     overflow-y: auto;
   }
+  #grip {
+    display: none;
+  }
+  .folded #mapbox {
+    flex: 1;
+    height: auto;
+  }
   section.grow {
-    overflow: visible;
     flex: none;
+  }
+  #logbox {
+    max-height: 70dvh;
   }
   #receivers {
     max-height: none;
@@ -1257,4 +1451,9 @@ pre.lines {
 .statuspage dl dd {
   margin: 0;
   font-weight: 600;
+}
+
+/* ---- 2.2: the server's status page ---- */
+.statuspage .dot {
+  display: inline-block;
 }

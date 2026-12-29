@@ -26,7 +26,6 @@ from .accounts import ROLE_NAMES, Problem
 
 SLOT_S = 300  # heartbeats are counted in slots of 5 minutes
 TICK_S = 15  # receivers check in this often, and the server counts itself as often
-OFFLINE_S = 60  # without a heartbeat for this long, a site is offline
 SECOND_CHECK_S = 10  # the second check of new settings comes at least this much later
 OPEN_STATES = ("queued", "delivered", "applied")
 NOTICE_S = 14 * 86400  # changes of settings are shown beside the map this long
@@ -526,10 +525,14 @@ def duration(s):
     )
 
 
-def tick(db):
+def tick(db, offline_s):
     """Every 15 seconds: counts the server's own presence, and notes which sites went offline.
 
     A site is measured only against the time that the server itself was running.
+
+    Args:
+        db: Open database connection.
+        offline_s: Seconds without a heartbeat after which a site is offline.
     """
     now = time.time()
     db.execute(
@@ -539,7 +542,7 @@ def tick(db):
     )
     gone = db.execute(
         "SELECT site_id, last_seen FROM receivers WHERE online=1 AND last_seen<?",
-        (now - OFFLINE_S,),
+        (now - offline_s,),
     ).fetchall()
     for r in gone:
         db.execute("UPDATE receivers SET online=0 WHERE site_id=?", (r["site_id"],))
@@ -716,7 +719,9 @@ def table(name, head, rows):
             v: The value.
         """
         v = "" if v is None else str(v)
-        return "'" + v if v[:1] in "=+-@\t\r" and not v[1:].replace(".", "", 1).isdigit() else v
+        return (
+            "'" + v if v and v[0] in "=+-@\t\r" and not v[1:].replace(".", "", 1).isdigit() else v
+        )
 
     out = io.StringIO()
     w = csv.writer(out)
@@ -761,6 +766,97 @@ def report_days(request):
 # ---- web ----
 
 
+EXPORT = (
+    "site ID",
+    "name",
+    "state",
+    "last contact (UTC)",
+    "trust",
+    "reason",
+    "latitude",
+    "longitude",
+    "reported latitude",
+    "reported longitude",
+    "RINO version",
+    "SDRs",
+    "SDRs working",
+    "listening on",
+    "problems",
+    "online in 30 days (percent)",
+    "reboots in 30 days",
+    "computer running since (UTC)",
+    "RINO running since (UTC)",
+    "temperature (C)",
+    "free disk space (GB)",
+    "clock off by (s)",
+    "recordings waiting",
+    "settings revision",
+    "settings state",
+    "added (UTC)",
+    "network address",
+)
+
+
+def export_rows(db, now, offline_s, with_addresses):
+    """2.2: collects the lines of the CSV file with all receivers, in the order of EXPORT.
+
+    Args:
+        db: Open database connection.
+        now: The present time, in Unix seconds.
+        offline_s: Seconds without a heartbeat after which a site is offline.
+        with_addresses: Whether to include IP addresses: only for Super Admins.
+
+    Returns:
+        A list of lists.
+    """
+    up, out = uptime(db, 30), []
+    for r in store.receivers(db):
+        site, health, seen = r["site_id"], r["health"], r["last_seen"]
+        raw = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
+        c, u = latest_revision(db, site), up.get(site)
+        reboots = db.execute(
+            "SELECT COUNT(*) FROM device_events WHERE site_id=? AND kind='reboot' AND time>?",
+            (site, now - 30 * 86400),
+        ).fetchone()[0]
+        state = (
+            "never connected" if not seen else "online" if now - seen < offline_s else "offline"
+        )
+        row = [
+            site,
+            r["name"],
+            state,
+            utc(seen),
+            r["status"],
+            r["reason"],
+            r["lat"],
+            r["lon"],
+            r["reported"]["lat"],
+            r["reported"]["lon"],
+            r["version"],
+            len(r["sdrs"]),
+            sum(bool(s["ok"]) for s in r["sdrs"]),
+            "; ".join(
+                f"{s['name']}: "
+                + channel_text([(x["frequency"], x["ctcss"]) for x in s["channels"]])
+                for s in r["sdrs"]
+            ),
+            "; ".join(f"{s['name']}: {s['error']}" for s in r["sdrs"] if s["error"]),
+            u["pct"] if u else "",
+            reboots,
+            utc(raw["booted"]),
+            utc(raw["started"]),
+            health.get("temperature_c"),
+            round(health["disk_free"] / 1e9, 1) if health.get("disk_free") else "",
+            r["clock_error"],
+            health.get("queue_pending"),
+            c["rev"] if c else "",
+            c["state"] if c else "",
+            utc(raw["created"]),
+        ]
+        out.append(row + ([raw["last_ip"]] if with_addresses else []))
+    return out
+
+
 class Devices:
     """The part of the server that manages remote receivers. Mixed into Server."""
 
@@ -769,6 +865,7 @@ class Devices:
         return [
             web.get("/devices", self.page("devices.html")),
             web.get("/api/devices", self.devices),
+            web.get("/api/devices.csv", self.devices_export),
             web.get("/api/device/{site}", self.device),
             web.get("/api/device/{site}/report.csv", self.device_report),
             web.post("/api/admin/device/{site}/settings", self.device_settings),
@@ -814,7 +911,9 @@ class Devices:
         rows = await self.read(work)
         return web.json_response(
             {
+                "brand": self.cfg.brand,
                 "title": self.cfg.title,
+                "offline_s": self.offline_s(),
                 "user": request["user"],
                 "admin": admin,
                 "days": days,
@@ -825,6 +924,19 @@ class Devices:
             }
         )
 
+    async def devices_export(self, request):
+        """2.2: sends everything known about the receivers as a CSV file, one line for each.
+
+        Args:
+            request: The HTTP request.
+        """
+        admin = request["session"]["role"] == "admin"
+        now, offline_s = time.time(), self.offline_s()
+        rows = await self.read(lambda db: export_rows(db, now, offline_s, admin))
+        await self.write(store.audit, request["user"], "report downloaded", "all receivers")
+        head = [name for name in EXPORT if admin or name != "network address"]
+        return table(f"RINO_{time.strftime('%Y-%m-%d')}_receivers", head, rows)
+
     async def device(self, request):
         """Answers everything about one device.
 
@@ -832,11 +944,10 @@ class Devices:
             request: The HTTP request.
         """
         s = request["session"]
-        return web.json_response(
-            await self.read(
-                details, request.match_info["site"], report_days(request), s["role"] == "admin"
-            )
+        d = await self.read(
+            details, request.match_info["site"], report_days(request), s["role"] == "admin"
         )
+        return web.json_response({**d, "offline_s": self.offline_s()})
 
     async def device_report(self, request):
         """Sends a report as a CSV file, and notes in the log who took it.

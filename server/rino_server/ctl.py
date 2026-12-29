@@ -162,6 +162,8 @@ def main():
         "shared-password", help="read only access without a user name, for at most 30 days"
     )
     p.add_argument("action", choices=["new", "end", "status"])
+    m = sub.add_parser("map-link", help="a secret link that shows only the map, without a login")
+    m.add_argument("action", choices=["new", "end", "status"])
     sub.add_parser("conflicts", help="reports that contradicted a finished observation")
     sub.add_parser(
         "support-bundle",
@@ -234,6 +236,8 @@ def main():
         return device(db, a)
     if a.what == "shared-password":
         return shared_password(db, a, cfg)
+    if a.what == "map-link":
+        return map_link(db, a, cfg)
     if a.what == "audit":
         for e in db.execute(
             "SELECT * FROM (SELECT * FROM audit ORDER BY id DESC LIMIT ?) ORDER BY id", (a.last,)
@@ -344,6 +348,41 @@ def shared_password(db, a, cfg):
         f"{text}\nIt works for {cfg.access_days:g} days and is shown only once. The one before no longer works."
         if text
         else "Done. Everybody who used it was logged out."
+    )
+
+
+def map_link(db, a, cfg):
+    """2.2: makes, ends or shows the secret link to the map.
+
+    Args:
+        db: Open database connection.
+        a: The command line.
+        cfg: The settings in use.
+    """
+    from . import maplink
+
+    if a.action == "status":
+        row = maplink.present_link(db)
+        print(
+            f"Made by {row['created_by']} on {time.ctime(row['created'])}, opened {row['uses']} times."
+            if row
+            else "There is none."
+        )
+        for v in maplink.visitors(db):
+            print(f"  {v['address']:<40} {v['times']} times, last on {time.ctime(v['last'])}")
+        return
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        make = maplink.new_link if a.action == "new" else maplink.end_link
+        key = make(db, ACTOR)
+    except Problem as e:
+        sys.exit(str(e))
+    db.execute("COMMIT")
+    print(
+        f"{cfg.public_url or 'https://YOUR-SERVER'}/#map={key}\nIt is shown only once. "
+        "Whoever has it sees the map without a login. The link before no longer works."
+        if key
+        else "Done. All maps that were opened with it close."
     )
 
 

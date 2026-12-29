@@ -26,6 +26,7 @@ from .enroll import Enroll
 from .health import Health
 from .status import Status
 from .locate import estimate
+from .maplink import VIEWER, MapLink
 from .storage import DATA, ID_RE, META, Full, Storage, tar_parts
 
 log = logging.getLogger("server")
@@ -49,7 +50,7 @@ class Busy(web.HTTPServiceUnavailable):
 OPEN_API = ("/api/v1/enroll",)
 
 
-class Server(Accounts, Devices, Health, Enroll, Status):
+class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
     """The whole website and the API for clients.
 
     One thread writes to the database, three read, and slow work such as hashing has threads of
@@ -72,7 +73,7 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         self.media_waiting = 0
         self.downloads = asyncio.Semaphore(4)
         self.uploading = {}
-        self.listeners = {}  # queue of each open map -> (address, session)
+        self.listeners = {}  # queue of each open map -> (address, session, whether a viewer)
         self.tasks = set()  # emails on their way
         self.areas = {}  # finished location estimates, by their readings
         self.metrics = {
@@ -187,7 +188,7 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                 web.post("/api/v1/reception", self.reception),
                 web.put("/api/v1/reception/{id}/{kind:iq|meta}", self.upload),
                 web.get("/", self.front),
-                web.get("/map", self.page("index.html")),
+                web.get("/map", self.map_page),
                 web.get("/api/state", self.state),
                 web.get("/api/history", self.history),
                 web.get("/api/stream", self.stream),
@@ -202,6 +203,8 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                 *self.health_routes(),
                 *self.enroll_routes(),
                 *self.status_routes(),
+                *self.map_link_routes(),
+                web.post("/api/admin/transmissions", self.admin_transmissions),
             ]
         )
         app.on_response_prepare.append(self.add_headers)
@@ -332,7 +335,7 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                 if time.monotonic() >= next_tick:
                     # In step with the clock: a late round does not make the next ones late too.
                     next_tick = max(next_tick + devices.TICK_S, time.monotonic() + 5)
-                    if await self.write(devices.tick):
+                    if await self.write(devices.tick, self.offline_s()):
                         await self.publish_receivers()
                 for tx in await self.write(store.close_stale, STALE_S):
                     await self.publish_tx(tx)
@@ -358,6 +361,12 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                 IDs of the recordings whose files can go.
             """
             now = time.time()
+            if idle_s:
+                db.execute(
+                    """DELETE FROM sessions WHERE MAX(active,COALESCE(created,0))<?
+                    AND user NOT LIKE ?""",
+                    (now - idle_s, VIEWER + "%"),
+                )
             for table in ("sessions", "resets"):
                 db.execute(f"DELETE FROM {table} WHERE expires<?", (now,))
             db.execute("DELETE FROM throttle WHERE at<?", (now - 3600,))
@@ -369,14 +378,24 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             store.shorten_log(db, self.cfg.log_keep_days)
             return self.storage.expire(db, now)
 
+        idle_s = self.setting("logout_minutes") * 60
         gone = await self.write(work)
         await self.media(self.storage.remove_files, gone)
         self.log_state = await self.read(store.verify_log)
 
     def publish(self, kind, data):
-        """Sends an event to every open map. Only users who are logged in have one."""
-        msg = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
-        for q in list(self.listeners):
+        """Sends an event to every open map.
+
+        Users get what changed. Viewers with the map link hear only that something did: what they
+        may see of it, they then fetch from /api/state.
+
+        Args:
+            kind: Name of the event.
+            data: What changed.
+        """
+        full = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
+        for q, (_, _, viewer) in list(self.listeners.items()):
+            msg = b"event: change\ndata: {}\n\n" if viewer else full
             if q.full():  # a browser that cannot keep up: it reconnects by itself
                 self.close_map(q)
             else:
@@ -413,8 +432,27 @@ class Server(Accounts, Devices, Health, Enroll, Status):
 
     def session_ended(self, token):
         """Somebody logged out: their open maps get nothing more."""
-        for q in [q for q, (_, t) in self.listeners.items() if t == token]:
+        for q in [q for q, (_, t, _) in self.listeners.items() if t == token]:
             self.close_map(q)
+
+    def close_viewers(self):
+        """2.2: the map link ended or changed: all maps that were opened with it close."""
+        for q in [q for q, (_, _, viewer) in self.listeners.items() if viewer]:
+            self.close_map(q)
+
+    def offline_s(self):
+        """2.2: returns after how many seconds without a heartbeat a site counts as offline."""
+        return self.setting("offline_minutes") * 60
+
+    def circle(self):
+        """Describes the circles on the map."""
+        return {
+            "show": self.setting("circle_show"),
+            "meters": self.setting("circle_miles") * 1609.344,
+            "color": self.setting("circle_color") or self.cfg.colors["map_marker"],
+            "width": self.setting("circle_width"),
+            "fill": self.setting("circle_fill") / 100,
+        }
 
     # ---- receivers --------------------------------------------------------
 
@@ -695,7 +733,8 @@ class Server(Accounts, Devices, Health, Enroll, Status):
     async def front(self, request):
         """The main page: what this is, and the login. It holds no data. Users go on to the map."""
         s = request["session"]
-        if s and s["stage"] != "mfa":
+        # A viewer of the map link can still log in here.
+        if s and s["stage"] != "mfa" and s["role"] != "viewer":
             raise web.HTTPFound("/map" if s["stage"] == "full" else "/account")
         return web.FileResponse(os.path.join(STATIC, "login.html"))
 
@@ -710,13 +749,17 @@ class Server(Accounts, Devices, Health, Enroll, Status):
         Args:
             request: The HTTP request.
         """
+        if request["session"]["role"] == "viewer":
+            return await self.viewer_answer()
         txs, rows, notices = await self.read(
             lambda db: (store.transmissions(db), store.receivers(db), devices.notices(db))
         )
         role = request["session"]["role"]
         return web.json_response(
             {
+                "brand": self.cfg.brand,
                 "title": self.cfg.title,
+                "offline_s": self.offline_s(),
                 "user": request["user"],
                 "time": time.time(),
                 "admin": role == "admin",
@@ -733,20 +776,14 @@ class Server(Accounts, Devices, Health, Enroll, Status):
                     "spread_db": self.cfg.locate_spread_db,
                     "reach_miles": self.cfg.locate_reach_miles,
                 },
-                "circle": {
-                    "show": self.setting("circle_show"),
-                    "meters": self.setting("circle_miles") * 1609.344,
-                    "color": self.setting("circle_color") or self.cfg.colors["map_marker"],
-                    "width": self.setting("circle_width"),
-                    "fill": self.setting("circle_fill") / 100,
-                },
+                "circle": self.circle(),
                 "receivers": rows,
                 "transmissions": txs,
             }
         )
 
     async def history(self, request):
-        """Answers older transmissions: by time, frequency and flag.
+        """Answers older transmissions: by dates, time of day, frequency and flag.
 
         Args:
             request: The HTTP request.
@@ -759,13 +796,44 @@ class Server(Accounts, Devices, Health, Enroll, Status):
             if q.get("frequency"):
                 where.append("frequency=?")
                 args.append(int(q["frequency"]))
-        except ValueError:
+            # 2.2: from one moment to another, and only between two times of the day.
+            for key, condition in (("from", "start>=?"), ("to", "start<?")):
+                if q.get(key):
+                    where.append(condition)
+                    args.append(float(q[key]))
+            if q.get("minutes"):
+                first, last = (int(m) for m in q["minutes"].split("-"))
+                if not (0 <= first < 1440 and 0 <= last < 1440):
+                    raise ValueError("no such time")
+                # From 22:00 to 06:00 goes across midnight: then it is one or the other.
+                both = "AND" if first <= last else "OR"
+                minute = "minute_of_day(start,?,?)"
+                where.append(f"({minute}>=? {both} {minute}<=?)")
+                zone = q.get("zone", "")[:60], int(q.get("offset") or 0)
+                args += [*zone, first, *zone, last]
+        except (ValueError, OverflowError):
             raise web.HTTPBadRequest(text="bad filter") from None
         if q.get("flagged") == "1":
             where.append("flagged=1")
         return web.json_response(
             await self.read(store.transmissions, " AND ".join(where), args, 100)
         )
+
+    async def admin_transmissions(self, request):
+        """2.2: clears the list of transmissions, or brings it back. Nothing is deleted.
+
+        Args:
+            request: The HTTP request.
+        """
+        b, me = await self.json_body(request), request["user"]
+        if b.get("action") == "clear":
+            n = await self.write(store.clear_list, me, b.get("flagged") is True)
+        elif b.get("action") == "restore":
+            n = await self.write(store.restore_list, me)
+        else:
+            return fail("Unknown action.")
+        self.publish("cleared", {})
+        return web.json_response({"ok": True, "count": n})
 
     async def annotate(self, request):
         """Sets the flag or the note of a transmission.
@@ -841,14 +909,18 @@ class Server(Accounts, Devices, Health, Enroll, Status):
     async def stream(self, request):
         """Server-sent events: pushes every change to the open maps as it happens."""
         address = self.client_address(request)
+        viewer = request["session"]["role"] == "viewer"
+        # Viewers get at most half of the places, so that they can never keep the users out.
         if (
             len(self.listeners) >= STREAMS
-            or sum(a == address for a, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS
+            or sum(a == address for a, _, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS
+            or viewer
+            and sum(v for _, _, v in self.listeners.values()) >= STREAMS // 2
         ):
             self.metrics["refused_busy"] += 1
             raise Busy("too many open maps")
         q, checked = asyncio.Queue(maxsize=200), time.time()
-        self.listeners[q] = address, request["session"]["token"]
+        self.listeners[q] = address, request["session"]["token"], viewer
         resp = web.StreamResponse(
             headers={"Content-Type": "text/event-stream", "X-Accel-Buffering": "no"}
         )

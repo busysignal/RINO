@@ -234,6 +234,8 @@ section{background:#0b4672;border:1px solid #3f8fc4;padding:14px 18px}section.wi
 h1{font-size:17px;font-weight:500;margin:8px 0}h2{font-size:18px;margin:0 0 8px}p{margin:6px 0}
 dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3px 14px;margin:0}
 .wide dl{max-width:560px}header h1{margin:8px 0 8px 16px}
+header i{color:#f56a00;font:700 21px "Chakra Petch",system-ui,sans-serif;margin-left:14px}
+header u{text-decoration:none;margin-left:16px}
 dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .release{margin:8px 16px 8px auto;font-weight:600}
 .big{font-size:30px;font-weight:700;margin:0 0 6px}.good{color:#7cc7f5}.bad{color:#ff9a3d}
@@ -286,7 +288,8 @@ def page(f):
     out = [
         f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(f["site"])} status - RINO</title>
-<style>{STYLE}</style></head><body><header><b>{e(c["deployment"] or "RINO")}</b>
+<style>{STYLE}</style></head><body><header><b>RINO</b>
+<u>Repeater Input Network Observatory</u><i>{e(c["deployment"].removeprefix("RINO").strip())}</i>
 <h1>Status of {e(f["site"])}, {e(f["name"])}</h1>
 <span class=release>{e(f["release"])}</span></header><main>
 <section><h2>Connection</h2><p class="big {tone}">{word}</p>""",

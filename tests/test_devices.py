@@ -5,7 +5,7 @@ import pytest
 import test_receiver  # finds the receiver's code
 from test_accounts import SECRET, scenario
 from test_server_hardening import Site, report, rid
-from rino_server import accounts, app as application, ctl, db as store, devices
+from rino_server import accounts, app as application, ctl, db as store, devices, maplink
 from rino_server.config import load as load_server
 from rino_receiver import config as rconfig, remote as rremote
 
@@ -265,7 +265,8 @@ def test_uptime_and_reboots(tmp_path):
         await d.beat()
         assert kinds(srv)[2:] == ["reboot", "restart"]
         srv.db.execute("UPDATE receivers SET last_seen=last_seen-100")
-        assert devices.tick(srv.db) and not devices.tick(srv.db)
+        assert not devices.tick(srv.db, 150) and devices.tick(srv.db, 60)
+        assert not devices.tick(srv.db, 60)
         await d.beat()
         assert kinds(srv)[4:] == ["offline", "online"]
         assert any("rebooted once" in x for x in (await boss("/api/devices"))[1]["alerts"])
@@ -311,13 +312,16 @@ def test_rights_of_every_role_on_every_route(tmp_path):
         store.add_user(srv.db, "sue", store.hash_password("password-1234"), "superuser")
         srv.db.execute("UPDATE users SET mfa_secret=? WHERE name='sue'", (SECRET,))
         plain = accounts.new_access_password(srv.db, "t", 30)
+        key = maplink.new_link(srv.db, "t")
         d = Device(srv)
         await d.beat()
         guest, sue, shared = person(), person(), person()
         await guest.login("guest")
         await sue.login("sue")
         assert (await shared("/login/shared", {"password": plain}))[0] == 200
-        got = {"guest": set(), "sue": set(), "shared": set()}
+        viewer = person()
+        assert (await viewer("/login/map", {"key": key}))[0] == 200
+        got = {"guest": set(), "sue": set(), "shared": set(), "viewer": set()}
         for r in srv.routes:
             path = r.resource.canonical if r.resource else ""
             if (
@@ -332,7 +336,12 @@ def test_rights_of_every_role_on_every_route(tmp_path):
                 .replace("{action}", "verify")
                 .replace("{site}", "A-1")
             )
-            for name, who in (("guest", guest), ("sue", sue), ("shared", shared)):
+            for name, who in (
+                ("guest", guest),
+                ("sue", sue),
+                ("shared", shared),
+                ("viewer", viewer),
+            ):
                 status, a = await who(url, {} if r.method == "POST" else None)
                 if status not in (403, 302):
                     got[name].add((r.method, path))
@@ -350,12 +359,16 @@ def test_rights_of_every_role_on_every_route(tmp_path):
         own = {("GET", "/account"), ("GET", "/api/account"), ("POST", "/api/account/{action}")} - (
             {("POST", "/api/account/{action}")}
         )
-        assert got["shared"] == read
+        active = ("POST", "/api/active")
+        assert got["viewer"] == {("GET", "/map"), ("GET", "/api/state")}
+        assert got["shared"] == read | {active}
+        own.add(active)
         assert got["guest"] - {("POST", "/api/account/{action}")} == read | own
         assert got["sue"] - {("POST", "/api/account/{action}")} == read | own | {
             ("POST", "/api/transmission/{id}"),
             ("GET", "/devices"),
             ("GET", "/api/devices"),
+            ("GET", "/api/devices.csv"),
             ("GET", "/api/device/{site}"),
             ("GET", "/api/device/{site}/report.csv"),
         }

@@ -28,6 +28,7 @@ COOKIE = "rino_session"
 # admin     "Super Admin": everything, and the only one who can change settings of remote devices
 # superuser "Super User":  sees devices, reports and alerts; flags transmissions and writes notes
 # readonly  "Read only":   sees the map, listens, downloads. Also what the shared password gives
+# viewer    2.2: a map opened with the secret link, see maplink.py. No user can have this role
 # "admin" keeps its name in the database, so that an earlier version still knows its
 # administrators.
 ROLES = ("admin", "superuser", "readonly")
@@ -42,6 +43,7 @@ OPEN = (
     "/login/mfa",
     "/login/info",
     "/login/shared",
+    "/login/map",
     "/logout",
     "/forgot",
     "/reset",
@@ -50,6 +52,13 @@ OPEN = (
     "/status",
     "/status.json",
 )  # 2.1: these decide by themselves, see status.py
+# 2.2: the files that the main page itself needs. All other files are served only after a login, and
+# whoever asks for one without it gets the same answer as for a name that does not exist.
+OPEN_FILES = ("login.js", "common.js", "style.css") + tuple(
+    "fonts/" + name for name in sorted(os.listdir(os.path.join(STATIC, "fonts")))
+)
+OPEN += tuple("/static/" + name for name in OPEN_FILES)
+ACTIVE_S = 20  # activity of a user is written down at most this often
 MIN_PASSWORD = 10
 NAME_RE = re.compile(r"[A-Za-z0-9._@-]{1,64}")
 EMAIL_RE = re.compile(r"[^@\s<>,;:\"\\]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}")
@@ -162,6 +171,9 @@ SETTINGS = {
     "circle_color": _color,
     "circle_width": _number(1, 10),
     "circle_fill": _number(0, 100),
+    # 2.2
+    "offline_minutes": _number(0.5, 60),
+    "logout_minutes": _number(0, 1440),
 }
 
 
@@ -475,6 +487,7 @@ class Accounts:
             web.post("/login/mfa", self.login_mfa),
             web.post("/login/shared", self.login_shared),
             web.post("/logout", self.logout),
+            web.post("/api/active", self.active),
             web.get("/forgot", page("login.html")),
             web.post("/forgot", self.forgot),
             web.get("/reset", page("login.html")),
@@ -506,9 +519,18 @@ class Accounts:
             Args:
                 request: The HTTP request.
             """
-            return web.FileResponse(os.path.join(STATIC, name))
+            return Accounts.static_file(name)
 
         return handler
+
+    @staticmethod
+    def static_file(name):
+        """Makes the answer that sends a file from the static folder.
+
+        Args:
+            name: Name of the file.
+        """
+        return web.FileResponse(os.path.join(STATIC, name))
 
     async def to_front(self, request):
         """Sends visitors of the old login address to the main page.
@@ -561,7 +583,10 @@ class Accounts:
         token = request.cookies.get(COOKIE)
         if not token:
             return None
+        from .maplink import viewer_session
+
         digest, now = store.hash_token(token), time.time()
+        idle_s = self.setting("logout_minutes") * 60
 
         def work(db):
             """Looks the session up, for the shared password and for users.
@@ -569,6 +594,17 @@ class Accounts:
             Args:
                 db: Open database connection.
             """
+            if viewer := viewer_session(db, digest, now):
+                return viewer
+            # 2.2: whoever did nothing for too long is logged out, whatever the browser says.
+            if (
+                idle_s
+                and db.execute(
+                    "SELECT 1 FROM sessions WHERE token=? AND MAX(active,COALESCE(created,0))<?",
+                    (digest, now - idle_s),
+                ).fetchone()
+            ):
+                return None
             shared = db.execute(
                 """SELECT s.*, a.id AS number FROM sessions s JOIN access_passwords a
                 ON s.user=?||a.id WHERE s.token=? AND s.expires>? AND a.revoked=0 AND a.expires>?""",
@@ -586,7 +622,7 @@ class Accounts:
                     "mfa_secret": None,
                 }
             row = db.execute(
-                """SELECT u.*, s.stage, s.token, s.verified FROM sessions s JOIN users u ON u.name=s.user
+                """SELECT u.*, s.stage, s.token, s.verified, s.active FROM sessions s JOIN users u ON u.name=s.user
                 WHERE s.token=? AND s.expires>? AND u.disabled=0""",
                 (digest, now),
             ).fetchone()
@@ -604,9 +640,9 @@ class Accounts:
         path, api = request.path, request.path.startswith("/api/")
         request["session"] = s = await self.session(request)
         request["user"] = s["name"] if s and s["stage"] == "full" else None
-        if path.startswith("/static/") or path in OPEN:
+        if path in OPEN:
             return
-        own = path == "/account" or path.startswith("/api/account")
+        own = path in ("/account", "/api/active") or path.startswith(("/api/account", "/static/"))
         if not s or s["stage"] == "mfa":
             if api:
                 raise web.HTTPUnauthorized(text="please log in")
@@ -615,7 +651,11 @@ class Accounts:
             if api:
                 raise web.HTTPForbidden(text="set up your authenticator app first")
             raise web.HTTPFound("/account")
-        if s["shared"] and own:  # nobody's own account
+        if s["role"] == "viewer":  # 2.2: the map, and nothing else
+            if self.allowed("viewer", request.method, path):
+                return
+            raise web.HTTPForbidden(text="log in for this") if api else web.HTTPFound("/")
+        if s["shared"] and path.startswith(("/account", "/api/account")):  # nobody's own account
             raise (
                 web.HTTPForbidden(text="the shared password has no account")
                 if api
@@ -638,6 +678,12 @@ class Accounts:
         """The whole table of rights. What is not named here is for Super Admins only."""
         if role == "admin":
             return True
+        if role == "viewer":
+            from .maplink import VIEWER_PATHS
+
+            return method in ("GET", "HEAD") and (
+                path in VIEWER_PATHS or path.startswith("/static/leaflet/")
+            )
         if path.startswith("/admin") or path.startswith("/api/admin"):
             return False
         devices = path == "/devices" or path.startswith("/api/device")
@@ -717,8 +763,12 @@ class Accounts:
         """Returns how many seconds a session lasts.
 
         Args:
-            stage: "mfa" while the code is missing, else "full".
+            stage: "mfa" while the code is missing, "viewer" for the map link, else "full".
         """
+        if stage == "viewer":
+            from .maplink import VIEWER_S
+
+            return VIEWER_S
         return 300 if stage == "mfa" else self.cfg.session_hours * 3600
 
     # ---- logging in -------------------------------------------------------
@@ -730,7 +780,12 @@ class Accounts:
             request: The HTTP request.
         """
         return web.json_response(
-            {"title": self.cfg.title, "email": self.cfg.mail_enabled, "about": self.cfg.about}
+            {
+                "brand": self.cfg.brand,
+                "title": self.cfg.title,
+                "email": self.cfg.mail_enabled,
+                "about": self.cfg.about,
+            }
         )
 
     async def login(self, request):
@@ -962,6 +1017,8 @@ class Accounts:
         """
         digest = store.hash_token(request.cookies.get(COOKIE, ""))
         s = request["session"]
+        # 2.2: the browser says when it logs out by itself.
+        idle = "after a time without activity" if request.query.get("idle") else ""
 
         def work(db):
             """Deletes it, with an entry in the log.
@@ -970,13 +1027,33 @@ class Accounts:
                 db: Open database connection.
             """
             if db.execute("DELETE FROM sessions WHERE token=?", (digest,)).rowcount and s:
-                store.audit(db, s["name"], "logged out", s["name"])
+                store.audit(db, s["name"], "logged out", s["name"], idle)
 
         await self.write(work)
         self.session_ended(digest)
         resp = web.json_response({"ok": True})
         resp.del_cookie(COOKIE, path="/")
         return resp
+
+    async def active(self, request):
+        """2.2: the browser says that its user is doing something. Open maps alone do not count.
+
+        Args:
+            request: The HTTP request.
+        """
+        s, now = request["session"], time.time()
+
+        def work(db):
+            """Notes the time.
+
+            Args:
+                db: Open database connection.
+            """
+            db.execute("UPDATE sessions SET active=? WHERE token=?", (now, s["token"]))
+
+        if now - (s.get("active") or 0) > ACTIVE_S:
+            await self.write(work)
+        return web.json_response({"logout_minutes": self.setting("logout_minutes")})
 
     # ---- password resets by email -----------------------------------------
 
@@ -1143,6 +1220,7 @@ class Accounts:
         )
         return web.json_response(
             {
+                "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "user": s["name"],
                 "role": s["role"],
@@ -1327,6 +1405,7 @@ class Accounts:
             request: The HTTP request.
         """
         from . import enroll
+        from .maplink import present_link, visitors
 
         users, sites, shared = await self.read(
             lambda db: (
@@ -1347,8 +1426,21 @@ class Accounts:
                 access_password(db),
             )
         )
+        # 2.2: the map link with its visitors, and how many transmissions are listed or cleared.
+        link, visited, counts = await self.read(
+            lambda db: (
+                present_link(db),
+                visitors(db),
+                tuple(
+                    db.execute(
+                        "SELECT COALESCE(SUM(cleared=0),0), COALESCE(SUM(cleared),0) FROM transmissions"
+                    ).fetchone()
+                ),
+            )
+        )
         return web.json_response(
             {
+                "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "me": request["user"],
                 "users": users,
@@ -1360,6 +1452,11 @@ class Accounts:
                     for k in ("id", "created", "created_by", "expires", "uses", "last_used")
                 },
                 "shared_days": self.cfg.access_days,
+                "map_link": link
+                and {k: link[k] for k in ("created", "created_by", "uses", "last_used")},
+                "map_visitors": visited,
+                "listed": counts[0],
+                "cleared": counts[1],
                 "lab_without_app": self.cfg.lab_without_app,
                 "mail": self.cfg.mail_enabled,
                 "map_marker": self.cfg.colors["map_marker"],

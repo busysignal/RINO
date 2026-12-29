@@ -103,7 +103,7 @@ class Status:
             True or False.
         """
         s = request["session"]
-        if s and s["stage"] == "full":
+        if s and s["stage"] == "full" and s["role"] != "viewer":
             return True
         open_to_lan = self.cfg.status_page == "local" or (
             self.cfg.status_page == "auto" and private_address(self.cfg.public_url)
@@ -146,6 +146,7 @@ class Status:
         sites = await self.read(store.receivers)
         return {
             "deployment": self.mark(),
+            "brand": self.cfg.brand,
             "version": __version__,
             "build": build.COMMIT,
             "built": build.DATE,
@@ -161,11 +162,11 @@ class Status:
                 "up_s": round(float(up[0])) if up else None,
             },
             # No positions and no addresses: people without a login may read this in a lab.
-            "clients_online": sum(online(s, now) for s in sites),
+            "clients_online": sum(online(s, now, self.offline_s()) for s in sites),
             "clients": [
                 {
                     "site": s["site_id"],
-                    "online": online(s, now),
+                    "online": online(s, now, self.offline_s()),
                     "last_contact": s["last_seen"],
                     "version": s["version"],
                     "sdrs_working": sum(bool(d.get("ok")) for d in s["sdrs"]),
@@ -176,14 +177,15 @@ class Status:
         }
 
 
-def online(site, now):
-    """Returns whether a site checked in during the last minute.
+def online(site, now, offline_s):
+    """Returns whether a site is online.
 
     Args:
         site: The receiver, from db.receivers().
         now: The present time, in Unix seconds.
+        offline_s: Seconds without a heartbeat after which it is offline.
     """
-    return bool(site["last_seen"] and now - site["last_seen"] < 60)
+    return bool(site["last_seen"] and now - site["last_seen"] < offline_s)
 
 
 def page(f):
@@ -226,8 +228,9 @@ def page(f):
         e(f["deployment"])
     }</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/static/style.css">
-</head><body class="page statuspage"><header><h1><span id="mark">{e(f["deployment"])}</span>
-<span id="title">Status of the server</span></h1><span class="spacer"></span>
+</head><body class="page statuspage"><header><h1><span id="mark">{e(f["brand"]["mark"])}</span>
+<span id="title">{e(f["brand"]["title"])}</span><span id="server">{e(f["brand"]["name"])}</span>
+<span id="page">Status of the server</span></h1><span class="spacer"></span>
 <a class="button" href="/map">Map</a></header><div class="content">
 <section><h2>{e(f["release"])}</h2>{
         rows(

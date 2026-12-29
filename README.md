@@ -1,4 +1,4 @@
-# RINO 2.1.3 - Repeater Input Network Observatory
+# RINO 2.2.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -75,7 +75,7 @@ Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server sett
 
 ### 2.1 The web server: nginx
 
-The website runs on **nginx**, one of the most widely used open-source web servers. It is in Ubuntu's main archive, so it gets Ubuntu's standard security updates. nginx handles all TLS, sends the page files, and passes everything else to the RINO application, which can be reached only from the server itself.
+The website runs on **nginx**, one of the most widely used open-source web servers. It is in Ubuntu's main archive, so it gets Ubuntu's standard security updates. nginx handles all TLS and passes everything to the RINO application, which can be reached only from the server itself. The application decides who may have which page and file.
 
 ### 2.2 Server dependencies
 
@@ -408,12 +408,12 @@ sudo systemctl start rino-receiver
 journalctl -fu rino-receiver
 ```
 
-It also starts by itself whenever the PC starts. On the website, the site turns light blue in the receiver list within 15 seconds, and appears on the map with its circle.
+It also starts by itself whenever the PC starts. On the website, the site moves up among the online ones in the receiver list within 15 seconds, its dot there is filled, and it appears on the map with its circle.
 
 ## 5. Test
 
 1. With the map open, key a radio on the repeater input, with the 162.2 Hz tone, for 5 seconds.
-2. Each site that hears it shows a popup on the map, and turns orange in the receiver list.
+2. Each site that hears it shows a popup on the map, and its dot glows in the receiver list.
 3. A few seconds after you stop, **Listen** and **IQ** appear when you open that line in the list.
 4. Key the radio with another tone. Nothing should appear.
 
@@ -434,7 +434,10 @@ and open the address it prints. It runs a private server and five simulated rece
 
 - **The map reports which sites heard a signal.** Every receiver has the same dot and the same circle, whatever it is doing. The circle only marks the receiver: it does not show range, signal strength or where a transmitter is.
 - **A popup** means that site is hearing a signal. If it hears 2 m and 70 cm together, the popup lists both. It stays for 10 seconds after the signal ends. Opening an older transmission shows popups at the sites that heard it.
-- **The receiver list** shows each site's state: light blue is listening, orange is receiving, grey is offline.
+- **The receiver list** shows the name of each site with its ID below, and an orange dot: filled while the site is online, glowing while it receives, a ring while it is offline. Offline sites come last, with the time since when.
+- **Offline sites are not on the map.** Tick **Offline ones on the map** to see them, with a gray dot. Your browser remembers the choice. An opened transmission always shows the sites that heard it. A site is offline after 2.5 minutes without a heartbeat; a Super Admin changes that on the Devices page.
+- **The panel** gets wider or narrower when you drag its edge; a double-click brings back the normal width. The arrow at the edge of the map folds it away and brings it back, and so does dragging it nearly shut. Your browser remembers this, too.
+- **Choose days and times** above the list of transmissions: today, yesterday, the last 7 or 30 days, or dates of your own, and with them a time of day, such as 22:00 to 06:00. The times are those of your own computer. **Show all** ends every filter. The map stays live whatever you choose.
 - **Signal** is dB above that site's own noise.
 - **Offset** is how far off frequency the transmitter was, as seen by that SDR. Compare readings from the same SDR only. A similar offset and tone on different days suggests, but does not prove, the same radio.
 - **Click a transmission** to see which sites heard it, listen, download the IQ, add a note, or use **Flag as possible Interference**. Normal users send the same tone, so all repeater traffic is listed; flags mark the ones that matter and protect them from automatic deletion.
@@ -483,7 +486,7 @@ These are simulations. Real terrain can be harsher, so test it with transmission
 
 ### Users and access
 
-There are three roles, and a shared password:
+There are three roles, a shared password, and a link that shows only the map:
 
 | | Read only | Super User | Super Admin |
 |---|---|---|---|
@@ -495,6 +498,12 @@ There are three roles, and a shared password:
 
 **The shared password** gives read only access to anybody who has it, without a user name. A Super Admin makes it on the Admin page; it is shown only once. It ends after 30 days at the latest, and everybody who used it is then logged out. **Renew** makes a new one and ends the old one at once. On the main page, people click "I have a shared password without a user name". The log shows when and from which address it was used, but it cannot show by whom: for people who come regularly, make an account.
 
+**The link to the map** is for people who shall see the map without any login. A Super Admin makes it on the Admin page, or with `sudo rino-ctl map-link new`. It looks like `https://YOUR-SERVER/#map=KEY`, is shown only once, and works until it is ended or replaced; all maps opened with it then close. Such a visitor sees the sites that are online with their names, which frequency each of them receives at the moment, and nothing else: no recordings, no list of transmissions, no signal strength, no notes, no other page. **The positions are rounded to about half a mile,** so that nobody finds the antenna's house with them. The Admin page lists every network address that opened the map, how often and when, and each opening is in the log (loading the page again within 10 minutes makes no new entry). Whoever gets the link can pass it on, so make a new one from time to time.
+
+**Automatic logout.** People are logged out after 60 minutes without a click, key or touch, in all their tabs together. One minute before, the page asks whether they are still there. A Super Admin changes the time on the Admin page under **Access**: up to 1440 minutes, or 0 for never. An open map alone does not count as activity. For a screen that always shows the map, use the link to the map: it is never logged out by this.
+
+**Clear the list.** On the Admin page, a Super Admin can take all finished transmissions out of the list, for everybody. Flagged ones stay unless you say otherwise. Nothing is deleted: the reports and recordings stay on the server as long as the settings say, and **Bring back what was cleared** shows them again.
+
 **The Admin page** shows health, the log and the receivers, approves or quarantines sites, adds, disables and removes users, changes roles, email addresses and passwords, and removes a lost authenticator app. The last Super Admin cannot be removed, disabled or given another role. Every 15 minutes, a change there asks for your password and a new code.
 
 **The Devices page** and changing receivers are described in [docs/DEVICES.md](docs/DEVICES.md).
@@ -505,7 +514,7 @@ There are three roles, and a shared password:
 
 ![A confirmed change, shown beside the map](demo/demo-8-change-confirmed.png)
 
-**The main page** shows "About this page" and the login box. It is all that people without a login can see: no map, no sites, no frequencies, no signals, no recordings. After the login you go to the map, at `/map`. This cannot be turned off.
+**The main page** shows "About this page" and the login box. It is all that people without a login can see: no map, no sites, no frequencies, no signals, no recordings. After the login you go to the map, at `/map`. This cannot be turned off. Whoever asks for any other page or file without a login is sent back to the main page, and gets the same answer for pages that exist and for those that do not.
 
 Write your own text for "About this page" in `server.conf`, under `[website] about`, and restart the server. Everybody on the internet can read it, so do not put anything private in it.
 
@@ -572,7 +581,7 @@ sudo systemctl restart rino-server
 | `accent_text` | `#ff9a3d` | Orange text on blue |
 | `text` | `#ffffff` | Text on blue |
 | `on_accent` | `#ffffff` | Text on orange |
-| `listening`, `receiving`, `offline` | `#7cc7f5`, `#ff7a00`, `#8fa6b5` | State squares in the receiver list; `receiving` also marks live transmissions |
+| `listening`, `receiving`, `offline` | `#7cc7f5`, `#ff7a00`, `#8fa6b5` | State squares on the Devices and status pages; `receiving` also marks live transmissions, `offline` also offline sites on the map. The dots in the receiver list have the color `accent` |
 | `map_marker` | `#0b5fa5` | Dots and circles on the map, the same for every site |
 | `search_area` | `#f56a00` | Estimated area of a transmitter |
 
@@ -598,6 +607,7 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | The log: who did what, from where | `sudo rino-ctl audit`, `audit --verify`, `audit --json` |
 | Uptime, events and settings of receivers | `sudo rino-ctl device list`, `device events ID`, `device settings ID` |
 | Shared password | `sudo rino-ctl shared-password new`, `status`, `end` |
+| Link to the map without a login, and who opened it | `sudo rino-ctl map-link new`, `status`, `end` |
 | At a site: settings in use, their history, back to the file | `sudo rino-receiver --show-config`, `--remote-log`, `--remote-reset` |
 | Check settings before a restart | `sudo rino-ctl check-config`, `sudo rino-receiver --check-config` |
 | Back up, check and restore | `sudo rino-backup create`, `verify FILE`, `restore FILE`: see docs/OPERATIONS.md |
@@ -670,7 +680,8 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Receivers fetch their settings over the connection they open themselves. No port is open at a site. Only the radio settings can be changed, never the software, the server address or the token. **Whoever takes over a Super Admin's account can still make sites deaf,** so keep these accounts few. The change would be in the log, beside the map, and at the site.
 - Each site has its own token, and can only report as itself. A site cannot move itself on the map: a Super Admin approves positions.
 - A finished report and its recording never change. The SHA-256 of each recording is stored.
-- Without a login nothing can be seen but the main page and its description. Everyone who is logged in sees the exact receiver positions.
+- Without a login nothing can be seen but the main page and its description. The pages, scripts and page names behind it are not served either. The only exception is the link to the map, if a Super Admin made one: it has its own small page, gets rounded positions, and hears of a change only that there was one. Its key is a random number of 192 bits after the `#`, which browsers never send by themselves, so it is in no log of a web server. Only its hash is stored.
+- After 60 minutes without activity a session ends on the server, not only in the browser. Everyone who is logged in sees the exact receiver positions.
 - The operator of the server can change everything. The records show what the system received; they are not sealed against its own administrators.
 
 ## 11. Limits
@@ -706,6 +717,7 @@ server/rino_server/
     enroll.py     clients that ask to join, tokens made on the website
     status.py     the server's status page
     devices.py    settings of receivers, uptime, reboots, reports
+    maplink.py    the link that shows the map without a login
     db.py         database, trust, grouping into transmissions, the log
     storage.py    IQ files: limits, safe storing, recovery
     health.py     health and alerts

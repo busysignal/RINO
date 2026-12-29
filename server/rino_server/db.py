@@ -14,6 +14,8 @@ import os
 import secrets
 import sqlite3
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 # The network address of whoever caused the present work. The web server sets it for each request,
 # so that every entry in the log has it without passing it through every function.
@@ -111,6 +113,10 @@ CREATE INDEX IF NOT EXISTS event_site ON device_events(site_id, time);
 CREATE TABLE IF NOT EXISTS access_passwords(
   id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
   expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
+-- 2.2: secret links that show the map without a login. See maplink.py. Only a hash of the key.
+CREATE TABLE IF NOT EXISTS map_links(
+  id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
 """
 # Entries of the log cannot be altered, and not be deleted before their time. These come after the
 # columns have been added.
@@ -174,7 +180,29 @@ COLUMNS = (
     ("receivers", "remote_ok", "INTEGER"),
     ("receivers", "config_rev", "INTEGER"),
     ("receivers", "running", "TEXT"),
+    # 2.2. active: when the user last did something, for the automatic logout.
+    ("sessions", "active", "REAL NOT NULL DEFAULT 0"),
+    # cleared: no longer in the list. The observation itself stays.
+    ("transmissions", "cleared", "INTEGER NOT NULL DEFAULT 0"),
 )
+
+
+def minute_of_day(t, zone, offset):
+    """Says how many minutes after midnight a moment is. For the filter by time of day, in SQL.
+
+    Args:
+        t: Unix seconds.
+        zone: Name of a time zone, such as America/New_York.
+        offset: Minutes to add to UTC, if this computer does not know the zone.
+
+    Returns:
+        From 0 to 1439.
+    """
+    try:
+        local = datetime.fromtimestamp(t, ZoneInfo(zone))
+        return local.hour * 60 + local.minute
+    except (ValueError, OSError, KeyError):
+        return int(t // 60 + offset) % 1440
 
 
 def connect(path, timeout=10, read_only=False):
@@ -191,6 +219,7 @@ def connect(path, timeout=10, read_only=False):
     new = not os.path.exists(path)
     db = sqlite3.connect(path, timeout=timeout, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
+    db.create_function("minute_of_day", 3, minute_of_day, deterministic=True)
     if read_only:
         db.execute("PRAGMA query_only=ON")
         return db
@@ -981,7 +1010,9 @@ def refresh_transmission(db, tx):
         start=(SELECT MIN(start) FROM receptions WHERE tx_id=:t),
         active=(SELECT MAX(active) FROM receptions WHERE tx_id=:t),
         end=(SELECT CASE WHEN MAX(active)=1 THEN NULL
-             ELSE MAX(COALESCE(end, start+duration)) END FROM receptions WHERE tx_id=:t)
+             ELSE MAX(COALESCE(end, start+duration)) END FROM receptions WHERE tx_id=:t),
+        cleared=(SELECT CASE WHEN MAX(active)=1 THEN 0 ELSE cleared END
+             FROM receptions WHERE tx_id=:t)
         WHERE id=:t""",
         {"t": tx},
     )
@@ -1043,6 +1074,46 @@ def doubts(t):
     return out
 
 
+def clear_list(db, actor, flagged):
+    """2.2: takes all finished transmissions out of the list. Nothing is deleted.
+
+    Args:
+        db: Open database connection.
+        actor: Who does it, for the log.
+        flagged: Whether to take out those that are flagged, too.
+
+    Returns:
+        How many there were.
+    """
+    n = db.execute(
+        "UPDATE transmissions SET cleared=1 WHERE cleared=0 AND active=0 AND (flagged=0 OR ?)",
+        (int(flagged),),
+    ).rowcount
+    audit(
+        db,
+        actor,
+        "list cleared",
+        "transmissions",
+        f"{n}, flagged ones {'too' if flagged else 'kept'}",
+    )
+    return n
+
+
+def restore_list(db, actor):
+    """2.2: puts everything back into the list that clear_list() took out.
+
+    Args:
+        db: Open database connection.
+        actor: Who does it, for the log.
+
+    Returns:
+        How many there were.
+    """
+    n = db.execute("UPDATE transmissions SET cleared=0 WHERE cleared=1").rowcount
+    audit(db, actor, "list restored", "transmissions", str(n))
+    return n
+
+
 def transmissions(db, where="1", args=(), limit=200):
     """Lists transmissions with everything that belongs to them, newest first.
 
@@ -1058,14 +1129,14 @@ def transmissions(db, where="1", args=(), limit=200):
     txs = [
         dict(t)
         for t in db.execute(
-            f"SELECT * FROM transmissions WHERE {where} ORDER BY start DESC LIMIT ?",
+            f"SELECT * FROM transmissions WHERE cleared=0 AND {where} ORDER BY start DESC LIMIT ?",
             (*args, limit),
         )
     ]
     by_id = {t["id"]: t for t in txs}
     # What is uncertain is said with each one.
     for t in txs:
-        del t["edited_by"]  # a user name: it is in the log
+        del t["edited_by"], t["cleared"]  # a user name: it is in the log
         t["receptions"], t["silent"], t["unknown"] = [], [], []
     # In portions, because SQLite limits the number of values.
     ids = list(by_id)

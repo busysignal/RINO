@@ -14,20 +14,33 @@ function show(id) {
   for (const f of document.querySelectorAll("form")) f.hidden = f.id !== id;
   document.querySelector(`#${id} input`).focus();
 }
-// The secret of a password link comes behind the #.
-const token = location.hash.slice(1);
-if (token) history.replaceState(null, "", location.pathname); // keep the secret out of the history
+// What comes behind the # never reaches the server by itself: the secret of a password link, the key
+// of the map link (#map=KEY), or the note that the user was logged out (#idle).
+const hash = location.hash.slice(1);
+const token = front ? "" : hash;
+if (hash) history.replaceState(null, "", location.pathname); // keep the secret out of the history
 show({"/forgot": "forgot", "/reset": "reset"}[location.pathname] || "login");
 
 // Title and text of this server.
 api("/login/info")
   .then((i) => {
-    setTitle(i.title);
+    setTitle(i.brand);
     $("forgotlink").hidden = !i.email;
     if (i.about)
       $("abouttext").replaceChildren(...i.about.split("\n").map((p) => el("p", {textContent: p})));
   })
   .catch(() => {});
+
+if (front && hash === "idle")
+  $("note").textContent = "You were logged out, because nothing was clicked or typed for a while.";
+if (front && hash.startsWith("map="))
+  api("/login/map", {key: hash.slice(4)})
+    .then((r) => {
+      location.replace(r.next);
+    })
+    .catch((e) => {
+      $("note").textContent = e.message;
+    });
 
 // ---- the forms ----
 onSubmit($("login"), async (f) => {
