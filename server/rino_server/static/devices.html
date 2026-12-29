@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devices - RINO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page">
+<header>
+  <h1><span id="mark">RINO</span> <span id="title">Devices</span></h1>
+  <span class="spacer"></span>
+  <span id="who"></span>
+  <a class="button" href="/map">Map</a>
+  <a class="button" href="/admin" id="admin" hidden>Admin</a>
+  <a class="button" href="/account">Account</a>
+  <button id="logout">Log out</button>
+</header>
+<div class="content wide">
+  <section>
+    <h2>Alerts</h2>
+    <ul class="alerts" id="alerts"></ul>
+  </section>
+  <section>
+    <h2>Remote receivers</h2>
+    <p id="intro"></p>
+    <p class="result" id="deviceresult" role="alert"></p>
+    <div class="scroll"><table id="devices"></table></div>
+  </section>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/device.js"></script>
+<script src="/static/devices.js"></script>
+</body>
+</html>

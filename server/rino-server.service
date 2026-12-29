@@ -1,0 +1,21 @@
+[Unit]
+Description=RINO server
+After=network.target
+Before=nginx.service
+
+[Service]
+User=rino
+ExecStartPre=/usr/local/bin/rino-ctl check-config
+ExecStart=/usr/local/bin/rino-ctl serve
+Restart=always
+RestartSec=5
+StateDirectory=rino
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

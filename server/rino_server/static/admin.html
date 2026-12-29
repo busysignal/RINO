@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin - RINO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page">
+<header>
+  <h1><span id="mark">RINO</span> <span id="title">Admin</span></h1>
+  <span class="spacer"></span>
+  <a class="button" href="/map">Map</a>
+  <a class="button" href="/devices">Devices</a>
+  <a class="button" href="/account">Account</a>
+  <button id="logout">Log out</button>
+</header>
+<div class="content">
+  <section>
+    <h2>Health</h2>
+    <ul class="alerts" id="alerts"></ul>
+    <p id="healthtext"></p>
+    <p><a href="/status">Status page of the server</a></p>
+  </section>
+
+  <section>
+    <h2>Receivers</h2>
+    <p>Compare the position that a new site reports with where its antenna really is, then approve it. Only approved sites are used for estimated areas.</p>
+    <div id="waiting" hidden>
+      <h3>Clients that ask to join</h3>
+      <p>Compare the code with the one that the installer of the client shows. Accept only what you or your people are installing now.</p>
+      <div class="scroll"><table id="waitinglist"></table></div>
+    </div>
+    <p class="result" id="siteresult" role="alert"></p>
+    <div class="scroll"><table id="sites"></table></div>
+    <div id="tokennew" class="notice" hidden>
+      <p><b id="tokenfor"></b> The token is shown only now, so copy it:</p>
+      <p><code id="tokentext"></code></p>
+      <p>The client's installer asks for it. Or put these lines into <code>/etc/rino/receiver.conf</code> on the client, and run <code>sudo systemctl restart rino-receiver</code>:</p>
+      <pre class="lines" id="tokenlines"></pre>
+      <button type="button" id="tokendone">I have copied it</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Make a token for a new client</h2>
+    <p>Not needed if you run the client's installer: it makes a token by itself, and the client then asks to join above. To give a known client a new token, use the button in its row.</p>
+    <form id="token" class="grid">
+      <div><label for="ts">Site ID</label><input id="ts" name="site" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, digits and dashes, such as NORTH-01" required></div>
+      <div><label for="td">The token ends</label><select id="td" name="days"><option value="">Never</option><option value="90">After 90 days</option><option value="365">After a year</option></select></div>
+      <p class="result" role="alert"></p>
+      <button>Make the token</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Users</h2>
+    <p><b>Super Admin</b> can do everything, and is the only one who can change settings of remote receivers, users and access.
+      <b>Super User</b> sees devices, uptime and reports, flags transmissions and writes notes. <b>Read only</b> sees the map, listens and downloads recordings.</p>
+    <p class="result" id="userresult" role="alert"></p>
+    <div class="scroll"><table id="users"></table></div>
+  </section>
+
+  <section>
+    <h2>Add a user</h2>
+    <form id="add" class="grid">
+      <div><label for="an">User name</label><input id="an" name="name" autocomplete="off" autocapitalize="none" required></div>
+      <div><label for="ae">Email address</label><input id="ae" name="email" type="email" autocomplete="off"></div>
+      <div><label for="ar">Role</label><select id="ar" name="role"><option value="readonly">Read only</option><option value="superuser">Super User</option><option value="admin">Super Admin</option></select></div>
+      <div><label for="ap">Password</label><input id="ap" name="password" type="password" autocomplete="new-password" minlength="10"></div>
+      <p class="hint" id="addhint"></p>
+      <p class="result" role="alert"></p>
+      <button>Add user</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Access</h2>
+    <form id="access" class="grid">
+      <p class="hint">Without a login, only the main page with its description can be seen.</p>
+      <div class="two"><label for="mp">Authenticator app codes (MFA)</label>
+        <select id="mp" name="mfa">
+          <option value="admins">Super Admins and Super Users: always. Read only users decide</option>
+          <option value="everyone">Required for everyone</option>
+        </select></div>
+      <p class="hint" id="labapp" hidden><b>Lab mode:</b> at the moment nobody has to use an app, unless you choose "Required for everyone".</p>
+      <p class="hint">Users who need an app and have none yet are asked to set one up before they can go on.</p>
+      <p class="result" role="alert"></p>
+      <button>Save access</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Shared password</h2>
+    <p>One password for read only access without a user name. Everybody who has it sees the map, listens and downloads. The log shows time and network address of each login, but not who it was.</p>
+    <p id="sharedstate"></p>
+    <div id="sharednew" class="notice" hidden><p>The new password. It is shown only now, so copy it:</p><code id="sharedtext"></code></div>
+    <p class="result" id="sharedresult" role="alert"></p>
+    <div class="actions"><button id="makeshared"></button><button id="endshared" class="danger">End it now</button></div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <p>Logins, changes and remote settings, with time and network address. Entries cannot be changed: each is chained to the one before it. <a href="/api/admin/audit.csv">Download as CSV</a></p>
+    <p id="logstate"></p>
+    <form id="logsearch"><label for="lq">Search</label><input id="lq" name="q" placeholder="A user, site, address or action" autocomplete="off"><p class="result" role="alert"></p><button>Search the log</button></form>
+    <div class="scroll tall"><table id="log"></table></div>
+  </section>
+
+  <section>
+    <h2>Circles on the map</h2>
+    <form id="circles" class="grid">
+      <label class="check wide"><input type="checkbox" name="circle_show"> Show a circle around every receiver</label>
+      <div><label for="cm">Radius in miles</label><input id="cm" name="circle_miles" type="number" min="0.1" max="200" step="0.1" required></div>
+      <div><label for="cw">Line thickness (1 to 10)</label><input id="cw" name="circle_width" type="number" min="1" max="10" step="0.5" required></div>
+      <div><label for="cf">Fill in percent (0 to 100)</label><input id="cf" name="circle_fill" type="number" min="0" max="100" step="1" required></div>
+      <div><label for="cc">Color</label><input id="cc" name="circle_color" type="color"></div>
+      <div class="preview"><span><i id="preview"></i></span> Preview</div>
+      <p class="hint">All receivers get the same circle. Open maps change as soon as you save.</p>
+      <p class="result" role="alert"></p>
+      <button>Save circles</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Email</h2>
+    <p id="mailstate"></p>
+    <form id="mailtest"><p class="result" role="alert"></p><button>Send me a test email</button></form>
+  </section>
+
+  <section>
+    <h2>Settings file</h2>
+    <p id="changed"></p>
+    <form id="restore"><p class="result" role="alert"></p><button>Go back to the values in server.conf</button></form>
+  </section>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/admin.js"></script>
+</body>
+</html>

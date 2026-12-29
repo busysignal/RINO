@@ -1,0 +1,111 @@
+# Running RINO
+
+## 1. Is everything all right?
+
+- **Admin page, "Health"**: lists problems in plain words. It refreshes by itself.
+- **From outside**: `https://YOUR-SERVER/healthz` answers `{"ok": true}` while the application and its database work. Point an uptime monitor at it.
+- **At a site**: `sudo rino-receiver --check` tests settings, clock, radios, limits and the server connection. Stop the service first for the radio test.
+
+## 2. Alerts and what to do
+
+| Alert | Do this |
+|---|---|
+| "is not trusted: its position is waiting for approval" | Compare the reported position with where the antenna is, and approve it on the Admin page |
+| "is not trusted: reports a position N miles from the approved one" | Ask the site's operator. If the antenna was moved, approve the new position. If not, quarantine the site and replace its token |
+| "has been offline for N minutes" | Power, internet, then `systemctl status rino-receiver` at the site. Its recordings wait there |
+| "the clock is not reliable" | At the site: `timedatectl`. Turn on network time, or allow 123/UDP outward |
+| "recordings wait for upload" | Slow or broken internet at the site, or the server refuses: see the log there |
+| "uploads were rejected and need attention" | At the site: `grep -h '"text"' /var/lib/rino-receiver/recordings/*.rejected`. Correct the cause, then `sudo rino-receiver --requeue` |
+| "recordings were lost before they could be uploaded" | See `/var/lib/rino-receiver/losses.log`. Raise `local_max_gb`, or repair the connection |
+| "damaged queue entries were set aside" | Look at the `.corrupt` files. Several point to a failing SD card |
+| "samples were dropped" | The computer is too slow, too hot or short of power: `sudo rino-receiver --benchmark` |
+| "Flagged recordings use ..." | Remove flags that are no longer needed, download what you want to keep, or raise `max_gb` |
+| "The disk is nearly full" | Lower `max_gb`, delete old folders named `before-restore-...`, or use a larger disk |
+| "uploads were refused for lack of room" | As above. The receivers try again by themselves |
+| "recordings are missing from the disk" | Files were deleted by hand, or the disk is failing. Restore a backup if you need them |
+| "contradicted finished observations" | `sudo rino-ctl conflicts`. One site twice with the same ID? A copied SD card? If you cannot explain it, quarantine the site |
+| "rebooted once in the last 24 hours" | Planned? Otherwise look at the power supply, and at the site: `last -x reboot`, `journalctl -b -1 -e` |
+| "the RINO program was started again N times" | At the site: `journalctl -u rino-receiver` |
+| "settings revision N failed" | The reason is in the alert. The site kept its earlier settings. See docs/DEVICES.md, section 7 |
+| "settings revision N is no longer what the receiver runs" | Somebody changed it at the site. Ask them. Nobody did? Then quarantine the site and look at `--remote-log` there |
+| "has been queued / delivered for ..., and is not confirmed" | The site is offline, or one of its radios does not work |
+| "The shared password ends in N days" | Renew it on the Admin page, and tell those who need it |
+| "THE LOG WAS TAMPERED WITH OR DAMAGED" | Treat it as a break-in, see section 6. Compare with the journal: `journalctl -u rino-server -g audit` |
+| "asks to join, with the code ..." | Are you installing that client now, and does its installer show this code? Then accept it on the Admin page. Otherwise refuse it. Many such requests from strangers: set `join = no` |
+| "the computer is hot" | From 80 °C. Improve the cooling, or move it out of the sun. The temperature is on the Devices page and on the client's own status page |
+| "Lab mode: authenticator apps are not required" | Right for a test network. For real operation, install with a domain name |
+| "unexpected errors since the start" | `journalctl -u rino-server`, then report it with a support bundle |
+
+## 3. Backups
+
+Suggested targets, for you to confirm: lose at most one day, and be running again within 4 hours.
+
+**Once:** make a passphrase, and keep a copy of it away from the server. Without it a backup is worthless.
+
+```
+sudo sh -c 'umask 077; head -c 24 /dev/urandom | base64 > /etc/rino/backup.passphrase'
+sudo cat /etc/rino/backup.passphrase
+```
+
+**Every night at about 03:20,** keeping the last 7:
+
+```
+sudo systemctl enable --now rino-backup.timer
+```
+
+**By hand:** `sudo rino-backup create`. With `--no-iq` it leaves out the recordings, and with `--to FOLDER` it writes elsewhere. The server keeps running. A backup with recordings needs as much space as `iq/`.
+
+Backups are in `/var/backups/rino`. **Copy them to another computer:** a backup on the same disk is lost with it. They hold the database, the recordings and `server.conf`, encrypted with AES-256. Logins are left out. TLS certificates are not in it: the installer gets a new one.
+
+**Test it** every few months: `sudo rino-backup verify FILE` decrypts it, and checks every file and the database.
+
+## 4. Restore
+
+On the same server:
+
+```
+sudo systemctl stop rino-server
+sudo rino-backup restore /var/backups/rino/RINO_..._backup_....tar.gpg
+sudo systemctl start rino-server
+```
+
+On a new server: install RINO, put the passphrase in `/etc/rino/backup.passphrase` with `chmod 600`, and do the same with `--with-config`. The present data is renamed to `....before-restore-DATE`, not deleted. Delete it when you are sure. Receivers send again what they still have.
+
+## 5. Tokens of the receivers
+
+| Situation | Command on the server |
+|---|---|
+| Change a token without a gap | `sudo rino-ctl receiver new-token SITE --overlap 72`. The old one works for another 72 hours |
+| A computer was stolen or a token became known | `sudo rino-ctl receiver revoke SITE`, later `new-token SITE` |
+| A guest site for a month | `sudo rino-ctl receiver new-token SITE --expires 30` |
+
+Then put the new token in `/etc/rino/receiver.conf` and run `sudo systemctl restart rino-receiver`. A receiver with a wrong token keeps its recordings and sends them when the token is right. Change tokens once a year, and when an operator leaves.
+
+**Client certificates instead of tokens** were considered. They would tie a site to a key on its computer, but somebody has to run a certificate authority and renew each certificate, and a stolen computer still holds its key. For 6 to 10 sites, tokens over TLS that can be revoked in seconds are the simpler choice. Look at this again if strangers run sites.
+
+## 6. Asking for help
+
+```
+sudo rino-ctl support-bundle > RINO_support_server.tar.gz
+sudo rino-receiver --support-bundle > RINO_support_receiver.tar.gz
+```
+
+A bundle holds versions, settings without secrets, counts and the last 500 log lines. Passwords, tokens, authenticator keys, email and network addresses, positions and site names are removed. Look through it before you send it.
+
+| Who | Name and how to reach them |
+|---|---|
+| Server operator | *to be filled in* |
+| Operators of the sites | *to be filled in* |
+| RINO maintainer | *to be filled in* |
+
+| How bad | Example | Aim, for you to confirm |
+|---|---|---|
+| 1 | The server is down, or somebody got in who should not | Same day |
+| 2 | A site is down, or uploads are refused | 3 days |
+| 3 | A function fails, with a way around it | Next version |
+
+**If somebody got in:** disable the user (Admin page) or revoke the token, end the shared password, look at the revisions of all receivers, save `sudo rino-ctl audit --last 100000 --json` and `journalctl -u rino-server -u nginx` elsewhere, make a backup, and only then repair.
+
+## 7. Updating and going back
+
+`sudo bash install.sh --dry-run` shows what would happen. An update copies the database first, and returns to the old version by itself if the new one does not start. To go back later: `sudo bash install.sh --rollback`. **Go back when** people cannot log in, reports do not arrive, or the Health section shows errors that were not there before. Data stays as it is: see VERSIONING.md.

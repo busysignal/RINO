@@ -1,0 +1,23 @@
+[Unit]
+Description=RINO SDR receiver
+Wants=network-online.target
+After=network-online.target time-sync.target
+
+[Service]
+User=rino
+SupplementaryGroups=plugdev
+ExecStartPre=/usr/local/bin/rino-receiver --check-config
+ExecStart=/usr/local/bin/rino-receiver
+Restart=always
+RestartSec=10
+StateDirectory=rino-receiver
+Environment=OPENBLAS_NUM_THREADS=1
+Nice=-5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# For recordings in another folder, install.sh adds a file in rino-receiver.service.d
+
+[Install]
+WantedBy=multi-user.target

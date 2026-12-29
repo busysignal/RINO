@@ -1,0 +1,165 @@
+"""rino-receiver: see --help."""
+import argparse
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+
+import requests
+
+from . import __version__, status
+from .config import ConfigError
+from .monitor import SdrWorker, recover
+from .remote import Remote, Runner
+from .tools import benchmark, calibrate, clock_report, position, support_bundle, test_radio
+from .uplink import Uplink, explain
+from .wizard import Stop, describe, detect, join
+
+
+class JsonLines(logging.Formatter):
+    """One JSON object per line, for log collectors ([recording] log_format = json)."""
+
+    def format(self, record):
+        out = {"time": round(record.created, 3), "level": record.levelname, "part": record.name,
+               "message": record.getMessage()}
+        if record.exc_info:
+            out["error"] = self.formatException(record.exc_info)
+        return json.dumps(out)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="rino-receiver", description="Remote SDR receiver")
+    ap.add_argument("-c", "--config", default="/etc/rino/receiver.conf")
+    ap.add_argument("--check", action="store_true",
+                    help="check the settings, the radios and the server connection, then exit")
+    ap.add_argument("--check-config", action="store_true", help="check only the settings, then exit")
+    ap.add_argument("--requeue", action="store_true",
+                    help="send reports again that the server rejected, for example after correcting it")
+    ap.add_argument("--support-bundle", action="store_true",
+                    help="write a file without secrets, for asking for help, to standard output")
+    ap.add_argument("--show-config", action="store_true",
+                    help="show the radio settings in use, and whether they come from receiver.conf or the dashboard")
+    ap.add_argument("--remote-log", action="store_true",
+                    help="show which settings came from the dashboard, from whom, and check that log")
+    ap.add_argument("--remote-reset", action="store_true",
+                    help="use the settings of receiver.conf again instead of those from the dashboard")
+    ap.add_argument("--join", action="store_true", help="ask the server to accept this client, and wait for it")
+    ap.add_argument("--list-sdrs", action="store_true",
+                    help="show the SDRs that are connected, and their serial numbers")
+    ap.add_argument("--calibrate", metavar="SDR",
+                    help="measure the ppm setting of one SDR, for example: --calibrate sdr1")
+    ap.add_argument("--benchmark", action="store_true",
+                    help="show how many SDRs this computer can handle; needs no SDR or settings")
+    ap.add_argument("--version", action="version", version=__version__)
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if args.benchmark:
+        return benchmark()
+    if args.list_sdrs:
+        return print("\n".join(describe(s) for s in detect()) or "No SDR is connected.")
+    try:
+        remote = Remote(args.config)      # 2.0: receiver.conf, with the settings from the dashboard over it
+        cfg = remote.cfg
+    except ConfigError as e:
+        sys.exit(f"Problem in {args.config}: {e}")
+
+    for w in cfg.warnings:
+        logging.warning("%s: %s", os.path.basename(args.config), w)
+    if args.check_config:
+        print("The settings are OK.")
+        return
+    if args.calibrate:
+        return calibrate(cfg, args.calibrate)
+
+    if args.join:
+        try:
+            sys.exit(join(args.config, 900))
+        except Stop as e:
+            sys.exit(f"STOPPED: {e}.")
+    if args.show_config or args.remote_log or args.remote_reset:
+        return remote_command(args, remote)
+
+    runner = Runner(lambda c, s: SdrWorker(c, s, uplink.send, uplink.finished))
+    uplink = Uplink(cfg, runner.status, remote)
+    if cfg.log_format == "json":
+        logging.getLogger().handlers[0].setFormatter(JsonLines())
+    if args.requeue:
+        print(f"{uplink.requeue()} reports will be sent again.")
+        return
+    if args.support_bundle:
+        if sys.stdout.isatty():
+            sys.exit("Send it to a file:  sudo rino-receiver --support-bundle > "
+                     + support_bundle(cfg, uplink.health())[0])
+        sys.stdout.buffer.write(support_bundle(cfg, uplink.health())[1])
+        return
+    if args.check:
+        print(f"Settings OK. Site {cfg.site_id} ({cfg.site_name})")
+        print(position(cfg))
+        failed = False
+        for s in cfg.sdrs:
+            for f, t in s.channels:
+                print(f"  {s.name}: {f / 1e6:.4f} MHz, CTCSS {t} Hz, driver {s.driver}, "
+                      f"device '{s.device or 'first found'}'")
+            ok, text = test_radio(s)
+            failed |= not ok
+            print(f"  {s.name}: radio {'OK' if ok else 'FAILED'}: {text}")
+        ok, text = clock_report()
+        failed |= not ok
+        print(f"  Clock {'OK' if ok else 'FAILED'}: {text}")
+        wanted, max_s = uplink.longest_mb(), cfg.max_s
+        try:
+            answer = uplink.heartbeat(uplink.session())
+        except (requests.RequestException, OSError) as e:
+            sys.exit(f"Server FAILED: {explain(e)}")
+        print(f"Server OK: {cfg.url}")
+        if cfg.max_s != max_s:
+            failed = True
+            print(f"  Recording FAILED: max_seconds = {max_s:g} makes files of {wanted:.0f} MB, and the server "
+                  f"accepts {answer['max_upload_mb']:g} MB. Use at most {cfg.max_s:g}, or raise max_upload_mb there")
+        sys.exit(1 if failed else 0)
+
+    try:
+        os.makedirs(uplink.dir, exist_ok=True)
+        recover(cfg)
+        remote.begin(runner)
+    except OSError as e:
+        sys.exit(f"Cannot create the recordings folder: {e}")
+    done = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: done.set())
+    uplink.start()
+    runner.start(cfg)
+    web = status.start(cfg, runner, uplink, remote)      # 2.0.2: the status page for the local network
+    done.wait()
+    if web:
+        web.shutdown()
+    runner.stop()
+    uplink.stop()
+
+
+def remote_command(args, remote):
+    """2.0: what whoever is at the site can see and do about settings from the dashboard."""
+    if args.remote_reset:
+        print("receiver.conf counts again. Now run: sudo systemctl restart rino-receiver" if remote.reset()
+              else "Nothing to do: receiver.conf is in use.")
+        return
+    if args.remote_log:
+        try:
+            with open(remote.history.path) as fh:
+                print(fh.read(), end="")
+        except OSError:
+            print("Nothing has come from the dashboard yet.")
+        n, problem = remote.history.verify()
+        print(f"{n} lines, " + (f"DAMAGED: {problem}" if problem else "none altered or missing in between"))
+        sys.exit(1 if problem else 0)
+    r = remote.report()
+    print(f"Source: {r['source']}" + (f", revision {r['revision']}, SHA-256 {r['sha256']}"
+                                      if r["source"] == "dashboard" else ""))
+    print(f"Changes from the dashboard: {'allowed' if r['allow'] else 'refused by [remote] allow = no'}")
+    print(json.dumps(r["settings"], indent=1))
+
+
+if __name__ == "__main__":
+    main()

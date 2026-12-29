@@ -1,0 +1,53 @@
+# Versions and compatibility
+
+RINO uses numbers of three parts, **X.Y.Z**. The server and the receivers of one package have the same number.
+
+| Part | Changes when |
+|---|---|
+| X | Older receivers or databases can no longer be used without a conversion |
+| Y | Functions are added or behavior changes. The notes in CHANGELOG.md say what to do |
+| Z | Only corrections |
+
+## Files of a release
+
+All are named `RINO_YYYY-MM-DD_vX.Y.Z...`:
+
+| File | What it is |
+|---|---|
+| `RINO_..._vX.Y.Z.zip` | The package to install |
+| `..._Complete.md` | The guide and every source file in one document |
+| `..._Change_Report.md`, `..._Change_Register.csv` | What was changed, for which request, with the evidence |
+| `..._SBOM.json` | Software bill of materials, CycloneDX 1.5 |
+| `..._SHA256SUMS.txt` | Checksums: `sha256sum -c RINO_..._SHA256SUMS.txt` |
+
+A frozen version is never changed again. A correction gets a new number.
+
+## Which versions work together
+
+| Server | Receiver 1.6.1 | Receiver 1.7.x | Receiver 1.8.x | Receiver 2.0 |
+|---|---|---|---|---|
+| 2.0 | Expected, not tested | Expected, not tested | Yes, tested with 1.8.1. No remote settings | Yes |
+| 1.8.x | Yes, tested with 1.6.1 | Yes, tested with 1.7.2 | Yes | Yes, tested with 1.8.1 |
+| 1.7.x | Yes | Yes | Tested with 1.7.2 for normal reports. A recording cut short by a power cut is refused, and stays at the site as `.rejected` | Not tested |
+
+**Update the server first, then the receivers.** The receivers may follow days later.
+
+Receivers before 1.8 do not report their clock, lost samples or queue. Their reports are treated as before.
+
+1.8.1 changed only the server. Receivers with 1.8.0 can stay as they are.
+
+## The database
+
+- Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
+- The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 2.1.2 adds only `rino-update`.
+- 2.1.1 changes only the client. Any mix with 2.1.0 works.
+- 2.1.0 adds one table (`enrollments`), which earlier versions ignore. Going back with `--rollback` keeps all clients and tokens; requests to join are then not shown. Clients before 2.1.0 work with a server 2.1.0. A client 2.1.0 works with a server before 2.1.0 if it has a token from that server.
+- 2.0.2: going back to an earlier version with `--rollback` works; the new settings are then reported as unknown and ignored. In a lab, 2.0.1 requires the authenticator app again.
+- 2.0.1 changes only the installers and `rino-ctl receiver add`. Going back from lab mode to 2.0.0 with `--rollback` keeps the lab's address working; do not run the installer of 2.0.0 then, it knows no lab mode.
+- 2.0 was tested the same way with 1.8.1: forward, back, and forward again. After going back to 1.8.1, receivers keep the settings they last got from the dashboard. Super Users can only read, the shared password does not work, and new log entries have no address. The next update takes those entries into the chain and says so.
+- After going back to 1.7.2: administrators without an app can log in without one again, tokens that were made with an overlap or an expiry count only as the newest one, and trust, approval and storage shares are not applied. Everything returns with the next update to 1.8.
+
+## What a new version must bring
+
+A line in CHANGELOG.md for each change, tests for each corrected fault, a passed run of all checks, and the filled in [release checklist](docs/RELEASE-CHECKLIST.md).

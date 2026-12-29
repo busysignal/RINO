@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account - RINO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page">
+<header>
+  <h1><span id="mark">RINO</span> <span id="title">Account</span></h1>
+  <span class="spacer"></span>
+  <a class="button" href="/map" id="tomap">Map</a>
+  <button id="logout">Log out</button>
+</header>
+<div class="content narrow">
+  <p id="enroll" class="notice" hidden>An authenticator app is required for your account. Set it up below to go on.</p>
+  <p id="me"></p>
+
+  <section id="mfabox">
+    <h2>Authenticator app</h2>
+    <p id="mfastate"></p>
+    <form id="mfastart" hidden>
+      <label for="c1">Current password</label>
+      <input id="c1" name="current" type="password" autocomplete="current-password" required>
+      <p class="result" role="alert"></p>
+      <button>Set up authenticator app</button>
+    </form>
+    <form id="mfaconfirm" hidden>
+      <p>1. Scan this with an app such as Google Authenticator, Microsoft Authenticator, Aegis or 1Password.</p>
+      <canvas id="qr" role="img" aria-label="QR code for the authenticator app"></canvas>
+      <p>Or type this key into the app: <code id="secret"></code></p>
+      <label for="mc">2. Enter the 6-digit code that the app shows</label>
+      <input id="mc" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+      <p class="result" role="alert"></p>
+      <button>Turn on</button>
+    </form>
+    <div id="codes" class="notice" hidden>
+      <p><b>Save these recovery codes now. They are shown only once.</b> Each works one time if you lose your phone. Keep them on paper or in a password manager.</p>
+      <pre id="codelist"></pre>
+      <button type="button" id="codesdone">I have saved them</button>
+    </div>
+    <form id="mfacodes" hidden>
+      <label for="c2">Current password</label>
+      <input id="c2" name="current" type="password" autocomplete="current-password" required>
+      <div class="needcode" hidden>
+        <label for="n1">New code from the app, or a recovery code</label>
+        <input id="n1" name="code" autocomplete="one-time-code" autocapitalize="none">
+      </div>
+      <p class="result" role="alert"></p>
+      <button>Make new recovery codes</button>
+    </form>
+    <form id="mfaoff" hidden>
+      <label for="c3">Current password</label>
+      <input id="c3" name="current" type="password" autocomplete="current-password" required>
+      <label for="oc">Code from the app, or a recovery code</label>
+      <input id="oc" name="code" autocomplete="one-time-code" autocapitalize="none" required>
+      <p class="result" role="alert"></p>
+      <button>Turn off authenticator app</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Password</h2>
+    <form id="password">
+      <label for="c4">Current password</label>
+      <input id="c4" name="current" type="password" autocomplete="current-password" required>
+      <label for="p1">New password (at least 10 characters)</label>
+      <input id="p1" name="new1" type="password" autocomplete="new-password" minlength="10" required>
+      <label for="p2">Repeat it</label>
+      <input id="p2" name="new2" type="password" autocomplete="new-password" required>
+      <div class="needcode" hidden>
+        <label for="n2">New code from the app, or a recovery code</label>
+        <input id="n2" name="code" autocomplete="one-time-code" autocapitalize="none">
+      </div>
+      <p class="result" role="alert"></p>
+      <button>Change password</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Email address</h2>
+    <p id="mailstate"></p>
+    <form id="email">
+      <label for="em">Email address</label>
+      <input id="em" name="email" type="email" autocomplete="email">
+      <label for="c5">Current password</label>
+      <input id="c5" name="current" type="password" autocomplete="current-password" required>
+      <div class="needcode" hidden>
+        <label for="n3">New code from the app, or a recovery code</label>
+        <input id="n3" name="code" autocomplete="one-time-code" autocapitalize="none">
+      </div>
+      <p class="result" role="alert"></p>
+      <button>Save email address</button>
+    </form>
+  </section>
+</div>
+<script src="/static/qrcode/qrcode.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/account.js"></script>
+</body>
+</html>

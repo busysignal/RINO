@@ -1,0 +1,125 @@
+# =====================================================================
+#  RINO - Repeater Input Network Observatory
+#  NGINX WEB SERVER settings
+#  Installed as: /etc/nginx/sites-available/rino
+#
+#  Written by install.sh, which replaces the words between @ signs.
+#  Running install.sh again rewrites this file.
+#  After a change:  sudo nginx -t && sudo systemctl reload nginx
+# =====================================================================
+
+# The application sends its own security headers. These are for answers that nginx gives by itself,
+# such as errors: an empty value is not sent.
+map $upstream_http_x_frame_options $rino_frame { "" DENY; }
+map $upstream_http_x_content_type_options $rino_nosniff { "" nosniff; }
+map $upstream_http_referrer_policy $rino_referrer { "" strict-origin-when-cross-origin; }
+map $upstream_http_content_security_policy $rino_csp { "" "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"; }
+
+# At most 60 connections at once from one address.
+limit_conn_zone $binary_remote_addr zone=rino_conn:1m;
+
+#BEGIN-DEFAULT
+# Anything that does not ask for this server by its FQDN gets no answer.
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+    return 444;
+}
+#END-DEFAULT
+
+# Port 80: certificate checks by Let's Encrypt. Everything else goes to HTTPS.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name @FQDN@;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/rino-acme;
+    }
+#BEGIN-LAB
+    # Lab mode: the receivers fetch the certificate that they shall trust. It is not secret.
+    location = /rino-lab-ca.crt {
+        root /var/www/rino-acme;
+        types { }
+        default_type application/x-x509-ca-cert;
+    }
+#END-LAB
+    location / {
+        return 301 https://@FQDN@$request_uri;
+    }
+}
+
+# Port 443: the website and all SDR receivers, always over TLS.
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name @FQDN@;
+    server_tokens off;
+
+    # --- TLS certificate for the FQDN ---
+    ssl_certificate     @CERT@;
+    ssl_certificate_key @KEY@;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_session_cache   shared:rino:5m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # Browsers remember for a year to use only HTTPS for this name.
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Frame-Options $rino_frame always;
+    add_header X-Content-Type-Options $rino_nosniff always;
+    add_header Referrer-Policy $rino_referrer always;
+    add_header Content-Security-Policy $rino_csp always;
+    limit_conn rino_conn 60;
+
+    # --- Passed to the RINO application, reachable only on this machine ---
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    client_max_body_size 1m;
+
+    # RINO never sends compressed requests. A small one could unpack to something huge.
+    if ($http_content_encoding) { return 415; }
+
+    # Page files (styles, scripts, fonts) come straight from nginx.
+    location /static/ {
+        alias /opt/rino/server/rino_server/static/;
+        gzip on;
+        gzip_types text/css application/javascript;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Frame-Options DENY always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Content-Security-Policy $rino_csp always;
+        add_header Cache-Control no-cache always;
+    }
+
+    # Live updates to the map: a connection that stays open.
+    location = /api/stream {
+        proxy_pass http://127.0.0.1:@PORT@;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+
+    # Reports and IQ uploads from the receivers. The size follows max_upload_mb in
+    # /etc/rino/server.conf (MB of 1,000,000 bytes there, MiB of 1,048,576 here).
+    location /api/v1/ {
+        proxy_pass http://127.0.0.1:@PORT@;
+        client_max_body_size @MAXBODY@m;
+        proxy_request_buffering off;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:@PORT@;
+        proxy_read_timeout 120s;
+    }
+}

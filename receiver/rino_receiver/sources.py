@@ -1,0 +1,287 @@
+"""IQ sources. Each one yields complex64 blocks of a fixed length."""
+import queue
+import re
+import subprocess
+import threading
+import time
+
+import numpy as np
+
+
+class SourceError(Exception):
+    pass
+
+
+class ProgramSource:
+    """An SDR read through its standard command-line program, which writes 8-bit IQ to a pipe."""
+
+    PROGRAM = PACKAGE = ""
+
+    def __init__(self, cfg, block_len):
+        self.nbytes = block_len * 2
+        try:
+            self.proc = subprocess.Popen([self.PROGRAM] + self.arguments(cfg),
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except FileNotFoundError:
+            raise SourceError(f"{self.PROGRAM} is not installed "
+                              f"(sudo apt install {self.PACKAGE})") from None
+        self.messages = []
+        threading.Thread(target=self._stderr, daemon=True).start()
+
+    def _stderr(self):
+        for line in self.proc.stderr:
+            self.messages = (self.messages + [line.decode(errors="replace").strip()])[-12:]
+
+    def read(self):
+        """The bytes as the program sends them: a quarter of the memory of finished samples."""
+        raw = self.proc.stdout.read(self.nbytes)
+        if len(raw) < self.nbytes:
+            time.sleep(0.2)
+            text = " ".join(self.messages).lower()
+            if "claim_interface error -6" in text or "resource busy" in text:
+                raise SourceError("the SDR is in use by another program")
+            bad = [m for m in self.messages if any(w in m.lower() for w in (
+                "no supported", "no matching", "not found", "fail", "error"))]
+            raise SourceError(bad[-1] if bad else "the SDR stopped sending samples")
+        return raw
+
+    def close(self):
+        # Stop it politely, so it can switch the radio off. It must be able to empty its pipe.
+        self.proc.terminate()
+        threading.Thread(target=self._drain, daemon=True).start()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+    def _drain(self):
+        while self.proc.stdout.read(65536):
+            pass
+
+
+class RtlSdr(ProgramSource):
+    """RTL-SDR dongles, including the Nooelec NESDR series."""
+
+    PROGRAM, PACKAGE = "rtl_sdr", "rtl-sdr"
+
+    @classmethod
+    def connected(cls):
+        """The serial numbers of all dongles, in the order in which rtl_sdr counts them: [(number, serial)].
+        Asked for a dongle that cannot exist, rtl_sdr lists them all and ends without opening one."""
+        try:
+            r = subprocess.run([cls.PROGRAM, "-d", "list-only-no-such-dongle", "-f", "100000000", "-"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10,
+                               check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return [(int(n), serial.strip()) for n, serial in re.findall(
+            r"^ *(\d+):.*?, SN: ?(.*)$", r.stderr.decode(errors="replace"), re.M)]
+
+    @classmethod
+    def find(cls, device):
+        """2.1.1: what to give to rtl_sdr -d, so that it opens the dongle with this serial number and no other.
+        Left alone, rtl_sdr takes a serial number of digits, such as the usual 00000001, for a place in its list."""
+        found = cls.connected()
+        if not found:
+            return device               # rtl_sdr itself then says what is wrong
+        same = [n for n, serial in found if serial == device]
+        if len(same) > 1:
+            raise SourceError(f"{len(same)} RTL-SDRs have the serial number {device}. Give each its own: run the "
+                              "installer with --setup")
+        begins = [n for n, serial in found if serial.startswith(device)]
+        if same or len(begins) == 1:
+            return str((same or begins)[0])
+        if re.fullmatch(r"\d", device) and int(device) < len(found):
+            return device               # a place in the list, as earlier versions allowed
+        raise SourceError(f"no RTL-SDR with the serial number {device} is connected. Connected: "
+                          + ", ".join(s or "one without a number" for _, s in found)
+                          + ". To choose again, run the installer with --setup")
+
+    @staticmethod
+    def arguments(cfg):
+        args = ["-f", str(cfg.tune_hz), "-s", str(cfg.sample_rate),
+                "-g", "0" if cfg.gain is None else str(cfg.gain), "-b", "16384"]
+        return args + (["-d", RtlSdr.find(cfg.device)] if cfg.device else []) + ["-"]
+
+    @staticmethod
+    def convert(raw):
+        iq = (np.frombuffer(raw, np.uint8).astype(np.float32) - 127.4) / 128
+        return iq.view(np.complex64)
+
+
+class HackRf(ProgramSource):
+    """HackRF One and compatible boards. Only the receive mode is ever used."""
+
+    PROGRAM, PACKAGE = "hackrf_transfer", "hackrf"
+
+    @staticmethod
+    def arguments(cfg):
+        o = cfg.options
+        args = ["-r", "-", "-f", str(cfg.tune_hz), "-s", str(cfg.sample_rate),
+                "-a", "1" if o.get("amp") else "0",
+                "-l", str(o.get("lna_gain", 24)), "-g", str(o.get("vga_gain", 30))]
+        return args + (["-d", cfg.device] if cfg.device else [])
+
+    @staticmethod
+    def convert(raw):
+        iq = np.frombuffer(raw, np.int8).astype(np.float32) / 128
+        return iq.view(np.complex64)
+
+
+class Soapy:
+    """Any other SDR with a SoapySDR driver: Airspy, SDRplay, LimeSDR, USRP and others."""
+
+    def __init__(self, cfg, block_len):
+        try:
+            import SoapySDR
+            from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX
+        except ImportError:
+            raise SourceError("SoapySDR is not installed "
+                              "(sudo apt install python3-soapysdr soapysdr-module-all)") from None
+        self.n, self.overflows = block_len, 0
+        try:
+            self.dev = SoapySDR.Device(cfg.device)
+            self.dev.setSampleRate(SOAPY_SDR_RX, 0, cfg.sample_rate)
+            actual = self.dev.getSampleRate(SOAPY_SDR_RX, 0)
+            if abs(actual - cfg.sample_rate) > 1:
+                raise SourceError(f"the SDR does not support sample_rate {cfg.sample_rate} "
+                                  f"(it chose {actual:.0f})")
+            self.dev.setFrequency(SOAPY_SDR_RX, 0, cfg.tune_hz)
+            if cfg.options.get("antenna"):
+                self.dev.setAntenna(SOAPY_SDR_RX, 0, cfg.options["antenna"])
+            if cfg.gain is None:
+                self.dev.setGainMode(SOAPY_SDR_RX, 0, True)
+            else:
+                if self.dev.hasGainMode(SOAPY_SDR_RX, 0):
+                    self.dev.setGainMode(SOAPY_SDR_RX, 0, False)
+                self.dev.setGain(SOAPY_SDR_RX, 0, cfg.gain)
+            self.stream = self.dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
+            self.dev.activateStream(self.stream)
+        except RuntimeError as e:
+            raise SourceError(str(e)) from None
+
+    def read(self):
+        out, got = np.empty(self.n, np.complex64), 0
+        deadline = time.monotonic() + 5
+        while got < self.n:
+            r = self.dev.readStream(self.stream, [out[got:]], self.n - got, timeoutUs=500000)
+            if r.ret > 0:
+                got += r.ret
+            elif r.ret == -4:
+                self.overflows += 1
+            elif r.ret not in (0, -1, -4) or time.monotonic() > deadline:  # timeout, overflow
+                raise SourceError(f"the SDR stopped sending samples (code {r.ret})")
+        return out
+
+    def close(self):
+        try:
+            self.dev.deactivateStream(self.stream)
+            self.dev.closeStream(self.stream)
+        except Exception:
+            pass
+
+
+def synth_fm(n, rate, offset_hz, start_sample=0, ctcss=162.2, ctcss_dev=600.0,
+             audio_dev=2000.0, amplitude=0.1):
+    """A narrow-band FM transmission with a CTCSS tone and warbling audio."""
+    t = (start_sample + np.arange(n)) / rate
+    phase = 2 * np.pi * offset_hz * t
+    if ctcss:
+        phase += ctcss_dev / ctcss * np.sin(2 * np.pi * ctcss * t)
+    phase += audio_dev / 1000 * np.sin(2 * np.pi * 1000 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+    return (amplitude * np.exp(1j * phase)).astype(np.complex64)
+
+
+class Simulator:
+    """Pretend SDR for trying the system without hardware (driver = sim)."""
+
+    def __init__(self, cfg, block_len):
+        o = cfg.options
+        self.cfg, self.n = cfg, block_len
+        self.period = float(o.get("sim_period", 30))
+        self.length = float(o.get("sim_length", 8))
+        self.delay = float(o.get("sim_delay", 5))
+        self.tone = float(o.get("sim_tone", cfg.channels[0][1]))
+        self.noise = 0.01
+        chan_noise = self.noise ** 2 * 18000 / cfg.sample_rate
+        self.amp = float(np.sqrt(chan_noise * 10 ** (float(o.get("sim_snr", 25)) / 10)))
+        self.offset = cfg.channels[0][0] - cfg.center_hz
+        self.rng = np.random.default_rng()
+        self.t0, self.pos = time.time(), 0
+
+    def read(self):
+        wait = self.t0 + (self.pos + self.n) / self.cfg.sample_rate - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        g = self.rng.standard_normal(2 * self.n, np.float32) * float(self.noise / 2 ** 0.5)
+        x = g.view(np.complex64)
+        now = self.t0 + self.pos / self.cfg.sample_rate
+        if 0 <= (now % self.period) - self.delay < self.length:
+            x = x + synth_fm(self.n, self.cfg.sample_rate, self.offset, self.pos,
+                             ctcss=self.tone, amplitude=self.amp)
+        self.pos += self.n
+        return x
+
+    def close(self):
+        pass
+
+
+DRIVERS = {"rtlsdr": RtlSdr, "hackrf": HackRf, "soapy": Soapy, "sim": Simulator}
+
+
+MAX_BUFFER = 48e6       # bytes that may wait for the processor, for each SDR
+
+
+class BufferedSource:
+    """Reads the SDR on its own thread, so slow disk or CPU never stalls the radio.
+
+    When the buffer is full, blocks are dropped and counted. The count travels with the next block,
+    so that the recording made at that moment is marked. Samples lost inside the USB driver of
+    rtl_sdr or hackrf_transfer cannot be seen here: those programs do not report them."""
+
+    def __init__(self, cfg, block_len):
+        self.src = DRIVERS[cfg.driver](cfg, block_len)
+        self.convert = getattr(self.src, "convert", lambda x: x)
+        bytes_each = block_len * (2 if hasattr(self.src, "convert") else 8)
+        self.q = queue.Queue(maxsize=int(max(min(200, MAX_BUFFER / bytes_each), 4)))
+        self.lost = 0           # blocks, belonging to the block that read() returned last
+        self.dropped = 0
+        self.stop = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        lost = overflows = 0
+        try:
+            while not self.stop:
+                block = self.src.read()
+                # An overflow does not say how much was lost. One block is the least it can be called.
+                now = getattr(self.src, "overflows", 0)
+                lost, overflows = lost + now - overflows, now
+                try:
+                    self.q.put_nowait((time.monotonic(), block, lost))
+                    lost = 0
+                except queue.Full:
+                    lost += 1
+        except Exception as e:
+            if not self.stop:
+                self.q.put(e)
+
+    def read(self):
+        """Returns (time the block ended, on the monotonic clock, and its samples)."""
+        try:
+            item = self.q.get(timeout=10)
+        except queue.Empty:
+            raise SourceError("no samples from the SDR for 10 seconds") from None
+        if isinstance(item, Exception):
+            raise item if isinstance(item, SourceError) else SourceError(str(item))
+        t_end, block, self.lost = item
+        self.dropped += self.lost
+        return t_end, self.convert(block)
+
+    def close(self):
+        self.stop = True
+        if isinstance(self.src, Soapy):     # its stream must not be closed during a read
+            self.thread.join(timeout=6)
+        self.src.close()

@@ -1,0 +1,7 @@
+line-length = 120
+exclude = ["server/rino_server/static"]
+[lint]
+select = ["E", "W", "F", "B", "ASYNC"]
+ignore = ["B008", "B905", "E741", "ASYNC240"]       # ASYNC240: single, quick looks at local files
+[lint.per-file-ignores]
+"tests/*" = ["B", "ASYNC", "E", "F"]

@@ -1,0 +1,11 @@
+# Turn it on with:  sudo systemctl enable --now rino-backup.timer
+[Unit]
+Description=Daily backup of the RINO server
+
+[Timer]
+OnCalendar=*-*-* 03:20
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

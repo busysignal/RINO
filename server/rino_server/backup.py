@@ -1,0 +1,262 @@
+"""Encrypted backups of the database, recordings and settings, and restoring them.
+
+Called by /usr/local/bin/rino-backup, as root. Encryption is done by GnuPG with a passphrase file.
+"""
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+from . import __version__, config
+from .storage import DATA, META, file_sha256
+
+NAME = "RINO_{date}_v{version}_backup_{time}.tar.gpg"
+WORK_FILES = ("rino.db", "manifest.json", "server.conf")
+
+
+class BackupError(Exception):
+    pass
+
+
+def gpg(arguments, passphrase_file):
+    if not os.path.isfile(passphrase_file) or os.path.getsize(passphrase_file) < 12:
+        raise BackupError(f"{passphrase_file} must hold a passphrase of at least 12 characters")
+    if os.stat(passphrase_file).st_mode & 0o077:
+        raise BackupError(f"{passphrase_file} can be read by others: chmod 600 {passphrase_file}")
+    home = tempfile.mkdtemp(prefix="rino-gpg-")
+    os.chmod(home, 0o700)
+    return home, ["gpg", "--homedir", home, "--batch", "--quiet", "--no-tty", "--pinentry-mode", "loopback",
+                  "--passphrase-file", passphrase_file, *arguments]
+
+
+def recordings(db):
+    """The recordings that a consistent copy must hold: {path below iq/: sha256 or None}."""
+    out = {}
+    for r in db.execute("SELECT id, site_id, iq_sha256 FROM receptions WHERE iq_state='stored'"):
+        base = os.path.join(r["site_id"], r["id"].rsplit("_", 1)[1][:8], r["id"])
+        out[base + DATA], out[base + META] = r["iq_sha256"], None
+    return out
+
+
+def create(cfg, config_path, folder, passphrase_file, with_iq=True):
+    """Makes one encrypted file. The server keeps running meanwhile."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    now = time.localtime()
+    target = os.path.join(folder, NAME.format(date=time.strftime("%Y-%m-%d", now), version=__version__,
+                                              time=time.strftime("%H%M%S", now)))
+    work = tempfile.mkdtemp(prefix=".rino-backup-", dir=folder)
+    home = None
+    try:
+        copy = os.path.join(work, "rino.db")
+        live = sqlite3.connect(f"file:{cfg.db_path}?mode=ro", uri=True)
+        db = sqlite3.connect(copy)
+        with contextlib.closing(live):
+            live.backup(db)         # one consistent moment, also while the server writes
+        db.row_factory = sqlite3.Row
+        wanted = recordings(db) if with_iq else {}
+        # Logins and unfinished password resets are not worth keeping, and are secrets.
+        for table in ("sessions", "resets", "throttle"):
+            db.execute(f"DELETE FROM {table}")
+        db.commit()
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.close()
+        shutil.copy(config_path, os.path.join(work, "server.conf"))
+        manifest = {"format": 1, "version": __version__, "created": time.time(), "with_iq": with_iq,
+                    "database": file_sha256(copy), "config": file_sha256(os.path.join(work, "server.conf")),
+                    "iq": {}, "gone": []}
+        home, command = gpg(["--symmetric", "--cipher-algo", "AES256", "--output", target + ".part"], passphrase_file)
+        run = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            with tarfile.open(fileobj=run.stdin, mode="w|") as tar:
+                for name in ("rino.db", "server.conf"):
+                    tar.add(os.path.join(work, name), name)
+                for name, known in sorted(wanted.items()):
+                    path = os.path.join(cfg.data_dir, "iq", name)
+                    try:
+                        with open(path, "rb") as fh:
+                            info = tar.gettarinfo(arcname="iq/" + name, fileobj=fh)
+                            manifest["iq"][name] = {"size": info.size, "sha256": known or file_sha256(path)}
+                            tar.addfile(info, fh)
+                    except FileNotFoundError:       # retention removed it a moment ago
+                        manifest["gone"].append(name)
+                with open(os.path.join(work, "manifest.json"), "w") as fh:
+                    json.dump(manifest, fh, indent=1)
+                tar.add(os.path.join(work, "manifest.json"), "manifest.json")
+            run.stdin.close()
+        except BrokenPipeError:
+            pass
+        error = run.stderr.read().decode(errors="replace").strip()
+        if run.wait():
+            raise BackupError(f"encryption failed: {error}")
+        os.chmod(target + ".part", 0o600)
+        with open(target + ".part", "rb") as fh:
+            os.fsync(fh.fileno())
+        os.rename(target + ".part", target)
+        return target, manifest
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(target + ".part")
+        shutil.rmtree(work, ignore_errors=True)
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def unpack(archive, folder, passphrase_file):
+    """Decrypts into folder, and checks everything against the manifest."""
+    home, command = gpg(["--decrypt", archive], passphrase_file)
+    run = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        with tarfile.open(fileobj=run.stdout, mode="r|") as tar:
+            for info in tar:
+                parts = info.name.split("/")
+                if not info.isfile() or ".." in parts or info.name.startswith("/") \
+                        or not (info.name in WORK_FILES or parts[0] == "iq"):
+                    raise BackupError(f"unexpected entry {info.name}")
+                path = os.path.join(folder, info.name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as out:
+                    shutil.copyfileobj(tar.extractfile(info), out, 1 << 20)
+    except (tarfile.TarError, EOFError):
+        run.kill()
+        raise BackupError("cannot read it: the passphrase is wrong or the file is damaged. "
+                          + run.stderr.read().decode(errors="replace").strip()[-200:]) from None
+    finally:
+        run.stdout.close()
+        failed = run.wait()
+        shutil.rmtree(home, ignore_errors=True)
+    if failed:
+        raise BackupError("the file is damaged: " + run.stderr.read().decode(errors="replace").strip()[-200:])
+    try:
+        with open(os.path.join(folder, "manifest.json")) as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        raise BackupError("the list of contents is missing") from None
+    checks = {"rino.db": manifest["database"], "server.conf": manifest["config"],
+              **{"iq/" + n: i["sha256"] for n, i in manifest["iq"].items()}}
+    for name, digest in checks.items():
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path) or file_sha256(path) != digest:
+            raise BackupError(f"{name} is missing or damaged")
+    with contextlib.closing(sqlite3.connect(os.path.join(folder, "rino.db"))) as db:
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise BackupError("the database in it is damaged")
+    return manifest
+
+
+def verify(archive, passphrase_file):
+    with tempfile.TemporaryDirectory(prefix=".rino-verify-", dir=os.path.dirname(os.path.abspath(archive))) as d:
+        return unpack(archive, d, passphrase_file)
+
+
+def restore(archive, data_dir, config_path, passphrase_file, with_config=False):
+    """Puts a backup in place. What is there now is renamed, never deleted."""
+    # A disk of its own cannot be renamed. Then the present data goes into a folder on it.
+    mounted = os.path.ismount(data_dir)
+    parent = data_dir if mounted else os.path.dirname(os.path.abspath(data_dir))
+    fresh = tempfile.mkdtemp(prefix=".rino-restore-", dir=parent)
+    try:
+        manifest = unpack(archive, fresh, passphrase_file)
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        kept = []
+        os.remove(os.path.join(fresh, "manifest.json"))
+        os.makedirs(os.path.join(fresh, "iq"), exist_ok=True)
+        conf = os.path.join(fresh, "server.conf")
+        if with_config:
+            if os.path.exists(config_path):
+                os.rename(config_path, f"{config_path}.before-restore-{stamp}")
+                kept.append(f"{config_path}.before-restore-{stamp}")
+            shutil.copy(conf, config_path)
+            os.chmod(config_path, 0o640)
+            own(config_path, 0)
+        os.remove(conf)
+        for root, _, files in os.walk(fresh):
+            own(root)
+            os.chmod(root, 0o750)
+            for f in files:
+                own(os.path.join(root, f))
+                os.chmod(os.path.join(root, f), 0o600)
+        if mounted:
+            keep = os.path.join(data_dir, f"before-restore-{stamp}")
+            os.mkdir(keep, 0o700)
+            for name in os.listdir(data_dir):
+                if name not in ("lost+found", os.path.basename(keep), os.path.basename(fresh)):
+                    os.rename(os.path.join(data_dir, name), os.path.join(keep, name))
+            for name in os.listdir(fresh):
+                os.rename(os.path.join(fresh, name), os.path.join(data_dir, name))
+            own(data_dir)
+            return manifest, [*kept, keep]
+        if os.path.exists(data_dir):
+            os.rename(data_dir, f"{data_dir}.before-restore-{stamp}")
+            kept.append(f"{data_dir}.before-restore-{stamp}")
+        os.rename(fresh, data_dir)
+        return manifest, kept
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+
+
+def own(path, uid=None):
+    """The service's user owns its data. Root owns the settings, and the service may read them."""
+    if os.geteuid() != 0:
+        return
+    import pwd
+    with contextlib.suppress(KeyError):
+        u = pwd.getpwnam("rino")
+        os.chown(path, u.pw_uid if uid is None else uid, u.pw_gid)
+
+
+def running():
+    return subprocess.run(["systemctl", "is-active", "-q", "rino-server"], check=False).returncode == 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="rino-backup", description="Encrypted backups of the RINO server")
+    ap.add_argument("-c", "--config", default="/etc/rino/server.conf")
+    ap.add_argument("--passphrase-file", default="/etc/rino/backup.passphrase")
+    sub = ap.add_subparsers(dest="what", required=True)
+    p = sub.add_parser("create", help="make a backup. The server keeps running")
+    p.add_argument("--to", default="/var/backups/rino", metavar="FOLDER")
+    p.add_argument("--no-iq", action="store_true", help="leave out the recordings: small and quick")
+    p.add_argument("--keep", type=int, metavar="N", help="afterwards delete all but the newest N backups there")
+    sub.add_parser("verify", help="check that a backup can be restored").add_argument("file")
+    p = sub.add_parser("restore", help="put a backup in place of the present data")
+    p.add_argument("file")
+    p.add_argument("--with-config", action="store_true", help="also restore server.conf")
+    p.add_argument("--data-dir", help="for a new server without settings: usually /var/lib/rino")
+    a = ap.parse_args()
+    began = time.monotonic()
+    try:
+        if a.what == "create":
+            target, m = create(config.load(a.config), a.config, a.to, a.passphrase_file, not a.no_iq)
+            print(f"{target}\n{os.path.getsize(target) / 1e6:.1f} MB, {len(m['iq']) // 2} recordings, "
+                  f"{time.monotonic() - began:.0f} s")
+            if a.keep:
+                old = sorted((f for f in os.listdir(a.to) if f.startswith("RINO_") and f.endswith("_backup_" + f[-14:])
+                              and f.endswith(".tar.gpg")), key=lambda f: os.path.getmtime(os.path.join(a.to, f)))
+                for f in old[:-a.keep]:
+                    os.remove(os.path.join(a.to, f))
+                    print(f"Deleted the older {f}")
+        elif a.what == "verify":
+            m = verify(a.file, a.passphrase_file)
+            print(f"Good: version {m['version']}, made {time.ctime(m['created'])}, {len(m['iq']) // 2} recordings")
+        else:
+            if running():
+                sys.exit("Stop the server first: sudo systemctl stop rino-server")
+            folder = a.data_dir or config.load(a.config).data_dir
+            m, kept = restore(a.file, folder, a.config, a.passphrase_file, a.with_config)
+            print(f"Restored the state of {time.ctime(m['created'])} in {time.monotonic() - began:.0f} s.")
+            for k in kept:
+                print(f"The earlier data is kept in {k}")
+            print("Now start the server: sudo systemctl start rino-server\nEverybody has to log in again.")
+    except (BackupError, ValueError, OSError, sqlite3.Error) as e:
+        sys.exit(f"FAILED: {e}")
+
+
+if __name__ == "__main__":
+    main()

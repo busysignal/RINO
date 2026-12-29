@@ -1,0 +1,9 @@
+[Unit]
+Description=Backup of the RINO server
+ConditionPathExists=/etc/rino/backup.passphrase
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rino-backup create --keep 7
+Nice=10
+IOSchedulingClass=idle

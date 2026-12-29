@@ -1,0 +1,289 @@
+# =====================================================================
+#  RINO - Repeater Input Network Observatory
+#  SERVER settings
+#  Installed as: /etc/rino/server.conf
+#
+#  Lines that start with # are comments. After a change:
+#     sudo systemctl restart rino-server
+#
+#  Users and receivers are not in this file. Manage them with:
+#     sudo rino-ctl user add NAME
+#     sudo rino-ctl receiver add SITE-ID
+# =====================================================================
+
+
+# ---------------------------------------------------------------------
+#  WEBSITE
+# ---------------------------------------------------------------------
+[website]
+
+# Name of this deployment: your club, its callsign, or a place, such as W2DQ.
+# It follows RINO at the top of each page ("RINO W2DQ"), in emails, and in
+# people's authenticator apps, so that one person can tell several deployments
+# apart. Set it BEFORE the first login: an app keeps the name it was given.
+name =
+
+# Shown at the top of the page. The name above is put after the first word.
+title = RINO - Repeater Input Network Observatory
+
+# "About this page" on the main page, next to the login. EVERYBODY on the internet
+# can read this text. Empty = a general text about RINO. For your own text, start
+# each further paragraph on a new line with some spaces in front:
+#    about = This is the monitoring network of the Example Radio Club.
+#        For access, write to repeater@example.org.
+about =
+
+# The server's own status page, /status: release, temperature, clients online.
+#   auto  = needs a login; in lab mode it opens without one, for private
+#           addresses only
+#   login = always needs a login
+#   local = private addresses never need one, also with a domain name. Not at
+#           a provider where other customers share your private network
+status_page = auto
+
+# People must log in again after this many hours.
+session_hours = 12
+
+# Reports on one frequency that start within this many seconds of each other
+# are treated as the same transmission. (Overlapping reports always are.)
+group_window_seconds = 1.5
+
+
+# ---------------------------------------------------------------------
+#  ACCESS - who may see the website
+#
+#  Users are Super Admin, Super User or Read only. Manage them on the Admin page, or with
+#  sudo rino-ctl user ...
+#  Without a login, only the main page with "About this page" can be seen.
+#  mfa can also be changed on the Admin page. What is chosen there is used
+#  instead of the value here.
+# ---------------------------------------------------------------------
+[access]
+
+# Codes from an authenticator app when logging in (MFA). Super Admins and
+# Super Users always need it: they set it up at their first login.
+#   admins   = read only users decide for themselves
+#   everyone = required for all users
+mfa = admins
+
+# Only for lab mode (sudo bash install.sh --lab): yes = nobody has to set up an
+# authenticator app. It counts only while the server is reached by a private IP
+# address. With a domain name the app is always required.
+lab_without_app = no
+
+# The shared password gives read only access without a user name. A Super Admin
+# makes it on the Admin page. It ends after this many days: 1 to 30.
+shared_password_days = 30
+
+# Address of this website, used for links in emails. install.sh fills it in.
+public_url =
+
+
+# ---------------------------------------------------------------------
+#  EMAIL - for password resets and invitations
+#
+#  Use an account at a mail provider. Linode blocks the usual mail ports
+#  (25, 465, 587) for some new accounts: ask Linode support to open them, or
+#  use a provider that also offers port 2525.
+#  Test it with:  sudo rino-ctl email-test you@example.org
+# ---------------------------------------------------------------------
+[email]
+
+# yes = "Forgot your password?" appears on the login page.
+enabled = no
+
+host = smtp.example.org
+port = 587
+
+# starttls = usual for port 587 and 2525.   tls = usual for port 465.
+# none     = no encryption, allowed only for a mail server on this machine.
+security = starttls
+
+username =
+# A "# " (with a space) starts a comment, so it cannot be part of the password.
+password =
+
+# Sender shown to the reader. Most providers accept only your own address.
+from = RINO <rino@example.org>
+
+
+# ---------------------------------------------------------------------
+#  COLORS of the web pages
+#
+#  Each color is # and six hexadecimal digits, as in web pages (#RRGGBB).
+#  A setting left empty, or a missing one, uses the original color.
+#  After a change:  sudo systemctl restart rino-server
+#  and then reload the page in the browser.
+# ---------------------------------------------------------------------
+[colors]
+
+# --- Blues ---
+# Behind everything, and the login page
+page = #0a3557
+# Header, side panel and popups
+panel = #0b4672
+# Buttons, menus and boxes to type in
+field = #083050
+# Thin lines and borders
+line = #3f8fc4
+
+# --- Oranges ---
+# RINO name plate, main buttons, header line
+accent = #f56a00
+# Orange text on blue, slightly lighter so that it stays readable
+accent_text = #ff9a3d
+
+# --- Text ---
+# Text on blue
+text = #ffffff
+# Text on orange
+on_accent = #ffffff
+
+# --- State of each site, in the receiver list ---
+listening = #7cc7f5
+receiving = #ff7a00
+offline = #8fa6b5
+
+# --- Dots and circles on the map, the same for every site ---
+map_marker = #0b5fa5
+
+# --- Estimated area of a transmitter on the map ---
+search_area = #f56a00
+
+
+# ---------------------------------------------------------------------
+#  NETWORK
+# ---------------------------------------------------------------------
+[network]
+
+# The nginx web server handles TLS on ports 80 and 443 and passes requests to
+# this address on the same machine. Leave these two as they are. The settings of
+# nginx itself are in /etc/nginx/sites-available/rino
+listen = 127.0.0.1
+port = 8080
+
+# Only for running WITHOUT nginx: set listen = 0.0.0.0 and give a certificate and key.
+tls_cert =
+tls_key =
+
+# text, or json for log collectors (one object per line).
+log_format = text
+
+
+# ---------------------------------------------------------------------
+#  STORAGE - the database and uploaded IQ files
+# ---------------------------------------------------------------------
+[storage]
+
+# IQ files are stored as  iq/SITE-ID/DATE/  below this folder.
+directory = /var/lib/rino
+
+# Largest IQ file accepted, in MB. (3 minutes is about 17 MB.)
+max_upload_mb = 100
+
+# Delete transmissions after this many days, and the oldest IQ files when they
+# exceed this many GB in total. Transmissions flagged as possible
+# interference are kept.
+keep_days = 90
+# 12 for a 25 GB disk, 35 for 50 GB, 60 for 80 GB.
+max_gb = 20
+
+# One site may use at most this many GB, so that it cannot push out the
+# recordings of the others. 0 = half of max_gb.
+site_max_gb = 0
+
+# Uploads are refused when less than this many GB would stay free on the disk.
+# The receivers keep their recordings and try again later.
+min_free_gb = 2
+
+
+# ---------------------------------------------------------------------
+#  RECEIVERS
+#
+#  A new site shows "waiting for approval" until a Super Admin approves its
+#  position. Signals from sites that are not approved are shown and recorded,
+#  but are not used for estimated areas.
+# ---------------------------------------------------------------------
+[receivers]
+
+# A site that reports a position further than this many meters from the
+# approved one is no longer trusted until it is approved again.
+position_tolerance_m = 100
+
+# New clients make their own token while they are installed, and ask to join.
+# Nothing happens until a Super Admin accepts them on the Admin page.
+#   no = clients cannot ask. A token is then made on the Admin page
+join = yes
+
+# Heartbeats and uptime are kept for this many days (30 to 400).
+heartbeat_keep_days = 30
+
+
+# ---------------------------------------------------------------------
+#  LOGGING (since version 2.0)
+#
+#  Logins, changes, remote settings and network addresses. Entries are
+#  chained, so that changes are noticed. See docs/LOGGING.md.
+# ---------------------------------------------------------------------
+[logging]
+
+# Days to keep the log and the events of the receivers: 90 to 3650.
+keep_days = 400
+
+
+# ---------------------------------------------------------------------
+#  MAP
+# ---------------------------------------------------------------------
+[map]
+
+# street = the standard OpenStreetMap street map, in its normal colors
+# dark   = the same map, darkened
+style = street
+
+# --- Circles around the receivers, the same for every site ---
+# A Super Admin can also change these on the Admin page of the website.
+# What is chosen there is used instead of the values here.
+circle_show = yes
+# Radius in miles
+circle_miles = 10
+# Color as #RRGGBB. Empty = map_marker from [colors]
+circle_color =
+# Thickness of the line, 1 to 10
+circle_width = 2.5
+# How strongly the circle is filled: 0 = not at all, 100 = solid
+circle_fill = 14
+
+# How strongly a receiver's dot glows while it hears a signal, or when it was
+# clicked: 0 = no glow, 1.3 = normal, 3 = strongest. The same for every site.
+bloom = 1.3
+
+# Map images. OpenStreetMap's own servers are fine for a small group.
+tile_url = https://tile.openstreetmap.org/{z}/{x}/{y}.png
+attribution = © OpenStreetMap contributors
+
+
+# ---------------------------------------------------------------------
+#  LOCATION - the estimated area of a transmitter (phase 2)
+#
+#  Worked out from how strongly each site heard the signal, and which sites
+#  did not hear it. It is a search area, not a position.
+# ---------------------------------------------------------------------
+[location]
+
+# no = report only which sites heard a signal, as in phase 1.
+enabled = yes
+
+# Sites that must have heard the signal (3 or more).
+min_sites = 3
+
+# How fast signals fade with distance: 2 = open space, 3 to 4 = suburbs and
+# woods, up to 5 = dense city or low antennas.
+distance_exponent = 3.5
+
+# How much terrain, buildings and antennas change a reading, in dB. If estimated
+# areas often turn out to be wrong, raise this: they become larger.
+spread_db = 8
+
+# Transmitters are assumed to be more likely within about this many miles of the
+# middle of the network. Raise it if your sites are far apart.
+reach_miles = 8

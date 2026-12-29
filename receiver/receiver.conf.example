@@ -1,0 +1,232 @@
+# =====================================================================
+#  RINO - Repeater Input Network Observatory
+#  RECEIVER settings
+#  Installed as: /etc/rino/receiver.conf
+#
+#  Lines that start with # are comments.
+#  After a change:
+#     sudo rino-receiver --check
+#     sudo systemctl restart rino-receiver
+# =====================================================================
+
+
+# ---------------------------------------------------------------------
+#  SITE - who and where this receiver is
+# ---------------------------------------------------------------------
+[site]
+
+# Unique ID of this deployed location. Every report and IQ file carries it.
+# Letters, digits and dashes. It must match the ID added on the server.
+id = SITE-01
+
+# Friendly name shown on the map.
+name = Example Hilltop
+
+# GPS position of the ANTENNA. The map shows the receiver here.
+# Any of these forms works (without N/S/E/W, south and west are negative):
+#    latitude = 41.62130          longitude = -72.68045
+#    latitude = 41.62130 N        longitude = 72.68045 W
+#    latitude = 41 37.278 N       longitude = 72 40.827 W
+#    latitude = 41 37 16.7 N      longitude = 72 40 49.6 W
+# "sudo rino-receiver --check" prints a map link to confirm it.
+latitude = 0.0
+longitude = 0.0
+
+# Reports of different sites are matched by their time, so the clock matters.
+# auto    = ask Linux whether the clock is synchronized over the internet
+# trusted = something else keeps it right, such as a GPS receiver
+clock = auto
+
+# Status page of this computer, without a login: temperature, connection, SDRs
+# and their settings. Open  https://IP-OF-THIS-COMPUTER:8443  in a browser.
+# It shows no token and no position, and nothing can be changed there.
+#   status_allow = local              all private addresses (10.x, 172.16-31.x,
+#                                     192.168.x). Never visitors from the internet
+#   status_allow = 192.168.10.0/24    only this network, or several with commas
+#   status_allow = 127.0.0.1/32       only on this computer itself
+status_page = yes
+status_port = 8443
+status_allow = local
+
+
+# ---------------------------------------------------------------------
+#  SERVER - the central server
+# ---------------------------------------------------------------------
+[server]
+
+# Must be https:// so that everything is encrypted with TLS.
+url = https://rino.example.org
+
+# Secret token for this site. On the server, run:
+#    sudo rino-ctl receiver add SITE-01
+token = PASTE-TOKEN-HERE
+
+# Only if the server uses a private (self-signed) certificate:
+# the path of that certificate on this computer. Otherwise leave it empty.
+# The installer fills it in for a test network:  sudo bash install.sh --lab SERVER-IP
+ca_file =
+
+
+# ---------------------------------------------------------------------
+#  REMOTE SETTINGS (since version 2.0)
+#
+#  A Super Admin can change this receiver's radio settings from the dashboard:
+#  frequencies, tones, squelch, gain, ppm, and the length of recordings.
+#  Name, position, token, server and folders can only be changed here.
+#
+#  This file is not changed by that. What came from the dashboard is used
+#  instead of the values below, and can be seen with
+#      sudo rino-receiver --show-config       what is in use
+#      sudo rino-receiver --remote-log        who changed what, and when
+#      sudo rino-receiver --remote-reset      use the values of this file again
+# ---------------------------------------------------------------------
+[remote]
+
+# no = this receiver uses only this file.
+allow = yes
+
+
+# ---------------------------------------------------------------------
+#  RECORDING - the IQ files
+# ---------------------------------------------------------------------
+[recording]
+
+# Recordings are kept here until they are uploaded. After changing this, run
+# install.sh again: it gives the service access to the folder.
+directory = /var/lib/rino-receiver
+
+# Seconds of IQ to keep from just before the signal appeared (0 to 5).
+pre_seconds = 0.5
+
+# Longest recording, in seconds. If a transmitter is stuck on, the map still
+# shows it, but recording stops here. IQ uses about 5.8 MB per minute.
+max_seconds = 180
+
+# Keep a local copy for this many days after the upload (0 = delete at once).
+local_keep_days = 7
+
+# Never use more disk space than this. The oldest recordings go first.
+local_max_gb = 10
+
+# Reports that the server rejected are kept this many days, for you to look
+# into. "sudo rino-receiver --requeue" sends them again.
+rejected_keep_days = 30
+
+# text, or json for log collectors (one object per line).
+log_format = text
+
+
+# ---------------------------------------------------------------------
+#  SDR 1 - 70 cm repeater input
+#
+#  To LOCATE a jammer, listen on the repeater's INPUT frequency (where
+#  users transmit). On the OUTPUT, every site just hears the repeater.
+# ---------------------------------------------------------------------
+[sdr1]
+
+enabled = yes
+
+# rtlsdr = RTL-SDR USB dongles, including the Nooelec NESDR series
+#          ("nooelec" means the same)
+# hackrf = HackRF One, including those sold by Nooelec
+# soapy  = other SDRs through SoapySDR (Airspy, SDRplay, ...)
+# sim    = a pretend radio, for trying the system without hardware
+driver = rtlsdr
+
+# Which device this is.
+#   rtlsdr: its serial number, whatever it is, exactly as shown by
+#               sudo rino-receiver --list-sdrs
+#           Each dongle needs a different one. The installer finds them, enters
+#           them here, and can change them if two are the same.
+#   hackrf: its serial number, from "hackrf_info"
+#   soapy:  for example  driver=airspy   (run "SoapySDRUtil --find")
+# Leave it empty only if there is a single device of that kind.
+device =
+
+# Frequency to monitor, in MHz. Several nearby frequencies can share one SDR,
+# separated by commas (within about 190 kHz for rtlsdr, 1.9 MHz for hackrf).
+frequency = 441.625
+
+# CTCSS (PL) tone that identifies the signal, in Hz.
+# One tone for all frequencies above, or one for each, separated by commas.
+ctcss = 162.2
+
+# How far the measured tone may be from the setting, in Hz.
+# The nearest standard tones are 159.8 and 165.5, so keep this below 1.2.
+ctcss_tolerance = 1.0
+
+# no  = report only signals that carry the CTCSS tone above.
+# yes = also report signals with no tone or another tone, marked as such.
+report_without_tone = no
+
+# How far above the noise a signal must be, in dB. Raise it if noise causes
+# reports; lower it (not below 5) to hear weaker signals.
+squelch_db = 8
+
+# Gain of an rtlsdr in dB (0.9 to 49.6), or auto. Use a fixed value, so that
+# signal strengths can be compared over time. HackRF has its own settings:
+# see SDR 3.
+gain = 32.8
+
+# Error of this SDR's crystal, in parts per million. Measure it with:
+#    sudo rino-receiver --calibrate sdr1
+# Important for HackRF and for dongles without a TCXO: they can be several kHz
+# off at 441 MHz, which is enough to miss the signal.
+ppm = 0
+
+# Samples per second. auto = 240000 for rtlsdr, 2400000 for hackrf.
+# Otherwise it must be a whole multiple of iq_rate, the rate at which IQ is
+# saved. Airspy R2: 2500000 with iq_rate 25000.
+sample_rate = auto
+iq_rate = 24000
+
+
+# ---------------------------------------------------------------------
+#  SDR 2 - 2 m repeater input   (each setting is explained under SDR 1)
+# ---------------------------------------------------------------------
+[sdr2]
+enabled = yes
+driver = rtlsdr
+device =
+frequency = 144.610
+ctcss = 162.2
+ctcss_tolerance = 1.0
+report_without_tone = no
+squelch_db = 8
+gain = 32.8
+ppm = 0
+sample_rate = auto
+iq_rate = 24000
+
+
+# ---------------------------------------------------------------------
+#  SDR 3 - spare, shown as a HackRF   (set enabled = yes to use it)
+#
+#  To use a HackRF as SDR 1 or 2 instead, copy its driver, device and gain
+#  lines there.
+# ---------------------------------------------------------------------
+[sdr3]
+enabled = no
+driver = hackrf
+
+# From "hackrf_info". Empty = the only HackRF connected.
+device =
+
+frequency = 441.625
+ctcss = 162.2
+ctcss_tolerance = 1.0
+report_without_tone = no
+squelch_db = 8
+
+# HackRF gains, used instead of "gain".
+#   lna_gain: 0, 8, 16, 24, 32 or 40
+#   vga_gain: an even number from 0 to 62
+#   amp:      yes = extra 11 dB amplifier. Leave it off near strong
+#             transmitters: it is easily overloaded or damaged.
+lna_gain = 24
+vga_gain = 30
+amp = no
+
+ppm = 0
+sample_rate = auto
+iq_rate = 24000

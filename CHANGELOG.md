@@ -1,0 +1,188 @@
+# Changes
+
+Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
+
+## 2.1.2 - 2026-12-29
+
+### New
+
+- **`sudo rino-update`** updates a server or client from GitHub, also from a private repository. Each computer gets a key of its own that can only read. See docs/GITHUB.md.
+- `rino-update.sh --install server` or `client` installs a new computer; only this one file has to be copied to it.
+- `tools/github.sh` uploads a release with one command, the first as well as each later one.
+
+The programs of server and client did not change since 2.1.1.
+
+## 2.1.1 - 2026-12-29
+
+### Fixed
+
+- **Clients work with every serial number of an SDR.** Two faults kept them from it:
+  - Settings from before 2.1 still named the dongles of the example, `70CM0001` and `2M000001`. The installer took them for finished. Now it notices that other SDRs are connected, and offers to choose them.
+  - `rtl_sdr` takes a serial number of digits, such as the usual `00000001`, for a place in its list, and could open another dongle, or the same one twice. RINO now finds the place that belongs to the serial number.
+- If the SDR in the settings is not connected, the message names those that are.
+- The example settings no longer contain serial numbers.
+- A new SDR is offered the frequency and tone of the one that it replaces.
+
+**On a client that does not work with your SDRs:** install 2.1.1 and answer the questions, or run `sudo bash install-client.sh --setup`. The server does not need this update.
+
+## 2.1.0 - 2026-12-29
+
+Installing a client without editing a file.
+
+### Read this before you update
+
+- **Update the server first.** A client that is installed with 2.1.0 asks to join, and a server before 2.1.0 does not know that.
+- **Clients can now ask to join without a login.** Nothing happens until a Super Admin accepts them. `join = no` under `[receivers]` in `server.conf` turns it off.
+- Clients that already work are updated without questions, and keep their token and settings.
+
+### New
+
+- The client's installer finds the SDRs that are connected, shows them with serial number and USB port, asks which to use and for what, and writes the serial numbers into the settings. Dongles that share a serial number can be given different ones.
+- It asks whether the server is in a lab (only an IP address is accepted) or on the internet (only a domain name is accepted), and writes that into the settings.
+- It makes the client's token. The client asks to join, and a Super Admin compares a short code and accepts it on the Admin page. The token is never sent or shown.
+- `--setup` asks again later. `--id`, `--name`, `--position`, `--token` and `--sim` answer in advance, for scripts. What was found and chosen is noted in `/var/log/rino-install.log`.
+- Super Admins can make tokens on the Admin page, for new clients and for known ones, also with an end date, or with the old token working for some time more.
+- Status page of the server at `/status`: release, build, temperature, and all clients. It needs a login; only in a lab it does not.
+- Status pages of server and clients show the release and the build.
+- Commands: `rino-ctl receiver waiting`, `accept`, `refuse`; `rino-receiver --join`, `--list-sdrs`.
+
+## 2.0.2 - 2026-12-29
+
+### Read this before you update
+
+- **Each client gets a status page without a login,** for its local network, at `https://IP-OF-THE-CLIENT:8443`. Everybody on that network can see the frequencies it monitors. `status_page = no` under `[site]` in `receiver.conf` turns it off, `status_allow` limits it.
+- **A lab no longer requires an authenticator app** after the update. `--with-app` requires it again. Servers with a domain name are not affected.
+- **The deployment gets a name.** The installer asks for it, or takes the computer's name with `--yes`. Authenticator apps that were set up before keep the old entry, and go on working.
+
+### New
+
+- Name of the deployment: "RINO W2DQ" on every page, in emails, on the clients' status pages and in authenticator apps, so that one person can manage several deployments.
+- Lab mode without an authenticator app. It works only with a private IP address, and ends by itself when the server gets a domain name.
+- Status page of each client: temperature, connection, SDRs and their settings; also as JSON. The temperature is on the Devices page too, with an alert from 80 °C.
+- Separate installers and packages for server and client: `install-server.sh` and `install-client.sh`. Both can be run straight from GitHub with `curl`, or after `git clone`.
+- Ready for GitHub: `tools/github.sh`, automatic releases, .gitignore, .gitattributes, SECURITY.md. See docs/GITHUB.md.
+- New guides: docs/INSTALL-SERVER.md, docs/INSTALL-CLIENT.md, docs/GITHUB.md.
+
+2.0.0, 2.0.1 and 2.0.2 work together in any mix. The database did not change.
+
+## 2.0.1 - 2026-12-29
+
+### New
+
+- **Lab mode** for test networks without a domain name: `sudo bash install.sh --lab` on the server, `--lab SERVER-IP` at the receivers. It works by IP address, also over several VLANs. TLS stays on: the server makes a certificate authority of its own, and the receivers check it. See docs/LAB.md.
+- `sudo bash install.sh --server NAME` at a receiver points it at another server, and ends lab mode there.
+- `rino-ctl receiver add` also prints the server's address.
+
+### Fixed
+
+- The guides now say where to unpack the package and how to start the installer: `sudo bash install.sh`, from `/usr/local/src`. `sudo ./install.sh` failed with "Permission denied" when the package had been unpacked on another computer.
+- Ubuntu 26.04: no more warning about `listen ... http2`.
+- The server's installer said "nobody is a Super Admin yet" although there was one.
+- The installers say so if files of the package are missing.
+
+Nothing changed in the database, or in what receivers and server send. 2.0.0 and 2.0.1 work together in any mix.
+
+## 2.0.0 - 2026-12-28
+
+Managing remote receivers from the dashboard.
+
+### Read this before you update
+
+- **Three roles.** Administrators are now called **Super Admin** and keep all rights. **Super User** is new: sees devices, uptime and reports, flags transmissions and writes notes, but changes no settings. **Read only** stays as it was. Nobody's rights change by the update.
+- **Update the server first, then the receivers.** A receiver before 2.0 goes on working, but cannot be set from the dashboard, and its reboots are not noticed.
+- **Each site accepts changes from the dashboard** once it runs 2.0. To refuse that at a site, set `allow = no` under `[remote]` in its `receiver.conf`.
+- **Network addresses of users and receivers are now logged** and kept for 400 days. The login page says so. See docs/LOGGING.md.
+
+### New
+
+- Super Admins change frequencies, tones, squelch, gain, ppm and recording lengths of each receiver, from the map or the new Devices page. Each change is a numbered revision with a reason. The receiver tries it, goes back by itself if a radio does not work, and the server compares twice what is really running before it says "Confirmed".
+- The history of these changes is kept on the server and at the site, each protected by a chain of checksums. The map lists the changes of the last 14 days.
+- Devices page: uptime over 30 days with a bar for each day, reboots, restarts, outages, versions, network addresses, settings, and CSV reports. Reboots and failed changes appear as alerts.
+- A shared password for read only access without a user name. It ends after at most 30 days.
+- The log is chained and locked against changes, holds network addresses, logins and downloads, and can be searched, checked and exported.
+- Dots on the map glow while their site receives, and when they are clicked. A click opens the site.
+- Commands: `rino-ctl device`, `shared-password`, `audit --verify` and `--json`; `rino-receiver --show-config`, `--remote-log`, `--remote-reset`.
+
+### About the number
+
+A test build that was also called 2.0.0 was handed out on 2026-12-28 before 1.7.0, and was renamed to 1.7.0 the same day. Delete it if you still have it. This is the only valid 2.0.0.
+
+## 1.8.1 - 2026-12-28
+
+- **The main page no longer shows a map.** It shows "About this page" and the login box. The map is at `/map`, after the login.
+- **Nothing that was received or entered can be seen without a login.** The reduced public view of 1.8.0 is gone, and the setting `login_required` with it. `login_required = no` in an older `server.conf` is ignored with a note, the installer changes it to `yes`, and a choice made on the Admin page is deleted, so that going back to an earlier version does not open the map either.
+- The text of "About this page" can be changed: `about` under `[website]` in `server.conf`.
+- Open maps close at once when their user logs out.
+
+Receivers did not change. A 1.8.0 receiver needs no update.
+
+## 1.8.0 - 2026-12-28
+
+A hardening release: it implements the review's 24 change requests. Nothing new was added to the radio side.
+
+### Read this before you update
+
+- **Administrators need an authenticator app** (CR-006). Each administrator without one is asked to set it up at the next login. The settings `mfa = off` and `optional` are read as `admins`.
+- **New sites wait for approval** (CR-001). Until an administrator approves its position on the Admin page, a new site's reports are shown and recorded but not used for estimated areas. Sites that exist at the update keep their present position as the approved one.
+- **Without a login much less is visible** (CR-003), if you turned the login requirement off: site IDs, positions rounded to about a mile, and the signals of the last hour.
+- **One site may use at most half of the storage** (CR-002), unless you set `site_max_gb`.
+- **Update the server first**, then the receivers.
+
+### Security and accounts
+
+- Changes to users, sites and settings need a login or a password-and-code check from the last 15 minutes. Password, email and recovery-code changes need a code as well (CR-006).
+- Login limits survive a restart and count per address, per account and per pair, without locking out an owner who logs in from a known address. Users can be disabled. A login that is being checked while the account changes gets no session (CR-018).
+- Receiver tokens can be replaced with an overlap, expire, and be revoked (CR-008).
+- Security headers on every answer, including errors, downloads and the live stream (CR-017).
+- An audit list of who changed users, sites and settings: `sudo rino-ctl audit`.
+- Compressed requests are refused.
+
+### Observations
+
+- A finished report never changes. A repeat is accepted, a contradiction is refused, and both are kept apart: `sudo rino-ctl conflicts` (CR-004).
+- Every recording is checked against its SHA-256 and announced size, and a crash at any point is finished or undone at the next start (CR-004).
+- Reports are marked when the site is not verified, its clock is uncertain, samples were lost, or the recording was cut short. Such readings are not used for estimated areas (CR-001, CR-010, CR-011, CR-014).
+- Transmissions say when they are grouped only by time and frequency, and when sites heard them begin or end at different times (CR-010).
+
+### Server
+
+- Storage room is reserved before an upload is accepted. Flagged recordings are never deleted, and a full server refuses uploads instead (CR-002).
+- The database works outside the event loop, so a slow disk does not stop other requests (CR-016).
+- Audio, downloads, estimates and open maps have limits (CR-007).
+- `rino-backup`: encrypted, consistent backups while the server runs, with `verify` and `restore` (CR-005).
+- Health and alerts on the Admin page, `/healthz`, support bundles without secrets (CR-022).
+- Strict checks of everything that receivers and browsers send, and of the settings (CR-009).
+
+### Receiver
+
+- An upload queue with separate outcomes: waiting, rejected, damaged. Nothing is deleted without a line in `losses.log` (CR-012).
+- A recording interrupted by a power cut is finished at the next start and marked as cut short (CR-013).
+- Memory no longer grows during a long transmission, and is limited for HackRF (CR-014).
+- `--check` also tests the clock and whether recordings fit the server's limit. Recordings that would not fit are stopped in time (CR-011, CR-015).
+
+### Installation
+
+- The installers show what they will do and ask. `--dry-run`, `--yes` and `--rollback` are new. If a new version does not start, the previous one returns by itself (CR-019).
+- Folders on other disks and another port are set up in systemd and nginx (CR-020).
+
+### Fixed
+
+- A recording that hit a full disk was reported as longer than it was, so its upload could never succeed.
+- Recordings deleted for lack of space were uploaded again by receivers that had not yet had an answer.
+- nginx's own error pages had no security headers.
+
+## 1.7.2 - 2026-12-28 (frozen)
+
+Packages are named with project, date and version.
+
+## 1.7.1 - 2026-12-28
+
+Much less memory for playing recordings. The free disk space is watched. `--benchmark` and hardware requirements.
+
+## 1.7.0 - 2026-12-28
+
+Phase 2: estimated areas from signal strength. Users with roles, authenticator apps, password resets by email, circle settings on the Admin page.
+
+## 1.6.1 - 2026-12-28 (frozen)
+
+Phase 1: reporting which sites heard a signal.

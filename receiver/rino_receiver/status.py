@@ -1,0 +1,320 @@
+"""2.0.2: the status page of this client, for people on the local network:  https://THIS-COMPUTER:8443
+
+It needs no login, so it shows nothing secret: no token, no position, no recordings. It can only be read,
+never change anything. Visitors from other than private addresses are cut off before a word is said.
+The page is made here, without scripts, and loads itself again every 10 seconds."""
+import glob
+import html
+import ipaddress
+import json
+import logging
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import __version__, build
+
+log = logging.getLogger("status")
+LOCAL = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7",
+    "fe80::/10")]
+VISITORS = 16           # connections at once
+CERT_DAYS = 820
+
+
+# ---- facts about this computer ----
+
+def _number(path):
+    try:
+        with open(path) as fh:
+            return float(fh.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _word(path):
+    try:
+        with open(path) as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def temperature(root="/sys"):
+    """The processor's temperature in degrees Celsius, or None. The hottest sensor counts."""
+    found = {}
+    for zone in glob.glob(root + "/class/thermal/thermal_zone*"):
+        found.setdefault(_word(zone + "/type").lower(), []).append(_number(zone + "/temp"))
+    for chip in glob.glob(root + "/class/hwmon/hwmon*"):
+        name = _word(chip + "/name").lower()
+        found.setdefault(name, []).extend(_number(p) for p in glob.glob(chip + "/temp*_input"))
+    # A sensor of the processor if there is one, not that of a disk or a Wi-Fi chip.
+    cpu = [k for k in found if re.search(r"cpu|x86_pkg|coretemp|k10temp|soc", k)]
+    values = [v / 1000 for k in cpu or found for v in found[k] if v is not None and 0 < v < 150000]
+    return round(max(values), 1) if values else None
+
+
+def computer(folder):
+    memory = dict(re.findall(r"^(\w+): +(\d+) kB", _word("/proc/meminfo"), re.M))
+    total, free = int(memory.get("MemTotal", 0)), int(memory.get("MemAvailable", 0))
+    up = _word("/proc/uptime").split()
+    try:
+        disk = shutil.disk_usage(folder)
+    except OSError:
+        disk = None
+    return {"temperature_c": temperature(), "load": os.getloadavg()[0], "cores": os.cpu_count(),
+            "memory_used_percent": round(100 * (1 - free / total)) if total else None,
+            "disk_free_gb": round(disk.free / 1e9, 1) if disk else None,
+            "up_s": round(float(up[0])) if up else None}
+
+
+# ---- what the page says ----
+
+def facts(cfg, runner, uplink, remote):
+    """Everything that is shown, also at /status.json."""
+    health, now, report = uplink.health(), time.time(), remote.report() if remote else {}
+    live = {s["name"]: s for s in runner.status()}
+    sdrs = []
+    for s in list(cfg.sdrs):
+        state = live.get(s.name, {})
+        sdrs.append({
+            "name": s.name, "driver": s.driver, "works": bool(state.get("ok")), "problem": state.get("error"),
+            "noise_dbfs": state.get("noise_dbfs"), "lost_ms": state.get("lost_ms", 0),
+            "squelch_db": s.squelch_db, "gain": gain(s), "ppm": s.ppm, "sample_rate": s.sample_rate,
+            "report_without_tone": s.report_without_tone,
+            "channels": [{"mhz": round(f / 1e6, 6), "tone_hz": t, **uplink.heard.get((s.name, f), {
+                "receiving": False, "last_heard": None})} for f, t in s.channels]})
+    return {
+        "site": cfg.site_id, "name": cfg.site_name, "version": __version__, "build": build.COMMIT, "built": build.DATE,
+        "release": build.release(__version__), "time": now,
+        "connection": {"server": cfg.url, "deployment": uplink.deployment, "connected": uplink.online,
+                       "last_contact": uplink.last_contact, "problem": uplink.problem,
+                       "recordings_waiting": health["queue_pending"], "recordings_refused": health["queue_rejected"]},
+        "computer": {**computer(cfg.rec_dir), "clock_synchronized": health["clock_synced"]},
+        "sdrs_set_up": len(sdrs), "sdrs_working": sum(s["works"] for s in sdrs), "sdrs": sdrs,
+        "settings": {"from": report.get("source"), "revision": report.get("revision"),
+                     "changes_from_dashboard": report.get("allow"),
+                     "seconds_before_signal": cfg.pre_s, "longest_recording_s": cfg.max_s}}
+
+
+def gain(s):
+    if s.driver == "hackrf":
+        return f"LNA {s.options.get('lna_gain')}, VGA {s.options.get('vga_gain')} dB, amplifier " \
+               + ("on" if s.options.get("amp") else "off")
+    return "automatic" if s.gain is None else f"{s.gain:g} dB"
+
+
+def ago(then, now):
+    if not then:
+        return "never"
+    s = max(now - then, 0)
+    return f"{s:.0f} seconds ago" if s < 120 else f"{s / 60:.0f} minutes ago" if s < 7200 else \
+        f"{s / 3600:.0f} hours ago" if s < 172800 else f"{s / 86400:.0f} days ago"
+
+
+STYLE = """:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0a3557;color:#fff;font:16px/1.5 "Chakra Petch",system-ui,sans-serif}
+header{background:#0b4672;border-bottom:2px solid #f56a00;padding:0 16px 0 0;
+display:flex;align-items:center;flex-wrap:wrap}
+header b{background:#f56a00;font-size:21px;padding:8px 26px 8px 16px;
+clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+main{max-width:980px;margin:22px auto;padding:0 16px;display:grid;gap:16px;
+grid-template-columns:repeat(auto-fit,minmax(290px,1fr))}
+section{background:#0b4672;border:1px solid #3f8fc4;padding:14px 18px}section.wide{grid-column:1/-1}
+h1{font-size:17px;font-weight:500;margin:8px 0}h2{font-size:18px;margin:0 0 8px}p{margin:6px 0}
+dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3px 14px;margin:0}
+.wide dl{max-width:560px}header h1{margin:8px 0 8px 16px}
+dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.release{margin:8px 16px 8px auto;font-weight:600}
+.big{font-size:30px;font-weight:700;margin:0 0 6px}.good{color:#7cc7f5}.bad{color:#ff9a3d}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{text-align:left;padding:5px 12px 5px 0;border-top:1px solid #3f8fc4}
+footer{max-width:980px;margin:0 auto;padding:0 16px 24px}a{color:#7cc7f5}"""
+
+
+def page(f):
+    def e(x):
+        return html.escape(str(x))
+
+    def rows(*pairs):
+        return "<dl>" + "".join(f"<dt>{e(a)}</dt><dd{' class=bad' if bad else ''}>{e(b)}</dd>"
+                                for a, b, bad in pairs) + "</dl>"
+    c, pc, st, now = f["connection"], f["computer"], f["settings"], f["time"]
+    word, tone = {True: ("Connected", "good"), False: ("Not connected", "bad")}.get(c["connected"], ("Starting", ""))
+    warm = pc["temperature_c"]
+    n, works = f["sdrs_set_up"], f["sdrs_working"]
+    out = [f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(f['site'])} status - RINO</title>
+<style>{STYLE}</style></head><body><header><b>{e(c['deployment'] or 'RINO')}</b>
+<h1>Status of {e(f['site'])}, {e(f['name'])}</h1>
+<span class=release>{e(f['release'])}</span></header><main>
+<section><h2>Connection</h2><p class="big {tone}">{word}</p>""",
+           rows(("Server", c["server"].removeprefix("https://"), False),
+                ("Last contact", ago(c["last_contact"], now), not c["connected"]),
+                *([("Problem", c["problem"], True)] if c["problem"] else []),
+                ("Recordings waiting", c["recordings_waiting"], False),
+                *([("Recordings refused", c["recordings_refused"], True)] if c["recordings_refused"] else [])),
+           "</section><section><h2>Temperature</h2>",
+           f"<p class='big {'bad' if warm >= 80 else 'good'}'>{warm:g} °C</p><p>{warm * 1.8 + 32:.0f} °F, processor"
+           + (". Too hot: improve the cooling" if warm >= 80 else "") + "</p>" if warm is not None else
+           "<p>This computer has no temperature sensor that RINO can read.</p>",
+           rows(("Running for", ago(now - pc["up_s"], now).replace(" ago", "") if pc["up_s"] else "unknown", False),
+                ("Load", f"{pc['load']:.2f} on {pc['cores']} cores", pc["load"] > (pc["cores"] or 1)),
+                ("Memory used", f"{pc['memory_used_percent']}%", (pc["memory_used_percent"] or 0) > 90),
+                ("Disk free", f"{pc['disk_free_gb']} GB", (pc["disk_free_gb"] or 9) < 1),
+                ("Clock", {True: "synchronized", False: "NOT synchronized"}.get(pc["clock_synchronized"], "unknown"),
+                 pc["clock_synchronized"] is False)),
+           "</section><section><h2>SDRs</h2>"
+           f"<p class='big {'good' if works == n else 'bad'}'>{works} of {n} working</p>",
+           rows(("Frequencies", sum(len(s["channels"]) for s in f["sdrs"]), False),
+                ("Settings from", f"the dashboard, revision {st['revision']}" if st["from"] == "dashboard"
+                 else "receiver.conf", False),
+                ("Dashboard may change them", "yes" if st["changes_from_dashboard"] else "no", False),
+                ("Longest recording", f"{st['longest_recording_s']:g} s", False),
+                ("Before a signal", f"{st['seconds_before_signal']:g} s", False)), "</section>"]
+    for s in f["sdrs"]:
+        out += [f"<section class=wide><h2>{e(s['name'])}: {e(s['driver'])}, "
+                + ("<span class=good>works" if s["works"] else "<span class=bad>does not work") + "</span></h2>",
+                f"<p class=bad>{e(s['problem'])}</p>" if s["problem"] else "",
+                rows(("Squelch", f"{s['squelch_db']:g} dB above noise", False), ("Gain", s["gain"], False),
+                     ("Correction", f"{s['ppm']:g} ppm", False),
+                     ("Sample rate", f"{s['sample_rate']:,} per second", False),
+                     ("Noise", f"{s['noise_dbfs']} dBFS" if s["noise_dbfs"] is not None else "not measured yet", False),
+                     ("Signals with another tone", "reported" if s["report_without_tone"] else "ignored", False),
+                     *([("Samples lost", f"{s['lost_ms'] / 1000:g} s", True)] if s["lost_ms"] else [])),
+                "<table><tr><th>Frequency</th><th>Tone</th><th>Last signal</th></tr>",
+                *(f"<tr><td>{x['mhz']:.4f} MHz</td><td>{x['tone_hz']:g} Hz</td><td"
+                  + (" class=bad><b>Receiving now</b>" if x["receiving"] else f">{ago(x['last_heard'], now)}")
+                  + "</td></tr>" for x in s["channels"]), "</table></section>"]
+    out.append(f"</main><footer>{time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(now))}. "
+               "Loads itself again every 10 seconds. <a href='/status.json'>The same as JSON</a></footer>"
+               "</body></html>")
+    return "".join(out)
+
+
+# ---- the small web server ----
+
+def certificate(folder):
+    """Makes the page's own certificate, and a new one before it ends. Browsers warn about it once."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    cert, key = os.path.join(folder, "cert.pem"), os.path.join(folder, "key.pem")
+
+    def run(*args):
+        return subprocess.run(["openssl", *args], capture_output=True, text=True, timeout=60, check=False)
+    if os.path.exists(cert) and os.path.exists(key) \
+            and run("x509", "-in", cert, "-noout", "-checkend", str(60 * 86400)).returncode == 0:
+        return cert, key
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname())[:60] or "rino-client"
+    names = [f"DNS:{host}", f"DNS:{host}.local"]
+    try:
+        found = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=10, check=False).stdout
+        names += [f"IP:{ipaddress.ip_address(a)}" for a in found.split()]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    made = run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+               "-days", str(CERT_DAYS),
+               "-subj", f"/CN={host}", "-addext", "subjectAltName=" + ",".join(names),
+               "-keyout", key + ".new", "-out", cert + ".new")
+    if made.returncode:
+        raise OSError("openssl could not make the certificate: " + made.stderr.strip()[-200:])
+    os.chmod(key + ".new", 0o600)
+    os.replace(key + ".new", key)
+    os.replace(cert + ".new", cert)
+    return cert, key
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version = "RINO", ""
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path not in ("/", "/status.json"):
+            return self.answer(404, "text/plain; charset=utf-8", "There is only / and /status.json")
+        try:
+            f = self.server.facts()
+            text = page(f) if path == "/" else json.dumps(f, indent=1)
+        except Exception:
+            log.exception("the status page failed")
+            return self.answer(500, "text/plain; charset=utf-8", "This page has a problem. See the log of "
+                               "rino-receiver.")
+        self.answer(200, "text/html; charset=utf-8" if path == "/" else "application/json", text)
+
+    do_HEAD = do_GET
+
+    def answer(self, status, kind, text):
+        data = text.encode()
+        self.send_response(status)
+        for k, v in (("Content-Type", kind), ("Content-Length", len(data)), ("Cache-Control", "no-store"),
+                     ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "
+                                                 "frame-ancestors 'none'"),
+                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Cross-Origin-Resource-Policy", "same-origin")):
+            self.send_header(k, str(v))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def log_message(self, form, *args):
+        log.debug(form, *args)
+
+
+class Web(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, networks, tls, make_facts):
+        self.networks, self.tls, self.facts = networks, tls, make_facts
+        self.room = threading.Semaphore(VISITORS)
+        try:
+            self.address_family = socket.AF_INET6
+            super().__init__(("::", port), Handler)
+        except OSError:                     # a computer without IPv6
+            self.address_family = socket.AF_INET
+            super().__init__(("0.0.0.0", port), Handler)
+
+    def server_bind(self):
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)      # IPv4 as well
+        super().server_bind()
+
+    def allowed(self, address):
+        ip = ipaddress.ip_address(address.split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return any(ip in n for n in self.networks if n.version == ip.version)
+
+    def verify_request(self, request, client_address):
+        return self.allowed(client_address[0]) and self.room.acquire(blocking=False)
+
+    def process_request_thread(self, request, client_address):
+        # TLS begins here, in the visitor's own thread, so that a slow visitor holds up nobody else.
+        try:
+            request.settimeout(10)
+            with self.tls.wrap_socket(request, server_side=True) as secure:
+                self.finish_request(secure, client_address)
+        except (OSError, ValueError):       # went away, or does not speak TLS
+            pass
+        finally:
+            self.shutdown_request(request)
+            self.room.release()
+
+
+def start(cfg, runner, uplink, remote):
+    """Starts the page. If that fails, the receiver goes on without it."""
+    if not cfg.status_page:
+        return None
+    try:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(*certificate(os.path.join(cfg.rec_dir, "status")))
+        web = Web(cfg.status_port, cfg.status_allow or LOCAL, tls, lambda: facts(cfg, runner, uplink, remote))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("there is no status page: %s", e)
+        return None
+    threading.Thread(target=web.serve_forever, daemon=True, name="status").start()
+    log.info("status page for the local network: https port %d", cfg.status_port)
+    return web

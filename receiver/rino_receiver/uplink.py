@@ -1,0 +1,371 @@
+"""Talks to the central server over TLS.
+
+Live messages go out at once and are allowed to fail. The final record and the
+IQ file wait on disk (as a .pending file) until the server confirms them, so an
+internet outage or a reboot loses nothing.
+"""
+import glob
+import hashlib
+import json
+import logging
+import os
+import queue
+import random
+import shutil
+import threading
+import time
+
+import requests
+
+from . import __version__, clock
+from .remote import system
+from .status import temperature
+
+log = logging.getLogger("uplink")
+HEARTBEAT_S = 15
+FILES = (".sigmf-data", ".sigmf-meta", ".recording", ".pending", ".rejected", ".corrupt", ".orphan")
+
+
+class Uplink:
+    def __init__(self, cfg, status, remote=None):
+        self.cfg, self.status, self.remote = cfg, status, remote
+        self.beat = threading.Event()       # set when there is news for the server
+        self.dir = os.path.join(cfg.rec_dir, "recordings")
+        self.live = queue.Queue(maxsize=500)
+        self.wake, self.stopping = threading.Event(), threading.Event()
+        self.online = None
+        # 2.0.2: for the status page
+        self.last_contact, self.problem, self.deployment, self.heard = None, "", "", {}
+        self.live_dropped, self.not_before = 0, 0.0
+        self.tries, self.retry_at = {}, {}      # for reports that fail by themselves
+        try:
+            with open(os.path.join(cfg.rec_dir, "losses.log"), "rb") as fh:
+                self.losses = sum(1 for _ in fh)
+        except OSError:
+            self.losses = 0
+        self.threads = [threading.Thread(target=f, daemon=True, name=f.__name__.strip("_"))
+                        for f in (self._live, self._heartbeat, self._upload)]
+
+    def session(self):
+        s = requests.Session()
+        s.headers.update({"Authorization": "Bearer " + self.cfg.token,
+                          "X-Site-ID": self.cfg.site_id,
+                          "User-Agent": "rino/" + __version__})
+        if self.cfg.ca_file:
+            s.verify = self.cfg.ca_file
+            s.trust_env = False     # otherwise REQUESTS_CA_BUNDLE would win over ca_file
+        return s
+
+    def start(self):
+        for t in self.threads:
+            t.start()
+
+    def stop(self):
+        self.stopping.set()
+        self.beat.set()
+        self.wake.set()
+        for t in self.threads:
+            t.join(timeout=5)
+
+    def send(self, record):
+        self.heard[(record.get("sdr"), record.get("frequency"))] = {
+            "receiving": record.get("state") != "end", "last_heard": record.get("end") or time.time()}
+        try:
+            self.live.put_nowait(record)
+        except queue.Full:
+            self.live_dropped += 1
+
+    def finished(self):
+        self.wake.set()
+
+    def heartbeat(self, session):
+        r = session.post(self.cfg.url + "/api/v1/heartbeat", timeout=10, json={
+            "time": time.time(), "version": __version__, "name": self.cfg.site_name,
+            "lat": self.cfg.lat, "lon": self.cfg.lon, "sdrs": self.status(),
+            "health": self.health(), "system": system(),
+            "remote": self.remote and self.remote.report()})
+        r.raise_for_status()
+        answer = r.json()
+        self.last_contact, self.deployment = time.time(), str(answer.get("deployment") or "")[:60]
+        self.fit_limit(answer.get("max_upload_mb"))
+        return answer
+
+    def longest_mb(self):
+        """The size of the longest recording that the settings allow, in MB (1,000,000 bytes)."""
+        return max(s.iq_rate for s in self.cfg.sdrs) * 4 * (self.cfg.max_s + 0.1) / 1e6
+
+    def fit_limit(self, limit_mb):
+        """Recordings longer than the server accepts would all be refused, so they are cut in time."""
+        if limit_mb and self.longest_mb() > limit_mb:
+            seconds = int(limit_mb * 1e6 / 4 / max(s.iq_rate for s in self.cfg.sdrs)) - 1
+            log.warning("max_seconds = %g is more than the server accepts (%g MB): recording at most %d s",
+                        self.cfg.max_s, limit_mb, seconds)
+            self.cfg.max_s = max(seconds, 1)
+
+    def _set_online(self, ok, why=""):
+        self.problem = why
+        if ok != self.online:
+            self.online = ok
+            if ok:
+                log.info("connected to %s", self.cfg.url)
+                self.wake.set()
+            else:
+                log.warning("cannot reach the server: %s", why)
+
+    def _heartbeat(self):
+        s = self.session()
+        while not self.stopping.is_set():
+            wait = HEARTBEAT_S
+            try:
+                answer = self.heartbeat(s)
+                self._set_online(True)
+                # 2.0: the answer can carry new settings, and ask for the next heartbeat sooner.
+                if self.remote and isinstance(answer.get("settings"), dict):
+                    self.remote.receive(answer["settings"], self.beat.set)
+                wait = min(max(float(answer.get("again") or wait), 2), HEARTBEAT_S)
+                if any(not d["ok"] for d in self.status()):
+                    wait = min(wait, 3)
+            except requests.RequestException as e:
+                self._set_online(False, explain(e))
+            self.beat.wait(wait)
+            self.beat.clear()
+
+    def _live(self):
+        s = self.session()
+        while not self.stopping.is_set() or not self.live.empty():
+            try:
+                rec = self.live.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if self.online is False:        # nobody is watching live; the final report waits on disk
+                self.live_dropped += 1
+                continue
+            for _ in range(2):      # the second try covers a keep-alive connection gone stale
+                try:
+                    r = s.post(self.cfg.url + "/api/v1/reception", json=rec, timeout=5)
+                    if r.status_code >= 400:
+                        log.warning("server refused a message: %s %s", r.status_code, r.text[:200])
+                    break
+                except requests.RequestException:
+                    continue
+            else:
+                self.live_dropped += 1
+
+    # ---- the queue on disk ------------------------------------------------
+    #
+    #  .pending   waits for the server
+    #  .rejected  the server will never accept it as it is. Kept for rejected_keep_days
+    #  .corrupt   the queue entry itself cannot be read
+    #  no such file: the server has confirmed it. The local copy stays for local_keep_days
+    #
+    # Whatever is deleted without having reached the server is written to losses.log.
+
+    def _upload(self):
+        s, last_clean, delay = self.session(), 0, 0
+        while not self.stopping.is_set():
+            self.wake.wait(delay or 60)
+            self.wake.clear()
+            if delay and time.monotonic() < self.not_before:
+                self.stopping.wait(min(self.not_before - time.monotonic(), 5))
+                self.wake.set()
+                continue
+            wait = self.upload_all(s)
+            # Longer and longer, and never all sites at the same moment after an outage.
+            delay = min(max(delay * 2, wait, 5), 600) * random.uniform(0.7, 1.3) if wait else 0
+            self.not_before = time.monotonic() + delay
+            if time.time() - last_clean > 600:
+                last_clean = time.time()
+                self.clean()
+
+    def upload_all(self, s):
+        """Sends what waits, oldest first. Returns 0, or the seconds to wait if the server has a problem."""
+        for path in sorted(glob.glob(self.dir + "/*.pending"), key=modified):
+            base = path[:-len(".pending")]
+            if self.stopping.is_set():
+                return 0
+            if self.retry_at.get(base, 0) > time.monotonic():
+                continue
+            try:
+                with open(path) as fh:
+                    rec = json.load(fh)
+                if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or "iq_samples" not in rec:
+                    raise ValueError("not a report")
+            except FileNotFoundError:
+                continue
+            except (ValueError, UnicodeDecodeError) as e:
+                log.error("%s cannot be read and is set aside: %s", os.path.basename(path), e)
+                os.replace(path, base + ".corrupt")
+                continue
+            except OSError as e:
+                log.error("cannot read %s: %s", os.path.basename(path), e)
+                continue
+            try:
+                r, step = self._upload_one(s, base, rec)
+            except (requests.RequestException, OSError) as e:
+                log.warning("upload will be retried: %s", explain(e))
+                return 10
+            code = r.status_code
+            if code < 400:
+                log.info("uploaded %s", rec["id"])
+                os.remove(path)
+                self.retry_at.pop(base, None)
+                if self.cfg.local_keep_days <= 0:
+                    self._delete(base)
+            elif code in (400, 409, 413) or code == 404 and step != "report":
+                self._reject(base, rec, code, r.text[:300])
+            elif code in (422, 500):        # a problem with this one: the others go on
+                tries = self.tries[base] = self.tries.get(base, 0) + 1
+                log.warning("%s will be retried: %s %s", rec["id"], code, r.text[:200])
+                self.retry_at[base] = time.monotonic() + min(30 * 2 ** tries, 3600)
+            else:                           # a problem with the server or this site's token
+                log.warning("uploads wait: %s %s", code, r.text[:200])
+                after = r.headers.get("Retry-After", "")
+                return max(int(after) if after.isdigit() else 0, 30)
+        return 0
+
+    def _reject(self, base, rec, code, text):
+        log.error("the server rejected %s: %s %s. It is kept as .rejected", rec["id"], code, text)
+        with open(base + ".tmp", "w") as fh:
+            json.dump({**rec, "rejected": {"status": code, "text": text, "time": time.time()}}, fh, indent=1)
+        os.replace(base + ".tmp", base + ".rejected")
+        os.remove(base + ".pending")
+
+    def requeue(self):
+        """Gives rejected reports another chance, for example after the server was corrected."""
+        n = 0
+        for path in glob.glob(self.dir + "/*.rejected"):
+            base = path[:-len(".rejected")]
+            with open(path) as fh:
+                rec = json.load(fh)
+            rec.pop("rejected", None)
+            with open(base + ".tmp", "w") as fh:
+                json.dump(rec, fh, indent=1)
+            os.replace(base + ".tmp", base + ".pending")
+            os.remove(path)
+            n += 1
+        return n
+
+    def _upload_one(self, s, base, rec):
+        r = s.post(self.cfg.url + "/api/v1/reception", json=rec, timeout=15)
+        if r.status_code >= 400:
+            return r, "report"
+        try:
+            iq = r.json().get("iq", "wanted")       # servers before 1.8 do not say
+        except ValueError:
+            iq = "wanted"
+        if iq == "deleted" or not rec["iq_samples"] or not os.path.exists(base + ".sigmf-data"):
+            return r, "report"
+        with open(base + ".sigmf-meta", "rb") as fh:
+            meta = fh.read()
+        u = f"{self.cfg.url}/api/v1/reception/{rec['id']}"
+        if iq != "stored":
+            digest = hashlib.sha256()
+            with open(base + ".sigmf-data", "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+                fh.seek(0)
+                r = s.put(u + "/iq", data=fh, timeout=(10, 120),
+                          headers={"X-SHA256": digest.hexdigest()})
+            if r.status_code >= 400:
+                return r, "iq"
+        return s.put(u + "/meta", data=meta, timeout=15), "meta"
+
+    @staticmethod
+    def _delete(base):
+        for ext in FILES:
+            try:
+                os.remove(base + ext)
+            except OSError:
+                pass
+
+    def _lose(self, base, why):
+        """Deletes something that never reached the server, and says so in the journal of losses."""
+        self.losses += 1
+        name = os.path.basename(base)
+        log.error("LOST before its upload: %s (%s)", name, why)
+        try:
+            with open(os.path.join(self.cfg.rec_dir, "losses.log"), "a") as fh:
+                fh.write(json.dumps({"time": round(time.time()), "id": name, "why": why}) + "\n")
+        except OSError as e:
+            log.error("cannot write losses.log: %s", e)
+        self._delete(base)
+
+    def clean(self):
+        """Deletes old local copies. Over the size limit, confirmed ones go first, then rejected ones,
+        and those that still wait only when nothing else is left."""
+        items = {}
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return
+        for name in names:
+            base, ext = os.path.splitext(os.path.join(self.dir, name))
+            if ext in FILES:
+                try:
+                    st = os.stat(base + ext)
+                except OSError:
+                    continue
+                i = items.setdefault(base, {"size": 0, "time": 0, "ext": set()})
+                i["size"] += st.st_size
+                i["time"] = max(i["time"], st.st_mtime)
+                i["ext"].add(ext)
+        now, order = time.time(), []
+        for base, i in items.items():
+            if ".recording" in i["ext"]:
+                continue                    # being recorded now
+            state = 2 if ".pending" in i["ext"] else 1 if i["ext"] & {".rejected", ".corrupt", ".orphan"} else 0
+            order.append((state, i["time"], base, i["size"]))
+        total = sum(i["size"] for i in items.values())
+        for state, when, base, size in sorted(order):
+            days = {0: self.cfg.local_keep_days, 1: self.cfg.rejected_keep_days, 2: float("inf")}[state]
+            over = total > self.cfg.local_max_gb * 1e9
+            if not over and now - when <= days * 86400:
+                continue
+            if state == 0:
+                self._delete(base)
+            else:
+                self._lose(base, "local_max_gb was reached" if over else "kept for rejected_keep_days")
+            total -= size
+
+    def health(self):
+        """What the server shows administrators about this site."""
+        n, oldest, size = {".pending": 0, ".rejected": 0, ".corrupt": 0, ".orphan": 0}, None, 0
+        try:
+            with os.scandir(self.dir) as entries:
+                for e in entries:
+                    ext = os.path.splitext(e.name)[1]
+                    try:
+                        st = e.stat()
+                    except OSError:
+                        continue
+                    size += st.st_size
+                    if ext in n:
+                        n[ext] += 1
+                    if ext == ".pending":
+                        oldest = min(oldest or st.st_mtime, st.st_mtime)
+            free = shutil.disk_usage(self.dir).free
+        except OSError:
+            free = None
+        synced, error_ms = clock.state()
+        return {"queue_pending": n[".pending"], "queue_rejected": n[".rejected"], "queue_corrupt": n[".corrupt"],
+                "orphans": n[".orphan"], "queue_oldest_s": round(max(time.time() - oldest, 0)) if oldest else 0,
+                "queue_bytes": size, "lost_recordings": self.losses, "live_dropped": self.live_dropped,
+                "clock_synced": synced, "clock_error_ms": error_ms, "disk_free": free,
+                "temperature_c": temperature()}
+
+
+def modified(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
+def explain(e):
+    text = str(e)
+    if "CERTIFICATE_VERIFY_FAILED" in text:
+        return "the server's TLS certificate is not trusted (see ca_file in receiver.conf)"
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    if code == 401:
+        return "the server does not accept this site id and token"
+    return text

@@ -1,0 +1,9 @@
+# Linux line ends everywhere, also when somebody works on Windows: the installers would fail otherwise.
+* text=auto eol=lf
+# Parts of others stay exactly as they were published.
+server/rino_server/static/leaflet/** -text
+server/rino_server/static/qrcode/** -text
+server/rino_server/build.py export-subst
+receiver/rino_receiver/build.py export-subst
+*.png binary
+*.woff2 binary

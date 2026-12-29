@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RINO - Repeater Input Network Observatory</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login">
+<main class="card wide" id="card">
+  <h1><span id="mark">RINO</span></h1>
+  <p class="sub" id="title">Repeater Input Network Observatory</p>
+
+  <section id="about">
+    <h2>About this page</h2>
+    <div id="abouttext">
+      <p>RINO is a private monitoring network for amateur radio repeaters. Receivers at several places listen to the frequencies on which repeaters receive, and report here which of them heard a signal.</p>
+      <p>Its volunteers use it to find interference and faults, so that the repeaters stay usable for everyone.</p>
+      <p>The map, the reports and the recordings are for authorized users only. To get access, ask the administrator of this system.</p>
+    </div>
+  </section>
+
+  <div>
+  <form id="login" hidden>
+    <h2>Log in</h2>
+    <label for="user">User name</label>
+    <input id="user" name="user" autocomplete="username" autocapitalize="none" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <p class="result" role="alert"></p>
+    <button>Log in</button>
+    <a href="/forgot" id="forgotlink" hidden>Forgot your password?</a>
+    <button type="button" class="plain" id="useshared">I have a shared password without a user name</button>
+    <p class="hint">Logins are recorded with time and network address.</p>
+  </form>
+
+  <form id="shared" hidden>
+    <h2>Shared password</h2>
+    <label for="sp">Password (read only access)</label>
+    <input id="sp" name="password" type="password" autocomplete="off" autocapitalize="none" required>
+    <p class="result" role="alert"></p>
+    <button>Log in</button>
+    <a href="/">Log in with a user name</a>
+    <p class="hint">Logins are recorded with time and network address.</p>
+  </form>
+
+  <form id="mfa" hidden>
+    <label for="code">Code from your authenticator app</label>
+    <input id="code" name="code" autocomplete="one-time-code" inputmode="text" autocapitalize="none" required>
+    <p class="hint">Lost your phone? Enter one of your recovery codes instead.</p>
+    <p class="result" role="alert"></p>
+    <button>Continue</button>
+    <a href="/">Start again</a>
+  </form>
+
+  <form id="forgot" hidden>
+    <label for="who">User name or email address</label>
+    <input id="who" name="who" autocomplete="username" autocapitalize="none" required>
+    <p class="result" role="alert"></p>
+    <button>Send me a link</button>
+    <a href="/">Back to log in</a>
+  </form>
+
+  <form id="reset" hidden>
+    <label for="new1">New password (at least 10 characters)</label>
+    <input id="new1" name="new1" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="new2">Repeat it</label>
+    <input id="new2" name="new2" type="password" autocomplete="new-password" required>
+    <p class="result" role="alert"></p>
+    <button>Save new password</button>
+    <a href="/">Go to log in</a>
+  </form>
+  </div>
+</main>
+<script src="/static/common.js"></script>
+<script src="/static/login.js"></script>
+</body>
+</html>

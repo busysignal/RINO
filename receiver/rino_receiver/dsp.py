@@ -1,0 +1,115 @@
+"""Signal processing: channel filter, FM discriminator and CTCSS measurement."""
+import numpy as np
+
+
+def lowpass(cutoff_hz, transition_hz, rate):
+    """Windowed-sinc low-pass FIR with unity gain at DC."""
+    n = int(np.ceil(3.3 * rate / transition_hz)) | 1
+    t = np.arange(n) - (n - 1) / 2
+    h = np.sinc(2 * cutoff_hz / rate * t) * np.hamming(n)
+    return (h / h.sum()).astype(np.float32)
+
+
+class Decimator:
+    """Streaming FIR filter and decimator. Block lengths must be a multiple of `decim`."""
+
+    def __init__(self, taps, decim, dtype):
+        self.taps, self.decim, self.dtype = taps, decim, dtype
+        self.hist = np.zeros(len(taps) - 1, dtype)
+
+    def process(self, x):
+        buf = np.concatenate((self.hist, x.astype(self.dtype, copy=False)))
+        self.hist = buf[len(buf) - (len(self.taps) - 1):]
+        win = np.lib.stride_tricks.sliding_window_view(buf, len(self.taps))[::self.decim]
+        return win @ self.taps
+
+
+class Channel:
+    """Shifts one frequency to 0 Hz, filters it, and FM-demodulates it."""
+
+    HALF_WIDTH = 8000.0
+
+    def __init__(self, rate, iq_rate, offset_hz, block_len):
+        self.rate, self.offset = rate, float(offset_hz)
+        n = np.arange(block_len)
+        self.osc = np.exp(-2j * np.pi * self.offset / rate * n).astype(np.complex64)
+        self.step = np.exp(-2j * np.pi * self.offset / rate * block_len)
+        self.phase = 1.0 + 0j
+        taps = lowpass(self.HALF_WIDTH + 1000, 5000, rate)
+        self.noise_bw = float(rate * np.sum(taps.astype(np.float64) ** 2))
+        self.fir = Decimator(taps, rate // iq_rate, np.complex64)
+        self.iq_rate = iq_rate
+        self.last = np.complex64(0)
+
+    def process(self, x):
+        """Returns (channel IQ, instantaneous frequency in Hz, mean power)."""
+        y = self.fir.process(x * self.osc * np.complex64(self.phase))
+        self.phase *= self.step
+        self.phase /= abs(self.phase)
+        prev = np.concatenate(([self.last], y[:-1]))
+        self.last = y[-1]
+        fm = np.angle(y * np.conj(prev)) * (self.iq_rate / (2 * np.pi))
+        return y.astype(np.complex64), fm.astype(np.float32), float(np.mean(np.abs(y) ** 2))
+
+
+def noise_density(x, rate, nfft=1024):
+    """Median power per Hz over the middle 80% of the band.
+
+    Using the median means a few busy channels do not move the estimate, so the
+    squelch adapts to the noise at each site without any calibration.
+    """
+    segs = min(len(x) // nfft, 12)
+    w = np.hanning(nfft).astype(np.float32)
+    s = np.fft.fft(x[:segs * nfft].reshape(segs, nfft) * w, axis=1)
+    psd = np.fft.fftshift(np.mean(np.abs(s) ** 2, axis=0)) / (rate * np.sum(w ** 2))
+    edge, mid = nfft // 10, nfft // 2
+    keep = np.r_[psd[edge:mid - 3], psd[mid + 4:nfft - edge]]   # skip the DC spike
+    return float(np.median(keep)) + 1e-20
+
+
+class ToneMeter:
+    """Measures the sub-audible tone in FM audio.
+
+    It measures the actual frequency rather than only testing for one tone, so
+    neighbours such as 159.8 and 165.5 Hz are told apart from 162.2 Hz.
+    """
+
+    WINDOW_S = 0.5
+    NFFT = 16384
+
+    def __init__(self, iq_rate):
+        decim = iq_rate // 1200
+        self.fs = iq_rate / decim
+        self.fir = Decimator(lowpass(400, 600, iq_rate), decim, np.float32)
+        self.n = int(self.WINDOW_S * self.fs)
+        self.win = np.hanning(self.n)
+        self.freqs = np.fft.rfftfreq(self.NFFT, 1 / self.fs)
+        self.band = np.flatnonzero((self.freqs >= 60) & (self.freqs <= 260))
+        self.reset()
+
+    def reset(self):
+        self.buf = np.zeros(0, np.float32)
+        self.pending = np.zeros(0, np.float32)
+
+    def process(self, fm):
+        fm = np.concatenate((self.pending, fm))
+        use = len(fm) - len(fm) % self.fir.decim
+        self.pending = fm[use:]
+        if use:
+            self.buf = np.concatenate((self.buf, self.fir.process(fm[:use])))[-self.n:]
+
+    def measure(self):
+        """Returns (tone Hz, deviation Hz, purity 0..1), or None until the window is full."""
+        if len(self.buf) < self.n:
+            return None
+        x = (self.buf - self.buf.mean()) * self.win
+        mag = np.abs(np.fft.rfft(x, self.NFFT))
+        power = mag ** 2
+        k = self.band[np.argmax(power[self.band])]
+        a, b, c = mag[k - 1], mag[k], mag[k + 1]
+        denom = a - 2 * b + c
+        shift = 0.5 * (a - c) / denom if denom else 0.0
+        hz = (k + shift) * self.fs / self.NFFT
+        near = self.band[np.abs(self.freqs[self.band] - hz) <= 2 / self.WINDOW_S]
+        purity = float(power[near].sum() / (power[self.band].sum() + 1e-20))
+        return float(hz), float(2 * b / self.win.sum()), purity

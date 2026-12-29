@@ -1,0 +1,553 @@
+"""2.1: sets up a client by asking. Run by install.sh as root, before anything is installed, so it uses only what
+Python brings itself. It finds the SDRs, asks what each shall listen to, makes the token, and writes receiver.conf.
+
+    python3 -m rino_receiver.wizard ready CONF          is this settings file complete?
+    python3 -m rino_receiver.wizard ask ...             asks, and writes a new settings file
+    python3 -m rino_receiver.wizard join CONF           asks the server to accept this client, and waits
+    python3 -m rino_receiver.wizard list                shows the SDRs that are connected
+"""
+import argparse
+import base64
+import configparser
+import glob
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from . import __version__
+from .config import MAX_SDRS, ConfigError, coordinate, load
+
+# USB numbers of RTL2832U receivers, as in the rtl-sdr library.
+RTL = {"0bda": "2832 2838", "0413": "6680 6f0f", "0458": "707f", "0ccd": "00a9 00b3 00b4 00b5 00b7 00b8 00b9 00c0 "
+       "00c6 00d3 00d7 00e0", "1554": "5020", "15f4": "0131 0133", "185b": "0620 0650 0680", "1b80": "d393 d394 d395 "
+       "d397 d398 d39d d3a4 d3a8 d3af d3b0", "1d19": "1101 1102 1103 1104", "1f4d": "a803 b803 c803 d286 d803"}
+HACKRF = {("1d50", "6089"), ("1d50", "604b"), ("1d50", "cc15")}
+OTHERS = {("1d50", "60a1"): "Airspy", ("03eb", "800c"): "Airspy HF+", ("0403", "601f"): "LimeSDR",
+          ("1d50", "6108"): "LimeSDR", ("0456", "b673"): "PlutoSDR"}
+FIRST = ("441.625", "144.610")          # what the first two SDRs listen to, unless something else is entered
+TONE = "162.2"
+FQDN = r"([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]"
+
+
+class Stop(Exception):
+    """Ends the installation with a reason."""
+
+
+# ---- finding SDRs ----
+
+def detect(root="/sys"):
+    """The SDRs on USB: [{kind, driver, serial, name, port}]. Read from the kernel, so no driver is needed."""
+    found = []
+    for path in sorted(glob.glob(root + "/bus/usb/devices/*")):
+        def word(name, path=path):
+            try:
+                with open(os.path.join(path, name), errors="replace") as fh:
+                    return fh.read().strip()
+            except OSError:
+                return ""
+        usb = (word("idVendor").lower(), word("idProduct").lower())
+        if usb[1] and usb[1] in RTL.get(usb[0], "").split():
+            kind, driver = "RTL-SDR", "rtlsdr"
+        elif usb in HACKRF:
+            kind, driver = "HackRF", "hackrf"
+        elif usb in OTHERS or usb[0] == "1df7":
+            kind, driver = OTHERS.get(usb, "SDRplay"), None      # needs SoapySDR and settings by hand
+        else:
+            continue
+        name = " ".join(dict.fromkeys(f"{word('manufacturer')} {word('product')}".split()))
+        found.append({"kind": kind, "driver": driver, "serial": word("serial"), "name": name,
+                      "port": os.path.basename(path)})
+    return found
+
+
+def describe(s):
+    return f"{s['kind']}" + (f" ({s['name']})" if s["name"] else "") + \
+        f", serial {s['serial'] or 'none'}, USB port {s['port']}"
+
+
+def twins(sdrs):
+    """RTL-SDRs that cannot be told apart, because they share a serial number or have none."""
+    rtl = [s for s in sdrs if s["driver"] == "rtlsdr"]
+    same = [s for s in rtl if sum(t["serial"] == s["serial"] for t in rtl) > 1]
+    return same or [s for s in rtl if not s["serial"] and len(rtl) > 1]
+
+
+# ---- asking ----
+
+def ask(question, default="", check=None):
+    """Asks until the answer passes check, which returns the value to use or raises ValueError."""
+    while True:
+        try:
+            answer = input(f"{question}{f' [{default}]' if default else ''}: ").strip() or default
+        except EOFError:
+            raise Stop("nobody can answer here") from None
+        try:
+            return check(answer) if check else answer
+        except (ValueError, ConfigError) as e:
+            print(f"  {e}")
+
+
+def yes(question, default=True):
+    def check(a):
+        if a.lower() in ("y", "yes", "n", "no"):
+            return a.lower().startswith("y")
+        raise ValueError("Please answer y or n.")
+    return ask(f"{question} [{'Y/n' if default else 'y/N'}]", "", lambda a: check(a or ("y" if default else "n")))
+
+
+def site_id(a):
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,31}", a.upper()):
+        raise ValueError("2 to 32 letters, digits and dashes, please, such as NORTH-01.")
+    return a.upper()
+
+
+def plain(a):
+    if not a or len(a) > 80 or re.search(r"[#\r\n]", a):
+        raise ValueError("1 to 80 characters without #, please.")
+    return a
+
+
+def place(letters, limit, what):
+    def check(a):
+        coordinate(a, what, limit, letters)
+        return a
+    return check
+
+
+def frequencies(a):
+    values = [v for v in a.replace(",", " ").split()]
+    if not values or any(not re.fullmatch(r"\d{1,4}(\.\d{1,6})?", v) or not 1 <= float(v) <= 6000 for v in values):
+        raise ValueError("Frequencies are in MHz, such as 441.625, or several with commas.")
+    return ", ".join(values)
+
+
+def tones(a):
+    values = [v for v in a.replace(",", " ").split()]
+    if not values or any(not re.fullmatch(r"\d{2,3}(\.\d)?", v) or not 60 <= float(v) <= 260 for v in values):
+        raise ValueError("A tone is in Hz, from 60 to 260, such as 162.2.")
+    return ", ".join(values)
+
+
+def token_text(a):
+    if a and not re.fullmatch(r"[A-Za-z0-9_-]{30,100}", a):
+        raise ValueError("That is not a token. Copy it again, or press Enter to have one made here.")
+    return a
+
+
+# ---- dongles that share a serial number ----
+
+def give_serials(sdrs, root):
+    """Writes different serial numbers into RTL-SDR dongles, one at a time, so that nothing can be mixed up."""
+    same = twins(sdrs)
+    print(f"\n{len(same)} RTL-SDR dongles have the same serial number ({same[0]['serial'] or 'none'}), so RINO cannot\n"
+          "tell them apart. RINO can write a new number into the memory of each dongle. That is harmless and stays.")
+    if not yes("Do that now?"):
+        raise Stop("give each dongle its own serial number first: README.md, section 4.2. Then run the installer again")
+    if not shutil.which("rtl_eeprom"):
+        print("== Installing Ubuntu's package rtl-sdr, which can write serial numbers")
+        subprocess.run(["apt-get", "install", "-y", "-q", "rtl-sdr"], check=True, stdin=subprocess.DEVNULL)
+    subprocess.run(["modprobe", "-r", "dvb_usb_rtl28xxu"], capture_output=True, check=False)
+    rtl = [s for s in sdrs if s["driver"] == "rtlsdr"]
+    for i in range(1, len(rtl) + 1):
+        while True:
+            input(f"\nDongle {i} of {len(rtl)}: unplug all RTL-SDR dongles but this one, wait 2 seconds, "
+                  "and press Enter. ")
+            now = [s for s in detect(root) if s["driver"] == "rtlsdr"]
+            if len(now) == 1:
+                break
+            print(f"  I see {len(now)} RTL-SDR dongles now, not 1.")
+        serial = ask("  Its new serial number. Write it on the dongle, too", f"RINO{i:04d}", serial_text)
+        r = subprocess.run(["rtl_eeprom", "-d", "0", "-s", serial], input="y\n", capture_output=True, text=True,
+                           timeout=60, check=False)
+        if r.returncode and "written" not in (r.stdout + r.stderr).lower():
+            reason = (r.stderr.strip().splitlines() or ["no reason given"])[-1]
+            raise Stop("the serial number could not be written: " + reason)
+        print("  Written.")
+    while True:
+        input("\nNow unplug the last one too, then plug in all of them, wait 5 seconds, and press Enter. ")
+        now = detect(root)
+        if len([s for s in now if s["driver"] == "rtlsdr"]) == len(rtl) and not twins(now):
+            return now
+        print("  I see:", *[f"\n    {describe(s)}" for s in now] or ["nothing"])
+        if not yes("  That is not right yet. Look again?"):
+            raise Stop("the dongles still cannot be told apart")
+
+
+def serial_text(a):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", a):
+        raise ValueError("1 to 30 letters, digits, dashes, please.")
+    return a
+
+
+# ---- choosing SDRs ----
+
+def missing(sdrs, old):
+    """Serial numbers in the settings file that are not connected, although other SDRs are."""
+    here = {(s["driver"], s["serial"]) for s in sdrs}
+    gone = [(d, serial) for d, serial in old if serial and d in ("rtlsdr", "hackrf") and (d, serial) not in here
+            and not any(h[0] == d and h[1].startswith(serial) for h in here)]
+    return gone if [s for s in sdrs if s["driver"] and (s["driver"], s["serial"]) not in old] else []
+
+
+def usual(sdrs, old):
+    """What to propose for each SDR: what it did before, or by its serial number, or the first free band. A new SDR
+    is offered what one that is no longer connected did."""
+    free = [(old[k]["frequency"], old[k]["ctcss"]) for k in missing(sdrs, old)]
+    free, out = free + [(f, TONE) for f in FIRST if f not in [x[0] for x in free]], {}
+    for s in sdrs:
+        o = old.get((s["driver"], s["serial"]))
+        name = s["serial"].upper()
+        band = FIRST[0] if name.startswith("70CM") else FIRST[1] if name.startswith("2M") else None
+        out[s["port"]] = (o["frequency"], o["ctcss"]) if o else (band, TONE) if (band, TONE) in free else (None, TONE)
+        free = [x for x in free if x[0] != out[s["port"]][0]]
+    for port, (f, t) in out.items():
+        if f is None:
+            out[port] = free.pop(0) if free else ("", t)
+    return out
+
+
+def choose(sdrs, old, auto):
+    """Which SDRs are used, and for what. Returns [{driver, device, frequency, ctcss, ...}], at most three."""
+    ready, by_hand = [s for s in sdrs if s["driver"]], [s for s in sdrs if not s["driver"]]
+    print(f"\nSDRs found: {len(sdrs) or 'none'}")
+    for i, s in enumerate(ready, 1):
+        print(f"  {i}. {describe(s)}")
+    for s in by_hand:
+        print(f"  -  {describe(s)}: works through SoapySDR, and must be set up by hand (README.md, section 1)")
+    known, out = usual(ready, old), []
+    if ready and not auto:
+        print("\nWhich ones shall RINO use? Not sure which is which? Answer ? and I will find out.")
+    for i, s in enumerate(ready, 1):
+        f, t = known[s["port"]]
+        if len(out) == MAX_SDRS:
+            print(f"  RINO uses at most {MAX_SDRS} SDRs, so number {i} is left out.")
+            continue
+        if auto:
+            if not f:
+                print(f"  Number {i} is left out: there is no frequency for it.")
+                continue
+        else:
+            while True:
+                a = ask(f"\n{i}. {s['kind']}, serial {s['serial'] or 'none'}. Use it? "
+                        f"[{'Y/n/?' if f else 'y/N/?'}]").lower()
+                if a != "?":
+                    break
+                which()
+            if not (a.startswith("y") or (not a and f)):
+                continue
+            f = ask("   Frequency in MHz: the repeater's INPUT. Several with commas", f, frequencies)
+            t = ask("   CTCSS tone in Hz", t, tones)
+        out.append({"driver": s["driver"], "device": s["serial"], "frequency": f, "ctcss": t, "kind": s["kind"],
+                    "port": s["port"], **{k: v for k, v in old.get((s["driver"], s["serial"]), {}).items()
+                                          if k in ("ppm", "gain", "squelch_db", "lna_gain", "vga_gain", "amp",
+                                                   "sample_rate", "iq_rate")}})
+    return out
+
+
+def which(root="/sys"):
+    before = {s["port"]: s for s in detect(root)}
+    input("  Unplug ONE dongle, wait 2 seconds, and press Enter. ")
+    gone = [s for p, s in before.items() if p not in {x["port"] for x in detect(root)}]
+    print("  You unplugged: " + (", ".join(describe(s) for s in gone) or "none that I know"))
+    input("  Plug it in again at the same place, wait 2 seconds, and press Enter. ")
+
+
+# ---- the settings file ----
+
+def put(text, section, values):
+    """Sets keys in one section, and leaves all comments as they are. A key that is missing goes to the top."""
+    head = re.search(rf"^\[{section}\][^\n]*\n", text, re.M)
+    if not head:
+        text = text.rstrip("\n") + f"\n\n\n[{section}]\n"
+        head = re.search(rf"^\[{section}\][^\n]*\n", text, re.M)
+    end = re.compile(r"^\[", re.M).search(text, head.end())
+    body, rest = text[head.end():end.start() if end else len(text)], text[end.start():] if end else ""
+    new = ""
+    for k, v in values.items():
+        line = f"{k} = {v}".rstrip()
+        body, n = re.subn(rf"^{k} *=.*$", lambda _, line=line: line, body, count=1, flags=re.M)
+        new += "" if n else line + "\n"
+    return text[:head.end()] + new + body + rest
+
+
+def old_sdrs(path):
+    """What each SDR did in the present settings file, by driver and serial number."""
+    cp = configparser.ConfigParser(inline_comment_prefixes=("#",), interpolation=None)
+    try:
+        cp.read(path, encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return {}
+    out = {}
+    for s in cp.sections():
+        if re.fullmatch(r"sdr\d+", s) and cp[s].get("frequency") and cp[s].get("driver") \
+                and cp[s].get("enabled", "yes").strip().lower() not in ("no", "off", "false", "0"):
+            driver = {"nooelec": "rtlsdr", "rtl-sdr": "rtlsdr"}.get(cp[s]["driver"].lower(), cp[s]["driver"].lower())
+            out[(driver, cp[s].get("device", "").strip())] = {"ctcss": TONE, **dict(cp[s])}
+    return out
+
+
+def write(text, a, sdrs):
+    text = put(text, "site", {"id": a["id"], "name": a["name"], "latitude": a["lat"], "longitude": a["lon"]})
+    text = put(text, "server", {"url": a["url"], "ca_file": a["ca"], "token": a["token"]})
+    for i, s in enumerate(sdrs, 1):
+        keys = {"enabled": "yes", **{k: s[k] for k in ("driver", "device", "frequency", "ctcss")},
+                "ppm": s.get("ppm", "0"), "squelch_db": s.get("squelch_db", "8"),
+                "sample_rate": s.get("sample_rate", "auto"),
+                "iq_rate": s.get("iq_rate", "24000")}
+        if s["driver"] == "hackrf":
+            keys.update(lna_gain=s.get("lna_gain", "24"), vga_gain=s.get("vga_gain", "30"), amp=s.get("amp", "no"))
+        elif s["driver"] == "rtlsdr":
+            keys["gain"] = s.get("gain", "32.8")
+        text = put(text, f"sdr{i}", keys)
+    for name in re.findall(r"^\[(sdr\d+)\]", text, re.M):
+        if int(name[3:]) > len(sdrs):
+            text = put(text, name, {"enabled": "no"})
+    return text
+
+
+# ---- joining the server ----
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def code(site, hashed):
+    """The same as in the server's enroll.py."""
+    text = base64.b32encode(hashlib.sha256(f"rino join {site} {hashed}".encode()).digest()[:5]).decode()
+    return f"{text[:4]}-{text[4:]}"
+
+
+def call(url, ca, path, body=None, headers=None):
+    """Returns (status, answer). A server that cannot be reached raises OSError."""
+    trust = ssl.create_default_context(cafile=ca or None)
+    hands = [urllib.request.HTTPSHandler(context=trust)] + ([urllib.request.ProxyHandler({})] if ca else [])
+    r = urllib.request.Request(url + path, data=body and json.dumps(body).encode(),
+                               headers={"Content-Type": "application/json", "User-Agent": "rino/" + __version__,
+                                        **(headers or {})})
+    try:
+        with urllib.request.build_opener(*hands).open(r, timeout=15) as answer:
+            return answer.status, json.loads(answer.read(100000) or b"{}")
+    except urllib.error.HTTPError as e:
+        text = e.read(2000).decode(errors="replace")
+        try:
+            text = json.loads(text)["error"]
+        except (ValueError, KeyError, TypeError):
+            pass
+        return e.code, {"error": text}
+
+
+def join(path, wait_s):
+    """Asks the server to accept this client, unless its token works already. 0 = accepted, 3 = still waiting."""
+    cfg = load(path)
+    mine = {"X-Site-ID": cfg.site_id, "Authorization": "Bearer " + cfg.token}
+    try:
+        if call(cfg.url, cfg.ca_file, "/api/v1/hello", headers=mine)[0] == 200:
+            print(f"The server accepts {cfg.site_id}.")
+            return 0
+        sdrs = [f"{s.driver} {s.device}: {', '.join(f'{f / 1e6:g}' for f, _ in s.channels)} MHz"[:120]
+                for s in cfg.sdrs]
+        status, answer = call(cfg.url, cfg.ca_file, "/api/v1/enroll", {
+            "site": cfg.site_id, "name": cfg.site_name, "lat": cfg.lat, "lon": cfg.lon, "version": __version__,
+            "token_sha256": token_hash(cfg.token), "sdrs": sdrs})
+    except OSError as e:
+        raise Stop(f"the server {cfg.url} cannot be reached: {getattr(e, 'reason', e)}") from None
+    if status != 202:
+        raise Stop(f"the server did not take the request: {answer.get('error', status)}"
+                   + (". It runs a version before 2.1: update it first" if status in (401, 404) else ""))
+    print(f"\n   {cfg.site_id} has asked to join. Its code is\n\n"
+          f"          {code(cfg.site_id, token_hash(cfg.token))}\n\n"
+          f"   A Super Admin now opens {cfg.url}/admin, compares the code, and clicks Accept.\n")
+    if wait_s:
+        print("   Waiting. You can also press Ctrl+C: the client connects by itself once it is accepted.", flush=True)
+    until = time.monotonic() + wait_s
+    try:
+        while time.monotonic() < until:
+            time.sleep(3)
+            try:
+                if call(cfg.url, cfg.ca_file, "/api/v1/hello", headers=mine)[0] == 200:
+                    print("   Accepted.")
+                    return 0
+            except OSError:
+                pass
+    except KeyboardInterrupt:
+        print()
+    return 3
+
+
+# ---- the whole conversation ----
+
+def converse(a):
+    auto = a.auto
+    with open(a.conf if os.path.exists(a.conf) else a.example, encoding="utf-8") as fh:
+        text = fh.read()
+    old = old_sdrs(a.conf) if os.path.exists(a.conf) else {}
+    cp = configparser.ConfigParser(inline_comment_prefixes=("#",), interpolation=None)
+    try:
+        cp.read_string(text)
+    except configparser.Error as e:
+        raise Stop(f"{a.conf} cannot be read: {e}") from None
+
+    def present(section, key, *examples):
+        value = cp.get(section, key, fallback="").strip()
+        return "" if value in examples else value
+    host = re.sub(r"[^A-Z0-9-]", "", socket.gethostname().split(".")[0].upper()).strip("-")[:32]
+    default = {"id": a.id or present("site", "id", "SITE-01") or (host if len(host) > 1 else "SITE-01"),
+               "name": a.name or present("site", "name", "Example Hilltop"),
+               "lat": present("site", "latitude", "0.0", "0"), "lon": present("site", "longitude", "0.0", "0"),
+               "token": a.token or ""}
+    if a.position:
+        parts = a.position.split(",")
+        if len(parts) != 2:
+            raise Stop("--position needs latitude and longitude with a comma, such as 40.949,-73.094")
+        default["lat"], default["lon"] = (p.strip() for p in parts)
+    out = {"url": a.url or present("server", "url", "https://rino.example.org"),
+           "ca": a.ca if a.url else present("server", "ca_file")}
+    if not out["url"]:
+        raise Stop("the server's address is missing")
+    lat, lon = place("NS", 90, "latitude"), place("EW", 180, "longitude")
+    if auto:
+        try:
+            out.update(id=site_id(default["id"]), name=plain(default["name"] or default["id"]),
+                       lat=lat(default["lat"] or "-"), lon=lon(default["lon"] or "-"),
+                       token=token_text(default["token"]))
+        except (ValueError, ConfigError) as e:
+            raise Stop(f"{e} (--id, --name, --position, --token)") from None
+    else:
+        print("\nThis site")
+        out["id"] = ask("Site ID, short and unique: letters, digits, dashes", default["id"], site_id)
+        out["name"] = ask("Name on the map", default["name"] or out["id"], plain)
+        print("Position of the ANTENNA, such as 40.94900 or 40 56.940 N. Without a letter, west and south are\n"
+              "negative.")
+        out["lat"] = ask("Latitude", default["lat"], lat)
+        out["lon"] = ask("Longitude", default["lon"], lon)
+    while True:
+        found = detect(a.sys)
+        if auto or [s for s in found if s["driver"]]:
+            break
+        print("\nNo RTL-SDR or HackRF is connected to this computer."
+              + "".join(f"\n  Found: {describe(s)}" for s in found))
+        pick = ask("Plug one in and press Enter to look again, or type  sim  for pretend radios, or  skip")
+        if pick.lower() in ("sim", "skip"):
+            found = pick.lower()
+            break
+    if found == "sim" or (auto and a.sim):
+        sdrs = [{"driver": "sim", "device": "", "frequency": f, "ctcss": TONE, "kind": "Pretend radio"} for f in FIRST]
+    elif found == "skip":
+        sdrs = []
+    else:
+        if twins([s for s in found if s["driver"]]):
+            if auto:
+                raise Stop("two dongles have the same serial number. Without --yes the installer can change that")
+            found = give_serials(found, a.sys)
+        while True:
+            sdrs = choose(found, old, auto)
+            if sdrs or auto or yes("No SDR was chosen. Go on without? The client cannot start then", False):
+                break
+    if not sdrs and auto:
+        raise Stop("no SDR was found. Connect one, or add --sim for pretend radios")
+    # The same site at the same server: its token goes on working, so nobody has to accept it again.
+    present_token = present("server", "token", "PASTE-TOKEN-HERE")
+    keep = bool(present_token) and not a.token and out["id"] == present("site", "id").upper() \
+        and out["url"] == present("server", "url").rstrip("/")
+    if keep and (auto or yes("\nKeep the present token? If not, a new one is made, and a Super Admin must accept it")):
+        out["token"] = present_token
+    elif not auto and not out.get("token"):
+        print("\nThe token is this client's password at the server. Press Enter: it is made here, and a Super Admin\n"
+              "accepts this client on the website. Or paste a token that was made on the Admin page.")
+        out["token"] = ask("Token", "", token_text)
+    made = not out["token"]
+    out["token"] = out["token"] or secrets.token_urlsafe(32)
+    new = write(text, out, sdrs)
+    with open(a.out, "w", encoding="utf-8") as fh:
+        os.fchmod(fh.fileno(), 0o600)
+        fh.write(new)
+    if sdrs:
+        try:
+            made_of = load(a.out)
+        except ConfigError as e:
+            raise Stop(f"these settings do not fit together: {e}") from None
+        for s, r in zip(sdrs, made_of.sdrs):        # 2.1.1: every serial number must arrive as it is
+            if s["device"] and not (r.device and s["device"].startswith(r.device)):
+                raise Stop(f"the serial number {s['device']!r} cannot be written into a settings file. Give this SDR "
+                           "another one: README.md, section 4.2")
+    summary = [f"Site:      {out['id']}, {out['name']}, at {out['lat']}, {out['lon']}",
+               f"Server:    {out['url']}",
+               "Token:     " + ("made here. A Super Admin must accept this client" if made else
+                              "the present one" if out["token"] == present_token else "as entered")]
+    summary += [f"{f'sdr{i}:':<10} {s['kind']}, serial {s['device'] or 'none'}: {s['frequency']} MHz, "
+                f"tone {s['ctcss']} Hz" for i, s in enumerate(sdrs, 1)] \
+        or ["SDRs:      none. The client cannot start yet"]
+    print("\nThese settings will be written to /etc/rino/receiver.conf:")
+    print("\n".join("  " + s for s in summary))
+    if a.notes:             # for the installation log: never the token
+        with open(a.notes, "w", encoding="utf-8") as fh:
+            seen = [] if isinstance(found, str) else [f"found:     {describe(s)}" for s in found]
+            fh.write("\n".join([*seen, *summary]) + "\n")
+    return 0 if sdrs else 4
+
+
+def ready(path):
+    try:
+        cfg = load(path)
+    except (ConfigError, OSError):
+        return 1
+    return 1 if cfg.token.startswith("PASTE") or cfg.url == "https://rino.example.org" else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="wizard")
+    sub = ap.add_subparsers(dest="what", required=True)
+    sub.add_parser("ready").add_argument("conf")
+    p = sub.add_parser("match")
+    p.add_argument("conf")
+    p.add_argument("--sys", default="/sys")
+    p = sub.add_parser("join")
+    p.add_argument("conf")
+    p.add_argument("--wait", type=float, default=900)
+    sub.add_parser("list").add_argument("--sys", default="/sys")
+    p = sub.add_parser("ask")
+    for name in ("conf", "example", "out"):
+        p.add_argument("--" + name, required=True)
+    for name in ("url", "ca", "id", "name", "position", "token", "notes"):
+        p.add_argument("--" + name, default="")
+    p.add_argument("--sys", default="/sys")
+    p.add_argument("--auto", action="store_true")
+    p.add_argument("--sim", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        if a.what == "ready":
+            return ready(a.conf)
+        if a.what == "match":
+            found, old = detect(a.sys), old_sdrs(a.conf)
+            if not (gone := missing(found, old)):
+                return 0
+            print("receiver.conf names SDRs that are not connected: " + ", ".join(serial for _, serial in gone)
+                  + "\nConnected are:" + "".join(f"\n  {describe(s)}" for s in found))
+            return 5
+        if a.what == "join":
+            return join(a.conf, a.wait)
+        if a.what == "list":
+            found = detect(a.sys)
+            print("\n".join(describe(s) for s in found) or "No SDR is connected.")
+            return 0
+        return converse(a)
+    except (Stop, ConfigError) as e:
+        print(f"\nSTOPPED: {e}.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nNothing was changed.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

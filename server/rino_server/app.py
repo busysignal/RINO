@@ -1,0 +1,611 @@
+"""The web server: receiver API, website, and live updates."""
+import asyncio
+import contextlib
+import contextvars
+import hashlib
+import json
+import logging
+import os
+import re
+import sqlite3
+import ssl
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from aiohttp import web
+
+from . import __version__, checks, devices
+from . import db as store
+from .accounts import Accounts, Problem, fail
+from .audio import iq_to_wav
+from .devices import Devices
+from .enroll import Enroll
+from .health import Health
+from .status import Status
+from .locate import estimate
+from .storage import DATA, ID_RE, META, Full, Storage, tar_parts
+
+log = logging.getLogger("server")
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+STALE_S = 20
+WRITE_QUEUE = 300           # database changes waiting; more than this means trouble
+MEDIA_QUEUE = 4             # audio, estimates and downloads that may wait for a free place
+MAX_AUDIO_BYTES = 80e6      # about 14 minutes of IQ
+STREAMS, STREAMS_PER_ADDRESS = 300, 30
+UPLOADS_PER_SITE = 3
+
+
+class Busy(web.HTTPServiceUnavailable):
+    def __init__(self, what):
+        super().__init__(text=what, headers={"Retry-After": "5"})
+
+
+# What clients may send without a token. Everything else under /api/v1/ needs one.
+OPEN_API = ("/api/v1/enroll",)
+
+
+class Server(Accounts, Devices, Health, Enroll, Status):
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.db = store.connect(cfg.db_path)        # for starting up only
+        self.storage = Storage(cfg)
+        self.storage_found = self.storage.reconcile(self.db)
+        # One thread owns all writing, others read. None of this happens on the event loop, so a
+        # slow disk or a locked database never stops the other requests.
+        self.writer = ThreadPoolExecutor(1, "db-write")
+        self.readers = ThreadPoolExecutor(3, "db-read")
+        self.waiting, self.local = 0, threading.local()
+        # Separate places for passwords and for media: playing recordings cannot block logins.
+        self.auth_pool = ThreadPoolExecutor(2, "auth")
+        self.media_pool = ThreadPoolExecutor(2, "media")
+        self.media_waiting = 0
+        self.downloads = asyncio.Semaphore(4)
+        self.uploading = {}
+        self.listeners = {}         # queue of each open map -> (address, session)
+        self.tasks = set()          # emails on their way
+        self.areas = {}             # finished location estimates, by their readings
+        self.metrics = {"started": time.time(), "loop_delay_max_ms": 0.0, "db_write_max_ms": 0.0,
+                        "errors": 0, "refused_busy": 0, "conflicts": 0}
+        self.strangers = {}         # addresses that tried a wrong receiver token, and when
+        self.load_settings(self.db)
+        self.log_state, self.log_checked = store.verify_log(self.db), 0.0
+        store.audit(self.db, "server", "server started", "server", f"version {__version__}"
+                    + (", lab mode without required authenticator apps" if cfg.lab_without_app else ""))
+
+    # ---- database access --------------------------------------------------
+
+    def _connection(self, read_only):
+        if not hasattr(self.local, "db"):
+            self.local.db = store.connect(self.cfg.db_path, read_only=read_only)
+        return self.local.db
+
+    def _write(self, work, *args):
+        db, began = self._connection(False), time.monotonic()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            result = work(db, *args)
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        self.metrics["db_write_max_ms"] = max(self.metrics["db_write_max_ms"], (time.monotonic() - began) * 1000)
+        return result
+
+    async def write(self, work, *args):
+        """Runs work(db, ...) as one transaction: all of it happens, or nothing."""
+        if self.waiting >= WRITE_QUEUE:
+            self.metrics["refused_busy"] += 1
+            raise Busy("the database is busy, try again")
+        self.waiting += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self.writer, contextvars.copy_context().run, self._write, work, *args)
+        except sqlite3.OperationalError as e:
+            log.error("database: %s", e)
+            raise Busy("the database is busy, try again") from None
+        finally:
+            self.waiting -= 1
+
+    async def read(self, work, *args):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.readers, lambda: work(self._connection(True), *args))
+
+    async def media(self, work, *args):
+        """Runs an expensive job. Refuses it at once when too many are waiting already."""
+        if self.media_waiting >= MEDIA_QUEUE + 2:
+            self.metrics["refused_busy"] += 1
+            raise Busy("too many recordings are being prepared, try again in a moment")
+        self.media_waiting += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self.media_pool, work, *args)
+        finally:
+            self.media_waiting -= 1
+
+    # ---- plumbing ---------------------------------------------------------
+
+    def app(self):
+        app = web.Application(middlewares=[self.guard], client_max_size=256 * 1024)
+        app.add_routes([
+            web.get("/healthz", self.healthz),
+            web.post("/api/v1/heartbeat", self.heartbeat),
+            web.post("/api/v1/reception", self.reception),
+            web.put("/api/v1/reception/{id}/{kind:iq|meta}", self.upload),
+            web.get("/", self.front), web.get("/map", self.page("index.html")), web.get("/api/state", self.state),
+            web.get("/api/history", self.history), web.get("/api/stream", self.stream),
+            web.post("/api/transmission/{id:\\d+}", self.annotate),
+            web.get("/api/transmission/{id:\\d+}/location", self.location),
+            web.get("/api/reception/{id}/audio.wav", self.audio),
+            web.get("/api/reception/{id}/iq", self.download),
+            web.get("/theme.css", self.theme), web.static("/static", STATIC),
+            *self.account_routes(), *self.device_routes(), *self.health_routes(),
+            *self.enroll_routes(), *self.status_routes()])
+        app.on_response_prepare.append(self.add_headers)
+        app.cleanup_ctx.append(self.background)
+        app.on_shutdown.append(self.shutdown)
+        return app
+
+    @web.middleware
+    async def guard(self, request, handler):
+        try:
+            path = request.path
+            store.ADDRESS.set(self.full_address(request))       # goes into every entry of the log
+            if "Content-Encoding" in request.headers:
+                raise web.HTTPUnsupportedMediaType(text="compressed requests are not accepted")
+            if path in OPEN_API:            # 2.1: a client asks to join. It has no token yet
+                pass
+            elif path.startswith("/api/v1/"):
+                site = request.headers.get("X-Site-ID", "")
+                token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+                if not await self.read(store.receiver_token_ok, site, token):
+                    if path != "/api/v1/hello":         # 2.1: an installer that looks whether it was accepted
+                        await self.note_stranger(site)
+                    raise web.HTTPUnauthorized(text="unknown site id or token")
+                request["site"] = site
+            else:
+                await self.authorize(request)
+            if request.method == "POST" and not path.startswith("/api/v1/") \
+                    and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                raise web.HTTPForbidden(text="cross-site request")
+            return await handler(request)
+        except Problem as e:
+            text, status, more = e.answer
+            return fail(text, status, **more)
+        except (web.HTTPException, asyncio.CancelledError, ConnectionError):
+            raise
+        except Exception:
+            self.metrics["errors"] += 1
+            log.exception("unexpected error in %s %s", request.method, request.path)
+            return web.Response(status=500, text="Something went wrong on the server. Its log has the details.")
+
+    async def note_stranger(self, site):
+        """A wrong token or site ID: one entry in the log for each address in 10 minutes."""
+        now, address = time.time(), store.ADDRESS.get()
+        self.strangers = {a: t for a, t in self.strangers.items() if now - t < 600}
+        waits = await self.read(lambda db: db.execute(      # 2.1: it asked to join, and calls until it is accepted
+            "SELECT 1 FROM enrollments WHERE state='waiting' AND site_id=? AND address=?", (site, address)).fetchone())
+        if not waits and address not in self.strangers and len(self.strangers) < 1000:
+            self.strangers[address] = now
+            await self.write(store.audit, "unknown", "receiver refused", re.sub(r"[^\w-]", "?", site)[:32],
+                             "wrong site ID or token")
+
+    async def add_headers(self, request, resp):
+        """On every answer, also errors, redirects, downloads and the live stream."""
+        tiles = re.match(r"https?://[^/]+", self.cfg.tile_url.replace("{s}", "*"))
+        for name, value in {
+                "Content-Security-Policy":
+                    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: "
+                    f"{tiles.group(0) if tiles else ''}; frame-ancestors 'none'; "
+                    "base-uri 'none'; form-action 'self'",
+                "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                # OpenStreetMap's tile servers require a Referer header.
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+                "Cache-Control": "no-cache" if request.path.startswith("/static/") else "no-store"}.items():
+            resp.headers.setdefault(name, value)
+        resp.headers["Server"] = "RINO"
+
+    async def background(self, app):
+        tasks = [asyncio.create_task(t) for t in (self.housekeeping(), self.watch_loop())]
+        yield
+        for t in tasks:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
+        for pool in (self.media_pool, self.auth_pool, self.readers, self.writer):
+            pool.shutdown(wait=True, cancel_futures=True)
+        self.db.close()
+
+    async def shutdown(self, app):
+        for q in list(self.listeners):
+            self.close_map(q)
+
+    async def housekeeping(self):
+        next_clean = next_tick = 0
+        while True:
+            try:
+                if time.monotonic() >= next_tick:
+                    # In step with the clock: a late round does not make the next ones late too.
+                    next_tick = max(next_tick + devices.TICK_S, time.monotonic() + 5)
+                    if await self.write(devices.tick):
+                        await self.publish_receivers()
+                for tx in await self.write(store.close_stale, STALE_S):
+                    await self.publish_tx(tx)
+                if time.time() > next_clean:
+                    next_clean = time.time() + 3600
+                    await self.clean()
+            except web.HTTPException as e:
+                log.warning("housekeeping is late: %s", e.text)
+            except Exception:
+                log.exception("housekeeping failed")
+            await asyncio.sleep(5)
+
+    async def clean(self):
+        """Applies the retention limits. Flagged transmissions are always kept."""
+        def work(db):
+            now = time.time()
+            for table in ("sessions", "resets"):
+                db.execute(f"DELETE FROM {table} WHERE expires<?", (now,))
+            db.execute("DELETE FROM throttle WHERE at<?", (now - 3600,))
+            db.execute("DELETE FROM known_clients WHERE seen<?", (now - 90 * 86400,))
+            devices.prune(db, self.cfg.heartbeat_keep_days)
+            db.execute("DELETE FROM device_events WHERE time<?", (now - self.cfg.log_keep_days * 86400,))
+            store.shorten_log(db, self.cfg.log_keep_days)
+            return self.storage.expire(db, now)
+        gone = await self.write(work)
+        await self.media(self.storage.remove_files, gone)
+        self.log_state = await self.read(store.verify_log)
+
+    def publish(self, kind, data):
+        """Sends an event to every open map. Only users who are logged in have one."""
+        msg = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
+        for q in list(self.listeners):
+            if q.full():            # a browser that cannot keep up: it reconnects by itself
+                self.close_map(q)
+            else:
+                q.put_nowait(msg)
+
+    def close_map(self, q):
+        self.listeners.pop(q, None)
+        if q.full():
+            q.get_nowait()
+        q.put_nowait(None)
+
+    async def publish_tx(self, tx):
+        found = await self.read(store.transmissions, "id=?", (tx,), 1)
+        if found:
+            self.publish("tx", found[0])
+
+    async def publish_receivers(self):
+        self.publish("receivers", await self.read(store.receivers))
+
+    def settings_changed(self):
+        self.publish("settings", {})
+
+    def session_ended(self, token):
+        """Somebody logged out: their open maps get nothing more."""
+        for q in [q for q, (_, t) in self.listeners.items() if t == token]:
+            self.close_map(q)
+
+    # ---- receivers --------------------------------------------------------
+
+    async def json_body(self, request):
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            body = None
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="expected a JSON object")
+        return body
+
+    async def heartbeat(self, request):
+        """A receiver checks in. The answer can carry new settings for it: see devices.py."""
+        site = request["site"]
+        h = checks.heartbeat(await self.json_body(request), site, time.time())
+
+        def work(db):
+            before = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
+            changed = store.save_heartbeat(db, site, h, self.cfg.position_tolerance_m)
+            devices.record_heartbeat(db, site, before, h, store.ADDRESS.get())
+            return changed, devices.sync(db, site, before, h)
+        changed, (command, busy, news) = await self.write(work)
+        await self.publish_receivers()
+        if news:
+            self.settings_changed()
+        for tx in changed:
+            await self.publish_tx(tx)
+        answer = {"ok": True, "time": time.time(), "max_upload_mb": self.cfg.max_upload_mb,
+                  "deployment": self.mark()}
+        if command:
+            answer["settings"] = command
+        if busy:
+            answer["again"] = 5         # seconds: check in sooner until the change is confirmed
+        return web.json_response(answer)
+
+    async def reception(self, request):
+        """Answers with what to do about the IQ file: wanted, stored or deleted."""
+        site, rec = request["site"], checks.reception(await self.json_body(request), request["site"], ID_RE)
+
+        def work(db):
+            # A site that has never sent a heartbeat has no position yet.
+            if db.execute("SELECT lat FROM receivers WHERE site_id=?", (site,)).fetchone()["lat"] is None:
+                raise Busy("send a heartbeat first")
+            what, tx = store.save_reception(db, site, rec, self.cfg.group_window_s)
+            row = db.execute("SELECT iq_state FROM receptions WHERE id=?", (rec["id"],)).fetchone()
+            return what, tx, {"stored": "stored", "deleted": "deleted"}.get(row["iq_state"], "wanted")
+        what, tx, iq = await self.write(work)
+        if what == "conflict":
+            self.metrics["conflicts"] += 1
+            log.warning("%s: a report contradicts the finished one. The original was kept", rec["id"])
+            raise web.HTTPConflict(text="this observation is finished and different. The original was kept")
+        if what == "saved":
+            await self.publish_tx(tx)
+        return web.json_response({"ok": True, "iq": iq})
+
+    async def upload(self, request):
+        site, rx_id, kind = request["site"], request.match_info["id"], request.match_info["kind"]
+        size, digest = request.content_length, request.headers.get("X-SHA256", "")
+        limit = self.cfg.max_upload_mb * 1e6 if kind == "iq" else 65536
+        if size is None:
+            raise web.HTTPLengthRequired(text="Content-Length is needed")
+        if size > limit:
+            raise web.HTTPRequestEntityTooLarge(max_size=int(limit), actual_size=size)
+        row = await self.read(lambda db: db.execute(
+            "SELECT * FROM receptions WHERE id=? AND site_id=?", (rx_id, site)).fetchone())
+        if not row:
+            raise web.HTTPNotFound(text="unknown reception")
+        path = self.storage.path(rx_id)
+        if kind == "meta":
+            return await self.upload_meta(request, path)
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise web.HTTPBadRequest(text="X-SHA256 is needed")
+        if row["end"] is None and not row["incomplete"]:
+            raise web.HTTPConflict(text="send the final report first")
+        if row["iq_samples"] is not None and size != row["iq_samples"] * 4:
+            raise web.HTTPBadRequest(text="the size does not match the final report")
+        if row["iq_state"] == "deleted" or row["iq_state"] == "stored" and row["iq_sha256"] in (digest, None):
+            await self.drain(request)
+            return web.json_response({"ok": True, "iq": row["iq_state"]})
+        if row["iq_state"] == "stored":
+            await self.write(store.add_conflict, rx_id, site, "iq", {"sha256": digest, "size": size})
+            self.metrics["conflicts"] += 1
+            await self.drain(request)
+            raise web.HTTPConflict(text="a different recording is stored already. The original was kept")
+        if self.uploading.get(site, 0) >= UPLOADS_PER_SITE:
+            raise Busy("too many uploads from this site at once")
+        self.uploading[site] = self.uploading.get(site, 0) + 1
+        try:
+            return await self.receive_iq(request, site, rx_id, path, size, digest, row["tx_id"])
+        finally:
+            self.uploading[site] -= 1
+
+    async def receive_iq(self, request, site, rx_id, path, size, digest, tx):
+        try:
+            gone = await self.write(self.storage.admit, site, size)
+        except Full as e:
+            log.error("upload from %s refused: %s", site, e)
+            raise web.HTTPInsufficientStorage(text=str(e), headers={"Retry-After": "600"}) from None
+        tmp = None
+        try:
+            await self.media(self.storage.remove_files, gone)
+            fd, tmp = tempfile.mkstemp(dir=self.storage.dir, prefix=".upload-")
+            got, check = 0, hashlib.sha256()
+            loop = asyncio.get_running_loop()
+            with os.fdopen(fd, "wb") as fh:
+                async for chunk in request.content.iter_chunked(1 << 18):
+                    got += len(chunk)
+                    if got > size:
+                        raise web.HTTPBadRequest(text="more data than announced")
+                    check.update(chunk)
+                    await loop.run_in_executor(None, fh.write, chunk)
+                await loop.run_in_executor(None, lambda: (fh.flush(), os.fsync(fh.fileno())))
+            if got != size or check.hexdigest() != digest:
+                raise web.HTTPUnprocessableEntity(text="the upload was damaged, please retry")
+
+            # In this order, a crash at any point can be finished or undone at the next start.
+            def announce(db):
+                db.execute("UPDATE receptions SET iq_state='committing', iq_sha256=? WHERE id=?", (digest, rx_id))
+
+            def done(db):
+                db.execute("UPDATE receptions SET iq_state='stored', iq_bytes=? WHERE id=?", (size, rx_id))
+            await self.write(announce)
+            await loop.run_in_executor(None, self.storage.commit, tmp, path + DATA)
+            await self.write(done)
+        except OSError as e:
+            log.error("cannot store a recording: %s", e)
+            raise web.HTTPInsufficientStorage(text="the server could not write the file") from None
+        finally:
+            self.storage.release(site, size)
+            if tmp:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(tmp)
+        await self.publish_tx(tx)
+        return web.json_response({"ok": True, "iq": "stored"})
+
+    async def upload_meta(self, request, path):
+        body = await request.content.read(65537)
+        try:
+            json.loads(body)
+        except ValueError:
+            raise web.HTTPBadRequest(text="the description is not JSON") from None
+
+        def save():
+            if os.path.exists(path + META):
+                with open(path + META, "rb") as fh:
+                    return fh.read() == body
+            fd, tmp = tempfile.mkstemp(dir=self.storage.dir, prefix=".upload-")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(body)
+                fh.flush()
+                os.fsync(fh.fileno())
+            self.storage.commit(tmp, path + META)
+            return True
+        if not await asyncio.get_running_loop().run_in_executor(None, save):
+            raise web.HTTPConflict(text="a different description is stored already. The original was kept")
+        return web.json_response({"ok": True})
+
+    @staticmethod
+    async def drain(request):
+        async for _ in request.content.iter_chunked(1 << 18):
+            pass
+
+    # ---- people -----------------------------------------------------------
+
+    async def front(self, request):
+        """The main page: what this is, and the login. It holds no data. Users go on to the map."""
+        s = request["session"]
+        if s and s["stage"] != "mfa":
+            raise web.HTTPFound("/map" if s["stage"] == "full" else "/account")
+        return web.FileResponse(os.path.join(STATIC, "login.html"))
+
+    async def theme(self, request):
+        """The colors from server.conf, as CSS variables that style.css uses."""
+        css = "".join(f"--{k.replace('_', '-')}: {v}; " for k, v in self.cfg.colors.items())
+        return web.Response(text=":root { " + css + "}\n", content_type="text/css")
+
+    async def state(self, request):
+        txs, rows, notices = await self.read(
+            lambda db: (store.transmissions(db), store.receivers(db), devices.notices(db)))
+        role = request["session"]["role"]
+        return web.json_response({
+            "title": self.cfg.title, "user": request["user"], "time": time.time(),
+            "admin": role == "admin", "editor": role in ("admin", "superuser"), "shared": request["session"]["shared"],
+            "notices": notices, "bloom": self.cfg.bloom,
+            "tile_url": self.cfg.tile_url, "tile_attribution": self.cfg.tile_attribution,
+            "map_style": self.cfg.map_style, "locate": self.cfg.locate,
+            "model": {"exponent": self.cfg.locate_exponent, "spread_db": self.cfg.locate_spread_db,
+                      "reach_miles": self.cfg.locate_reach_miles},
+            "circle": {"show": self.setting("circle_show"),
+                       "meters": self.setting("circle_miles") * 1609.344,
+                       "color": self.setting("circle_color") or self.cfg.colors["map_marker"],
+                       "width": self.setting("circle_width"), "fill": self.setting("circle_fill") / 100},
+            "receivers": rows, "transmissions": txs})
+
+    async def history(self, request):
+        where, args, q = ["1"], [], request.query
+        try:
+            if q.get("before"):
+                where.append("start<?")
+                args.append(float(q["before"]))
+            if q.get("frequency"):
+                where.append("frequency=?")
+                args.append(int(q["frequency"]))
+        except ValueError:
+            raise web.HTTPBadRequest(text="bad filter") from None
+        if q.get("flagged") == "1":
+            where.append("flagged=1")
+        return web.json_response(await self.read(store.transmissions, " AND ".join(where), args, 100))
+
+    async def annotate(self, request):
+        b, tx = await self.json_body(request), int(request.match_info["id"])
+        flagged, note = checks.boolean(b.get("flagged"), "flagged"), checks.text(b.get("note"), "note", 2000)
+
+        def work(db):
+            for column, value in (("flagged", None if flagged is None else int(flagged)), ("note", note)):
+                if value is not None and db.execute(
+                        f"UPDATE transmissions SET {column}=?, edited_by=? WHERE id=?",
+                        (value, request["user"], tx)).rowcount:
+                    store.audit(db, request["user"], f"{column} changed", f"transmission {tx}", str(value)[:200])
+        await self.write(work)
+        await self.publish_tx(tx)
+        return web.json_response({"ok": True})
+
+    async def location(self, request):
+        """The estimated area of the transmitter, or the reason why there is none."""
+        if not self.cfg.locate:
+            raise web.HTTPNotFound(text="location estimates are turned off in server.conf")
+        tx = int(request.match_info["id"])
+
+        heard, silent, left_out = await self.read(store.location_data, tx)
+        if len({s[:2] for s in heard}) < self.cfg.locate_min_sites:
+            return web.json_response({"left_out": left_out, "reason":
+                f"it needs at least {self.cfg.locate_min_sites} sites with a verified, complete reading; "
+                f"this one has {len(heard)}"})
+        key = (tuple(sorted(heard)), tuple(sorted(silent)))
+        if key not in self.areas:
+            area = await self.media(estimate, heard, silent, self.cfg.locate_exponent,
+                                    self.cfg.locate_spread_db, self.cfg.locate_reach_miles)
+            if len(self.areas) >= 200:
+                self.areas.pop(next(iter(self.areas)))
+            self.areas[key] = area
+        return web.json_response({**self.areas[key], "left_out": left_out})
+
+    async def stream(self, request):
+        """Server-sent events: pushes every change to the open maps as it happens."""
+        address = self.client_address(request)
+        if len(self.listeners) >= STREAMS or \
+                sum(a == address for a, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS:
+            self.metrics["refused_busy"] += 1
+            raise Busy("too many open maps")
+        q, checked = asyncio.Queue(maxsize=200), time.time()
+        self.listeners[q] = address, request["session"]["token"]
+        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "X-Accel-Buffering": "no"})
+        try:
+            await resp.prepare(request)
+            await resp.write(b"retry: 2000\nevent: hello\ndata: {}\n\n")
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), 15)
+                except asyncio.TimeoutError:
+                    msg = b"event: ping\ndata: {}\n\n"
+                if time.time() - checked > 10:      # logged out, expired or removed meanwhile?
+                    checked, s = time.time(), await self.session(request)
+                    if not s or s["stage"] != "full":
+                        break
+                if msg is None:
+                    break
+                await resp.write(msg)
+        except (ConnectionError, RuntimeError):
+            pass
+        finally:
+            self.listeners.pop(q, None)
+        return resp
+
+    async def recording(self, request):
+        rx_id = request.match_info["id"]
+        path = self.storage.path(rx_id)
+        row = path and await self.read(lambda db: db.execute(
+            "SELECT * FROM receptions WHERE id=?", (rx_id,)).fetchone())
+        if not row or row["iq_state"] != "stored" or not os.path.exists(path + DATA):
+            raise web.HTTPNotFound(text="the recording has not been uploaded, or was deleted")
+        return row, path
+
+    async def audio(self, request):
+        row, path = await self.recording(request)
+        if row["iq_bytes"] > MAX_AUDIO_BYTES:
+            return fail("This recording is too long to play here. Download the IQ instead.", 413)
+        wav = await self.media(iq_to_wav, path + DATA, row["iq_rate"])
+        return web.Response(body=wav, content_type="audio/wav")
+
+    async def download(self, request):
+        """A .sigmf archive: a plain tar holding the IQ data and its description."""
+        row, path = await self.recording(request)
+        if self.downloads.locked():
+            self.metrics["refused_busy"] += 1
+            raise Busy("too many downloads at once, try again in a moment")
+        await self.write(store.audit, request["user"], "recording downloaded", row["id"], f"{row['iq_bytes']} bytes")
+        async with self.downloads:
+            size, parts = tar_parts(row["id"], path)
+            resp = web.StreamResponse(headers={
+                "Content-Type": "application/x-tar", "Content-Length": str(size),
+                "Content-Disposition": f'attachment; filename="{row["id"]}.sigmf"'})
+            await resp.prepare(request)
+            loop = asyncio.get_running_loop()
+            while (chunk := await loop.run_in_executor(None, next, parts, None)) is not None:
+                await resp.write(chunk)
+        return resp
+
+
+def run(cfg):
+    ctx = None
+    if cfg.tls_cert:
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(cfg.tls_cert, cfg.tls_key)
+
+    async def make():
+        return Server(cfg).app()
+    web.run_app(make(), host=cfg.listen, port=cfg.port, ssl_context=ctx, access_log=None,
+                print=None, shutdown_timeout=5)

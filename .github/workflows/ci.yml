@@ -1,0 +1,91 @@
+# Every check must pass before a change is merged. Set the jobs as required checks for the main branch.
+name: checks
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"        # weekly, for new advisories
+permissions:
+  contents: read
+
+jobs:
+  style:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --break-system-packages ruff
+      - run: ruff check .
+      - run: sudo apt-get update -q && sudo apt-get install -y -q shellcheck
+      - run: shellcheck -S warning rino-update.sh install-server.sh install-client.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
+      - run: for f in server/rino_server/static/*.js; do node --check "$f"; done
+
+  tests:
+    # The versions that Ubuntu ships, which are the ones the installers use.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q python3-numpy python3-aiohttp python3-requests python3-pytest python3-coverage gnupg openssl
+      - if: matrix.os == 'ubuntu-24.04'
+        run: |
+          /usr/bin/python3 -m coverage run --source=server/rino_server,receiver/rino_receiver -m pytest -q tests
+          /usr/bin/python3 -m coverage report | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: matrix.os == 'ubuntu-22.04'       # only the receiver is supported here
+        run: /usr/bin/python3 -m pytest -q tests/test_receiver.py tests/test_receiver_hardening.py tests/test_status.py
+
+  install:
+    # A real installation with systemd and nginx: fresh, repeated, broken and rolled back.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "127.0.0.1 rino.example.test" | sudo tee -a /etc/hosts
+          sudo mkdir -p /etc/ssl/rino
+          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=rino.example.test \
+            -addext "subjectAltName=DNS:rino.example.test" -keyout /etc/ssl/rino/k.pem -out /etc/ssl/rino/c.pem
+          sudo systemctl stop apache2 2>/dev/null || true
+      - run: sudo bash install-server.sh rino.example.test --name CI-TEST --cert /etc/ssl/rino/c.pem --key /etc/ssl/rino/k.pem --yes
+      - run: curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/healthz
+      - run: sudo server/install.sh --yes
+      - name: a version that does not start must give way to the one before
+        run: |
+          cp -R . /tmp/broken
+          echo 'raise SystemExit("broken on purpose")' >> /tmp/broken/server/rino_server/app.py
+          ! sudo /tmp/broken/server/install.sh --yes
+          curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/healthz
+      - name: backup and restore
+        run: |
+          head -c 24 /dev/urandom | base64 | sudo tee /etc/rino/backup.passphrase >/dev/null
+          sudo chmod 600 /etc/rino/backup.passphrase
+          sudo rino-backup create
+          sudo systemctl stop rino-server
+          sudo sh -c 'rino-backup restore /var/backups/rino/*.gpg'
+          sudo systemctl start rino-server && sleep 3
+          curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/healthz
+      - run: sudo bash install-client.sh --yes && sudo rino-receiver --version
+      - name: lab mode, with the client's status page
+        run: |
+          sudo bash install-server.sh --lab 127.0.0.1 --yes
+          P=$(sudo openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
+          sudo bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73
+          CODE=$(sudo rino-ctl receiver waiting | sed -n 's/^LAB-01 .*code \([A-Z2-7-]*\) .*/\1/p')
+          sudo rino-ctl receiver accept LAB-01 "$CODE"
+          sleep 25
+          curl -fsk https://127.0.0.1:8443/status.json | tee /dev/stderr | grep '"connected": true'
+
+  dependencies:
+    # Known advisories. They are assessed in docs/DEPENDENCIES.md, so this one reports and does not block.
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/sbom.py > sbom.json
+      - run: |
+          pip install --break-system-packages pip-audit
+          printf 'aiohttp==3.9.1\nnumpy==1.26.4\nrequests==2.31.0\n' > /tmp/r.txt
+          pip-audit -r /tmp/r.txt --no-deps --disable-pip | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: sbom, path: sbom.json}

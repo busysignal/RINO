@@ -1,0 +1,28 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+
+# Never publish these: settings with tokens, keys, databases, recordings, backups
+/server.conf
+/receiver.conf
+*.conf.before
+*.pem
+*.key
+*.crt
+*.db
+*.db-wal
+*.db-shm
+*.passphrase
+*.gpg
+*.sigmf-data
+*.sigmf-meta
+
+# Packages are made by tools/release.py and attached to a release, not kept in git
+RINO_*.zip
+RINO_*_Complete.md
+RINO_*_SBOM.json
+RINO_*_SHA256SUMS.txt
+*_support_*.tar.gz

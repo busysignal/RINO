@@ -1,0 +1,736 @@
+# RINO 2.1.2 - Repeater Input Network Observatory
+
+Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
+
+**2 m and 70 cm at the same time.** Every SDR on a receiver runs independently, so a site with 2 or 3 SDRs listens on both bands all the time. If both are active at once, the site detects, records and reports both at once, and its popup lists both frequencies.
+
+![Main page: about this page, and the login](demo/demo-0-main-page.png)
+
+**Manage the receivers from the dashboard.** A Super Admin can change the frequencies and other radio settings of each remote receiver. The receiver checks them, reports back what it really runs, and the server confirms it twice. Uptime, reboots and every change are recorded, on the server and at the site.
+
+![Demo with five sample locations](demo/demo-2-both-bands-live.png)
+
+```
+ Receiver (Ubuntu PC, 1 to 3 SDRs)                  Server (Linode, Ubuntu)
+ SDR -> squelch -> CTCSS check -> IQ file  --TLS->  nginx -> RINO application -> database, IQ files
+                        |                                    |
+                        +--------- live report --TLS->       +--TLS-> map in the browser
+```
+
+Contents: 1. Settings | 2. What you need | 3. Install the server | 4. Install a receiver | 5. Test | 6. Use the map | 7. IQ files | 8. Maintenance | 9. Troubleshooting | 10. Security | 11. Limits | 12. Files
+
+More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## 1. Settings
+
+These are the values the software is set up with.
+
+| Setting | Value | Where |
+|---|---|---|
+| 70 cm repeater input | 441.625 MHz | `[sdr1] frequency` |
+| 2 m repeater input | 144.610 MHz | `[sdr2] frequency` |
+| CTCSS tone | 162.2 Hz, within 1.0 Hz | `ctcss`, `ctcss_tolerance` |
+| Signals without that tone | Ignored | `report_without_tone` |
+| Squelch | 8 dB above noise | `squelch_db` |
+| SDRs per receiver | 2 enabled, up to 3 | `[sdr1]` to `[sdr3]` |
+| Circle around every receiver | 10 miles, the same for all | Admin page, or `server.conf [map]` |
+| Main page | "About this page" and the login. Your own text is possible | `server.conf [website] about` |
+| Login needed for the map and all data | Always | Cannot be turned off |
+| Authenticator app codes (MFA) | Required for Super Admins and Super Users, optional for read only. In lab mode not required | Admin page, or `server.conf [access]` |
+| Shared password without a user name | None, until a Super Admin makes one. Read only, ends after 30 days | Admin page |
+| Receivers' settings from the dashboard | Allowed. Each site can refuse | `receiver.conf [remote]` |
+| Uptime and heartbeats | Kept for 30 days | `server.conf [receivers]` |
+| Log with network addresses | Kept for 400 days | `server.conf [logging]` |
+| Glow of a dot that receives or was clicked | On | `server.conf [map] bloom` |
+| Password resets by email | Off, until you enter a mail account | `server.conf [email]` |
+| IQ recording | 24 kHz, 0.5 s before the signal, at most 180 s | `[recording]`, `iq_rate` |
+| Local copies | 7 days or 10 GB | `[recording]` |
+| Estimated areas (phase 2) | On, from 3 sites that heard the signal | `server.conf [location]` |
+| Map | Standard street map | `server.conf [map] style` |
+| Page colors | Blue, bright orange, white text | `server.conf [colors]` |
+| Server storage | 90 days or 20 GB, at most half for one site; flagged items are kept | `server.conf [storage]` |
+| Login lasts | 12 hours | `server.conf [website]` |
+| Web server and TLS | nginx, TLS 1.2 and 1.3, for the server's FQDN only | `/etc/nginx/sites-available/rino` |
+
+Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server settings are in `/etc/rino/server.conf`. Every setting is explained in the file itself.
+
+**You must set for each site:** `id`, `name`, `latitude`, `longitude`, `url`, `token`, and the `device` serial number of each SDR.
+
+### Supported SDRs
+
+| SDR | `driver` | Notes |
+|---|---|---|
+| RTL-SDR dongles | `rtlsdr` | Recommended for this job. |
+| Nooelec NESDR series | `rtlsdr` or `nooelec` | These are RTL-SDR dongles. |
+| HackRF One, also sold by Nooelec | `hackrf` | Calibrate it. It has no input filter, so near strong transmitters add a band-pass filter for the band you monitor. Only receiving is ever used. |
+| Airspy, SDRplay, LimeSDR and others | `soapy` | Install the receiver with `--soapy`. |
+
+## 2. What you need
+
+- **Server:** a Linode with Ubuntu 24.04 or 26.04. Recommended: 2 GB of memory and 50 GB of disk. See 2.4.
+- **A fully qualified domain name (FQDN)** for the server, such as `rino.example.org`. The TLS certificate is issued for this name, and the web server answers only to it. **For a test network without a domain name, only with IP addresses, use lab mode: [docs/LAB.md](docs/LAB.md).**
+- **Each receiver:** a PC or a Raspberry Pi 3B or newer with 64-bit Ubuntu Server 22.04 or later (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band.
+- **GPS position** of each antenna.
+- The package, copied to the server and to each receiver. Packages are named with the project, date and version, such as `RINO_2026-12-29_v2.1.2.zip`. **Section 2.6 says where to put it.**
+
+### 2.1 The web server: nginx
+
+The website runs on **nginx**, one of the most widely used open-source web servers. It is in Ubuntu's main archive, so it gets Ubuntu's standard security updates. nginx handles all TLS, sends the page files, and passes everything else to the RINO application, which can be reached only from the server itself.
+
+### 2.2 Server dependencies
+
+`server/install.sh` installs all of these from Ubuntu's own archive. The versions are those in Ubuntu 24.04 in December 2026. Ubuntu 26.04 has newer ones, such as nginx 1.28, Python 3.14 and aiohttp 3.13; RINO works with both.
+
+| Package | Version | What it does | Licence |
+|---|---|---|---|
+| `nginx` | 1.24.0 | Web server and TLS | BSD 2-Clause |
+| `certbot` | 2.9.0 | Gets and renews the Let's Encrypt certificate. Not installed if you bring your own certificate | Apache 2.0 |
+| `openssl` | 3.0.13 | Checks certificates | Apache 2.0 |
+| `gnupg` | 2.4.4 | Encrypts backups | GPL 3.0 |
+| `curl` | 8.5.0 | The installer's check that the server answers | curl |
+| `python3` | 3.12.3 | Runs the RINO application, with its built-in SQLite database | PSF |
+| `python3-aiohttp` | 3.9.1 | The application's web framework | Apache 2.0 |
+| `python3-numpy` | 1.26.4 | Turns IQ into audio | BSD 3-Clause |
+
+**Recommended: Ubuntu Pro on the server,** free for personal use on up to 5 machines. Many security updates for `python3-aiohttp` come only with it. See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+
+apt adds the packages that these need in turn. Already part of Ubuntu and also used: `systemd` (runs the service, renews the certificate, keeps the clock right).
+
+Included in the package, so nothing is loaded from other sites for them: the Leaflet 1.9.4 map library (BSD 2-Clause), the qrcode-generator 1.4.4 library (MIT) and the Chakra Petch font (SIL Open Font License).
+
+Outside services: **Let's Encrypt** issues the certificate, and **OpenStreetMap** supplies the map images, which each viewer's browser loads directly.
+
+### 2.3 Ports
+
+**Connections the server receives.** Open these in the Linode Cloud Firewall, and in ufw if you use it:
+
+| Port | From | Used for |
+|---|---|---|
+| **443/TCP** | Anywhere | HTTPS: the website, **and** all reports and IQ uploads from the SDR receivers |
+| **80/TCP** | Anywhere | Let's Encrypt's certificate checks, at installation and at each renewal. All other requests are redirected to port 443 |
+| 22/TCP | Your own address, if possible | SSH, for administration |
+
+No UDP port is needed. Port **8080/TCP** is the RINO application. It listens only on 127.0.0.1, so it cannot be reached from outside; do not open it.
+
+**Connections the server makes:** the port of your mail provider (587, 465 or 2525/TCP), only if you turn on email; 443/TCP to Let's Encrypt, 80/TCP and 443/TCP to Ubuntu's update servers, 53/UDP and TCP for DNS, and 123/UDP for network time.
+
+**Receiver sites** accept no connections from the internet, so nothing needs to be opened there. Each has a status page for its own local network, on 8443/TCP ([docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md), section 4). They connect out to the server on 443/TCP, and use 53 (DNS), 123/UDP (time) and 80/443 (Ubuntu updates).
+
+**Viewers' browsers** connect to the server on 443/TCP, and to `tile.openstreetmap.org` on 443/TCP for map images.
+
+### 2.4 Server size
+
+Measured with 10 sites sending on both bands without a pause, and 20 people watching: 4% of one processor core and 88 MB of memory. Playing two 3-minute recordings at once raises that to about 320 MB for a moment. Disk space for IQ is what decides the size.
+
+| | Minimum | Recommended | Long history |
+|---|---|---|---|
+| Linode plan | Nanode 1 GB | Linode 2 GB | Linode 4 GB |
+| CPU | 1 shared core | 1 shared core | 2 shared cores |
+| Memory | 1 GB | 2 GB | 4 GB |
+| Disk | 25 GB | 50 GB | 80 GB |
+| Set `max_gb` to | 12 | 35 | 60 |
+| Suits | Testing, up to about 5 sites | 6 to 10 sites | More sites, or weeks of IQ |
+
+IQ needs about **5.8 MB per minute, for each site that hears the signal** (346 MB per hour). How long recordings are kept, if 8 sites hear everything:
+
+| Traffic per day, both bands together | IQ per day | 12 GB | 35 GB | 60 GB |
+|---|---|---|---|---|
+| 30 minutes | 1.4 GB | 9 days | 25 days | 43 days |
+| 2 hours | 5.5 GB | 2 days | 6 days | 11 days |
+
+When a limit is reached, the oldest recordings that are not flagged are deleted: first those of the site that sends, if it has used up its own share (`site_max_gb`, half of `max_gb` unless you set it). The list of transmissions stays for `keep_days`. **Flagged recordings are never deleted.** If they fill the storage, or less than `min_free_gb` of the disk is free, new uploads are refused; the receivers keep them and try again. The Admin page warns before that. Set the limits in `/etc/rino/server.conf`.
+
+### 2.5 Receiver hardware
+
+**These board figures are estimates.** RINO was measured on a 2.1 GHz Intel Xeon server core and scaled to each board; it has not yet run on a Raspberry Pi. Check your own board, without any SDR or settings, after installing:
+
+```
+sudo rino-receiver --benchmark
+```
+
+Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; one HackRF 9%; two RTL-SDRs with one HackRF 15%. Memory use is 46 to 56 MB, and stays the same however long a transmission lasts.
+
+| Board | 1 RTL-SDR | 2 RTL-SDR | 3 RTL-SDR | HackRF |
+|---|---|---|---|---|
+| Raspberry Pi Zero 2 W (512 MB) | Probably | Not advised | No | No |
+| Raspberry Pi 3B or 3B+ (1 GB) | Yes | **Yes, expected** | Marginal: test it | Not advised |
+| Raspberry Pi 4 or 400 (2 GB) | Yes | Yes | Yes | Yes, one |
+| Raspberry Pi 5 (2 GB) | Yes | Yes | Yes | Yes, with 2 RTL-SDR |
+| Small PC, Intel N100 or similar | Yes | Yes | Yes | Yes, with 2 RTL-SDR |
+
+"RTL-SDR" includes the Nooelec NESDR series.
+
+| Receiver | Minimum | Recommended |
+|---|---|---|
+| Processor | 4 cores, 64-bit ARM Cortex-A53 at 1.2 GHz (Pi 3B) | Cortex-A72 at 1.5 GHz (Pi 4) or better |
+| Memory | 1 GB | 2 GB |
+| Storage | 16 GB card, with `local_max_gb = 4` | 32 GB high-endurance card, or an SSD |
+| System | Ubuntu Server 22.04, 64-bit, no desktop | Ubuntu Server 24.04 or 26.04, 64-bit, no desktop |
+| Internet, upload | 1 Mbit/s | 3 Mbit/s or more |
+| Power | The board's official supply | Also a powered USB hub for 3 SDRs or a HackRF |
+
+**Practical points for a Raspberry Pi**
+
+- Each dongle draws about 0.3 A. Two are within what a Pi 3 can supply with a good 2.5 A power supply; weak supplies cause dropped samples and disconnections. Check with `vcgencmd get_throttled` if that command is installed: it should show `0x0`.
+- Use short USB extension cables. Two dongles side by side do not fit well, and they are quieter away from the board.
+- Use wired Ethernet where you can, and a case with a heatsink, or a fan for warm places.
+- A Pi has no clock battery. It needs internet time after each start; the installer turns that on.
+- **Mobile data:** a site that hears 2 hours of traffic a day uploads about 0.7 GB a day, or 21 GB a month.
+
+### 2.6 Where to put the package, and how to start the installer
+
+**Server and clients are installed separately:** [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) and [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) hold each process on one page. **Without zip files:** connect each computer once with the private repository on GitHub. From then on, `sudo rino-update` fetches and installs the newest release. [docs/GITHUB.md](docs/GITHUB.md) explains it.
+
+The rest of this section is about the zip file. Each release has three: the whole package, one with `_Server` and one with `_Client` in its name.
+
+**Copy the zip file to each computer, and unpack it there, with these commands.** The folder `/usr/local/src` belongs to root, so nobody else can change what you then run with `sudo`:
+
+```
+scp RINO_2026-12-29_v2.1.2.zip YOU@COMPUTER:          # on your own computer
+ssh YOU@COMPUTER
+sudo apt update && sudo apt install -y unzip
+sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
+```
+
+| | Folder to run it from | Command |
+|---|---|---|
+| Server | `/usr/local/src/RINO_2026-12-29_v2.1.2/rino` | `sudo bash install-server.sh ...` |
+| Client (receiver) | `/usr/local/src/RINO_2026-12-29_v2.1.2/rino` | `sudo bash install-client.sh ...` |
+
+These two start `server/install.sh` and `receiver/install.sh`, which you can also run yourself, as in the sections below.
+
+- **Do not unpack it on Windows or a Mac and copy the folder.** Files then lose their permissions. Copy the zip file itself.
+- **Start the installer with `bash`,** as shown. `sudo ./install.sh` stops with "Permission denied" if the file lost its permission to run, or if the disk does not allow programs. With `bash` neither matters.
+- Your home folder works too. `/tmp` is a poor place: Ubuntu empties it, and you need the folder again for `--rollback`.
+- Do not copy anything to `/opt/rino`, `/etc/rino` or `/var/lib/rino` yourself. The installer does that and sets the owners and permissions:
+
+| Folder | Holds | Owner, and who can read it |
+|---|---|---|
+| `/opt/rino` | The program | root; everybody |
+| `/etc/rino` | Settings, tokens | root; settings only for the service `rino` |
+| `/var/lib/rino` | Server: database and recordings | `rino`; nobody else |
+| `/var/lib/rino-receiver` | Receiver: recordings that wait, history of settings | `rino` |
+
+## 3. Install the server
+
+**A test network without a domain name?** Follow [docs/LAB.md](docs/LAB.md) instead of sections 3.1 to 3.4: `sudo bash install.sh --lab`
+
+
+### 3.1 Point the FQDN at the server
+
+1. Create the Linode with Ubuntu 24.04 or 26.04 and note its public IPv4 address.
+2. At your domain's DNS provider, add an **A record**: name `rino.example.org`, value the Linode's IPv4 address. Add an **AAAA record** only if you also want IPv6, with the Linode's own IPv6 address. A wrong AAAA record makes the certificate request fail.
+3. In the Linode Cloud Firewall, if you use it, allow inbound TCP 22, 80 and 443.
+4. Wait until the name works. This must print your Linode's address:
+
+   ```
+   getent ahosts rino.example.org
+   ```
+
+### 3.2 Prepare the server
+
+Copy the package from your own computer, and log in:
+
+```
+scp RINO_2026-12-29_v2.1.2.zip root@rino.example.org:
+ssh root@rino.example.org
+```
+
+Then on the server:
+
+```
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y unzip
+sudo hostnamectl set-hostname rino.example.org
+sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
+cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/server
+```
+
+If you use Ubuntu's own firewall:
+
+```
+sudo ufw allow 22/tcp
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
+### 3.3 Install, with TLS for the FQDN
+
+**With a free Let's Encrypt certificate** (recommended):
+
+```
+sudo bash install.sh rino.example.org
+```
+
+You may add a contact address after the name: `sudo bash install.sh rino.example.org you@example.org`. This accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/).
+
+**With your own certificate** for that name, for example from your organization. Give the full chain and its private key:
+
+```
+sudo bash install.sh rino.example.org --cert /etc/ssl/rino/fullchain.pem --key /etc/ssl/rino/privkey.pem
+```
+
+The script shows what it will do and asks before it changes anything. `--dry-run` only shows it, and `--yes` does not ask. These are the steps; it stops with an explanation if one fails:
+
+1. Checks that the name is a complete FQDN and exists in DNS, or that your own certificate is for that name and has not expired.
+2. Installs the packages listed in 2.2, and the RINO application.
+3. Sets up nginx on port 80 and gets the certificate for the FQDN.
+4. Sets up nginx on port 443 with that certificate, TLS 1.2 and 1.3 only, and sends all plain HTTP to HTTPS.
+5. Refuses requests that use the IP address or any other name.
+
+Let's Encrypt certificates last a limited time. Ubuntu's `certbot.timer` renews them by itself, and nginx loads each new one. **If you use your own certificate, you must renew it yourself:** replace the two files and run `sudo systemctl reload nginx`.
+
+### 3.4 Check TLS
+
+```
+curl -I http://rino.example.org          # 301, with "Location: https://rino.example.org/"
+curl -I https://rino.example.org         # 200, with no certificate error
+sudo certbot certificates                # shows the name and the expiry date
+sudo certbot renew --dry-run             # tests the renewal
+sudo ss -tlnp                            # nginx on 80 and 443; python3 only on 127.0.0.1:8080
+```
+
+### 3.5 Add people and receivers
+
+**First check the name of the deployment** (`name` under `[website]` in `/etc/rino/server.conf`, or `sudo bash install.sh --name W2DQ`). It is shown as "RINO W2DQ", also in authenticator apps, which keep the name they were given.
+
+Install an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator, Aegis or 1Password. Super Admins need one.
+
+Add yourself as Super Admin. It asks for a password of at least 10 characters:
+
+```
+sudo rino-ctl user add alice --admin --email alice@example.org
+```
+
+Log in at `https://rino.example.org`, scan the QR code, enter the code, and save the recovery codes. Then click **Admin**, and add everybody else there. See section 6, "Users and access".
+
+Then install the clients (section 4). Each asks to join. On the **Admin** page, under **Clients that ask to join**, compare the code with the one that the client's installer shows, look at the position on the map, and click **Accept**. A Super Admin can also make tokens by hand there. Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
+
+**Set up backups now:** see [docs/OPERATIONS.md](docs/OPERATIONS.md), section 3.
+
+## 4. Install a receiver
+
+Repeat this at every site.
+
+### 4.1 Install the software
+
+Copy the zip file to the receiver (section 2.6), log in there, and:
+
+```
+sudo apt update && sudo apt install -y unzip
+sudo unzip -q -o ~/RINO_2026-12-29_v2.1.2.zip -d /usr/local/src/RINO_2026-12-29_v2.1.2
+cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/receiver
+sudo bash install.sh
+```
+
+**It asks for everything it needs:** lab or internet and the server's address, site ID, position, and what each SDR that it finds shall listen to. It writes their serial numbers into the settings, makes the token, and asks the server to let it join; a Super Admin accepts it on the Admin page. [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md), section 3, explains each question. **You can then go on with section 4.4.** Sections 4.2 and 4.3 are for doing it by hand.
+
+One effect to know: it blocks Ubuntu's TV driver, so an RTL-SDR dongle in this computer can no longer be used for watching TV.
+
+**Server in lab mode?** Use `sudo bash install.sh --lab SERVER-IP`; see [docs/LAB.md](docs/LAB.md).
+
+Add `--soapy` to the last line only for SDRs other than RTL-SDR, Nooelec and HackRF. Then **restart the PC**, so that Ubuntu's TV driver lets go of the dongles.
+
+### 4.2 Identify each SDR, by hand
+
+**RTL-SDR and Nooelec NESDR.** RINO works with any serial number, also the `00000001` that many dongles have from the factory. List them with `sudo rino-receiver --list-sdrs`. **Only if two of them have the same number,** give each its own; the installer can do that for you. By hand, plug in **one dongle at a time**. The numbers here are only examples:
+
+```
+sudo rtl_eeprom -s 70CM0001      # the dongle on the 70 cm antenna
+```
+
+Unplug it, plug in the next, and:
+
+```
+sudo rtl_eeprom -s 2M000001      # the dongle on the 2 m antenna
+```
+
+Unplug and reconnect them all, label them, and list them with `rtl_test -t`.
+
+**HackRF.** Run `hackrf_info` and copy the "Serial number". With a single HackRF, `device` can stay empty.
+
+### 4.3 Enter the settings, by hand
+
+```
+sudo nano /etc/rino/receiver.conf
+```
+
+Set at least these. The rest of the file can stay as it is. **After `device =`, enter the serial numbers of your own SDRs,** as `sudo rino-receiver --list-sdrs` shows them:
+
+```
+[site]
+id = NORTH-01
+name = Hilltop
+latitude = 41 37.278 N
+longitude = 72 40.827 W
+
+[server]
+url = https://rino.example.org
+token = THE-TOKEN-FROM-THE-SERVER
+
+[sdr1]
+driver = rtlsdr
+device = 00000001
+frequency = 441.625
+
+[sdr2]
+driver = rtlsdr
+device = 00000002
+frequency = 144.610
+```
+
+**GPS position.** All of these mean the same place: `41.62130`, `41.62130 N`, `41 37.278 N`, `41 37 16.7 N`. Without a letter, west and south are negative: `-72.68045`.
+
+**Using a HackRF** for a band: change that section to
+
+```
+driver = hackrf
+device =
+lna_gain = 24
+vga_gain = 30
+amp = no
+```
+
+**Only one SDR?** Set `enabled = no` in the other sections.
+
+### 4.4 Calibrate each SDR
+
+An SDR's crystal may be several kHz off at 441 MHz, enough to miss a signal. This matters most for HackRF and for dongles without a TCXO. For each SDR:
+
+```
+sudo rino-receiver --calibrate sdr1
+```
+
+When asked, transmit on that frequency for about 5 seconds, from a radio nearby at low power. Follow your licence rules, and choose a quiet moment, because you will key the repeater. The command prints a line such as `ppm = 12.4`. Put it in that SDR's section. The result is only as accurate as the radio you use.
+
+### 4.5 Check everything
+
+```
+sudo rino-receiver --check
+```
+
+It should show the position with a link to confirm it on a map, `radio OK` for each SDR, `Clock OK` and `Server OK`. It uses the service's own user, so it also proves that the service may use the radios. Open the link and make sure the marker is at your antenna.
+
+### 4.6 Start it
+
+```
+sudo systemctl start rino-receiver
+journalctl -fu rino-receiver
+```
+
+It also starts by itself whenever the PC starts. On the website, the site turns light blue in the receiver list within 15 seconds, and appears on the map with its circle.
+
+## 5. Test
+
+1. With the map open, key a radio on the repeater input, with the 162.2 Hz tone, for 5 seconds.
+2. Each site that hears it shows a popup on the map, and turns orange in the receiver list.
+3. A few seconds after you stop, **Listen** and **IQ** appear when you open that line in the list.
+4. Key the radio with another tone. Nothing should appear.
+
+**Try it without any hardware:** on any Ubuntu PC, run
+
+```
+sudo apt install -y python3-numpy python3-aiohttp python3-requests openssl
+cd /usr/local/src/RINO_2026-12-29_v2.1.2/rino/demo
+bash run-demo.sh
+```
+
+and open the address it prints. It runs a private server and five simulated receivers at the sample locations, with 70 cm and 2 m transmissions that overlap. It also prints the codes of the Super Admin and the Super User, so no phone is needed. Nothing is installed, and Ctrl+C removes it.
+
+**Simulate one SDR on a real receiver:** set `driver = sim` for an SDR. It pretends to hear an 8-second transmission every 30 seconds. Optional extra settings: `sim_period`, `sim_length`, `sim_delay`, `sim_snr`, `sim_tone`.
+
+## 6. Use the map
+
+- **The map reports which sites heard a signal.** Every receiver has the same dot and the same circle, whatever it is doing. The circle only marks the receiver: it does not show range, signal strength or where a transmitter is.
+- **A popup** means that site is hearing a signal. If it hears 2 m and 70 cm together, the popup lists both. It stays for 10 seconds after the signal ends. Opening an older transmission shows popups at the sites that heard it.
+- **The receiver list** shows each site's state: light blue is listening, orange is receiving, grey is offline.
+- **Signal** is dB above that site's own noise.
+- **Offset** is how far off frequency the transmitter was, as seen by that SDR. Compare readings from the same SDR only. A similar offset and tone on different days suggests, but does not prove, the same radio.
+- **Click a transmission** to see which sites heard it, listen, download the IQ, add a note, or use **Flag as possible Interference**. Normal users send the same tone, so all repeater traffic is listed; flags mark the ones that matter and protect them from automatic deletion.
+- **Back to live view** closes an opened transmission.
+- **Glow:** a dot glows orange while its site receives, and light blue when you click it. The glow is the same for every site: it does not show how strong a signal is. It follows the idea of the bloom effect in ArcGIS, but RINO draws it itself, without Esri's software. Set its strength with `[map] bloom`; it is brightest with `style = dark`.
+- **Click a dot** to see the site. Super Users can open the device from there, and Super Admins can change its settings.
+- **Changes to receivers** lists every change of settings in the last 14 days, with its state.
+- **"Uncertain"** in the list means that something about a transmission is in doubt. Click it to read what: a site that is not verified, an uncertain clock, lost samples, a recording that was cut short, or sites that heard it begin or end at different times.
+- **Which reports belong together** is decided by time and frequency alone. Two stations that transmit together can look like one, so treat the list of sites as a good guess, not as proof.
+- **Sites that heard nothing** are named only if they were certainly listening. The others are listed as "not known".
+
+### Estimated area of the transmitter (phase 2)
+
+Click a transmission that has ended. If at least 3 sites heard it, the map shows in orange where the transmitter probably was:
+
+- **Darker orange:** the most likely area, meant to hold the transmitter at least half of the time.
+- **Lighter orange:** the wider area, meant to hold it about 9 times out of 10.
+
+**Zoom to area** closes the popups and shows the whole area. The live view, and the circles and dots of the sites, stay as they are.
+
+**How it works.** RINO compares how strongly each site heard the signal, and also uses the sites that were listening but heard nothing. It needs no extra hardware and no calibration. The transmitter's power is unknown, so all plausible powers are considered.
+
+**How accurate it is.** Expect a search area, never an address. These are results from 1,600 simulated transmissions, with random terrain and uneven sites:
+
+| Sites, and where the transmitter was | Typical darker area | Typical lighter area | It was inside: darker / lighter |
+|---|---|---|---|
+| 8 sites, transmitter within 7 miles | 19 sq mi | 112 sq mi | 76% / 98% |
+| 8 sites, within 15 miles | 39 sq mi | 208 sq mi | 52% / 96% |
+| 5 sites, within 7 miles | 35 sq mi | 211 sq mi | 76% / 98% |
+| 5 sites, within 15 miles | 58 sq mi | 351 sq mi | 53% / 94% |
+
+These are simulations. Real terrain can be harsher, so test it with transmissions whose position you know, and adjust `[location]` in `server.conf`: raise `spread_db` if areas are often wrong.
+
+**To get smaller areas:** more sites, spread around the repeater and not in a line; similar antennas at similar heights; fixed gain (not `auto`) that does not overload; working SDRs at every site.
+
+**What to keep in mind**
+
+- An estimate is not proof of who transmitted. Use it to decide where to go listening with a directional antenna. Do not confront anyone or enter private property; pass your evidence to your club's repeater committee, the ARRL Volunteer Monitor program, or the FCC.
+- Two stations transmitting at once, or one that is moving, give a wrong area.
+- A fixed transmitter gives nearly the same readings, and the same error, each time. Many recordings from one place do not make the area more accurate.
+- Only sites with an approved position, a good clock and a complete recording are used. The text under the map says which were left out and why.
+- Water is not excluded: part of an area may lie over the bay or the Sound.
+- Transmissions recorded before version 1.7 get an area too, but without the sites that heard nothing.
+
+**Settings.** In `server.conf`, section `[location]`: `enabled`, `min_sites`, `distance_exponent`, `spread_db` and `reach_miles`. Each is explained there. The color is `search_area` under `[colors]`. Restart the server after a change.
+
+### Users and access
+
+There are three roles, and a shared password:
+
+| | Read only | Super User | Super Admin |
+|---|---|---|---|
+| See the map, listen, download IQ | Yes | Yes | Yes |
+| Flag transmissions, write notes | No | Yes | Yes |
+| Devices page: uptime, events, reports, alerts | No | Yes | Yes |
+| Change frequencies and settings of receivers | No | No | Yes |
+| Users, sites, access, log with network addresses | No | No | Yes |
+
+**The shared password** gives read only access to anybody who has it, without a user name. A Super Admin makes it on the Admin page; it is shown only once. It ends after 30 days at the latest, and everybody who used it is then logged out. **Renew** makes a new one and ends the old one at once. On the main page, people click "I have a shared password without a user name". The log shows when and from which address it was used, but it cannot show by whom: for people who come regularly, make an account.
+
+**The Admin page** shows health, the log and the receivers, approves or quarantines sites, adds, disables and removes users, changes roles, email addresses and passwords, and removes a lost authenticator app. The last Super Admin cannot be removed, disabled or given another role. Every 15 minutes, a change there asks for your password and a new code.
+
+**The Devices page** and changing receivers are described in [docs/DEVICES.md](docs/DEVICES.md).
+
+![The Devices page](demo/demo-6-devices.png)
+
+![Changing the settings of a receiver](demo/demo-7-change-settings.png)
+
+![A confirmed change, shown beside the map](demo/demo-8-change-confirmed.png)
+
+**The main page** shows "About this page" and the login box. It is all that people without a login can see: no map, no sites, no frequencies, no signals, no recordings. After the login you go to the map, at `/map`. This cannot be turned off.
+
+Write your own text for "About this page" in `server.conf`, under `[website] about`, and restart the server. Everybody on the internet can read it, so do not put anything private in it.
+
+**Authenticator app codes (MFA).** Super Admins and Super Users always need an app; read only users decide for themselves, unless you choose "Required for everyone" on the Admin page. Users set it up on their Account page: scan the QR code, enter the code shown, and save the 10 recovery codes. After that, each login asks for a code, and so do changes of the password, email address or recovery codes. Each code works once. Users who must have an app but do not yet are taken to the setup first. It needs a correct clock on the server and the phone.
+
+**In lab mode** ([docs/LAB.md](docs/LAB.md)) nobody has to use an app, unless you install with `--with-app` or choose "Required for everyone". As soon as the server gets a domain name, the app is required again, also for people who are logged in.
+
+**Several deployments, one phone:** each entry in the app carries the name of its deployment, such as "RINO W2DQ", and its own code.
+
+**Lost phone:** use a recovery code, or ask a Super Admin to remove the authenticator app. If the only Super Admin is locked out, run this on the server: `sudo rino-ctl user mfa-reset NAME`.
+
+### Password resets by email
+
+This is off until you enter a mail account. RINO sends mail through a provider; it is not a mail server.
+
+1. Get SMTP details (server, port, user name, password) from a mail provider.
+2. Linode blocks outgoing mail on ports 25, 465 and 587 for some new accounts. Ask Linode support to open them, or use a provider that also offers port 2525.
+3. Edit `/etc/rino/server.conf`:
+
+   ```
+   [email]
+   enabled = yes
+   host = smtp.your-provider.example
+   port = 587
+   security = starttls
+   username = your-user
+   password = your-password
+   from = RINO <rino@example.org>
+   ```
+
+   Check that `public_url` under `[access]` is the address of your website. The installer sets it.
+
+4. Test it, then restart:
+
+   ```
+   sudo rino-ctl email-test you@example.org
+   sudo systemctl restart rino-server
+   ```
+
+The login page then shows **Forgot your password?** The emailed link works once, for 30 minutes. An authenticator code is still needed afterwards. Super Admins can also add a user without a password: RINO emails them a link, valid for 48 hours, to choose their own. Users are told by email about changes to their password, address or authenticator app.
+
+### Circles around the receivers
+
+On the Admin page, under "Circles on the map", you can turn the circles on or off and set the radius, color, line thickness and fill. Open maps change as soon as you save. All receivers always get the same circle.
+
+The starting values are in `server.conf`, section `[map]`: `circle_show`, `circle_miles`, `circle_color`, `circle_width` and `circle_fill`. What is chosen on the Admin page is used instead, until you click **Go back to the values in server.conf**.
+
+### Colors and map style
+
+All page colors are settings on the server. Edit `/etc/rino/server.conf`, restart the server, and reload the page:
+
+```
+sudo nano /etc/rino/server.conf
+sudo systemctl restart rino-server
+```
+
+| `[colors]` setting | Original | Used for |
+|---|---|---|
+| `page` | `#0a3557` | Behind everything, and the login page |
+| `panel` | `#0b4672` | Header, side panel, popups |
+| `field` | `#083050` | Buttons, menus, boxes to type in, the opened transmission |
+| `line` | `#3f8fc4` | Thin lines and borders |
+| `accent` | `#f56a00` | Bright orange: name plate, main buttons, header line |
+| `accent_text` | `#ff9a3d` | Orange text on blue |
+| `text` | `#ffffff` | Text on blue |
+| `on_accent` | `#ffffff` | Text on orange |
+| `listening`, `receiving`, `offline` | `#7cc7f5`, `#ff7a00`, `#8fa6b5` | State squares in the receiver list; `receiving` also marks live transmissions |
+| `map_marker` | `#0b5fa5` | Dots and circles on the map, the same for every site |
+| `search_area` | `#f56a00` | Estimated area of a transmitter |
+
+A color is `#` and six hexadecimal digits. To return to an original color, leave the setting empty. If a color is mistyped, the server does not start, and `journalctl -u rino-server` names the setting. Keep enough contrast: white text needs a fairly dark blue behind it.
+
+The map's own colors are those of the standard OpenStreetMap street map. `style = dark` under `[map]` darkens it.
+
+## 7. IQ files
+
+Recordings are in [SigMF](https://sigmf.org), an open format: 16-bit complex samples at 24 kHz, plus a text file with frequency, time and position. The **IQ** link downloads both in one `.sigmf` file, which is a plain tar archive (`tar xf FILE.sigmf`). Inspectrum and GNU Radio can read the data.
+
+They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file name holds the site ID, SDR, frequency and UTC time. If the internet is down, a receiver keeps recording and uploads when it returns.
+
+## 8. Maintenance
+
+| Task | Command |
+|---|---|
+| Users, without the website | `sudo rino-ctl user list`, `user add NAME --admin`, `user role NAME superadmin`, `superuser` or `readonly`, `user passwd NAME`, `user email NAME ADDRESS`, `user mfa-reset NAME`, `user disable NAME`, `user enable NAME`, `user remove NAME` |
+| Settings made on the Admin page | `sudo rino-ctl settings list`, `settings reset` |
+| Test email | `sudo rino-ctl email-test ADDRESS` |
+| Sites | `sudo rino-ctl receiver list`, `receiver approve ID`, `receiver quarantine ID --reason TEXT`, `receiver remove ID` |
+| Tokens of sites | `sudo rino-ctl receiver new-token ID --overlap HOURS`, `receiver revoke ID` |
+| The log: who did what, from where | `sudo rino-ctl audit`, `audit --verify`, `audit --json` |
+| Uptime, events and settings of receivers | `sudo rino-ctl device list`, `device events ID`, `device settings ID` |
+| Shared password | `sudo rino-ctl shared-password new`, `status`, `end` |
+| At a site: settings in use, their history, back to the file | `sudo rino-receiver --show-config`, `--remote-log`, `--remote-reset` |
+| Check settings before a restart | `sudo rino-ctl check-config`, `sudo rino-receiver --check-config` |
+| Back up, check and restore | `sudo rino-backup create`, `verify FILE`, `restore FILE`: see docs/OPERATIONS.md |
+| Files for asking for help | `sudo rino-ctl support-bundle > FILE`, `sudo rino-receiver --support-bundle > FILE` |
+| Update from GitHub | `sudo rino-update`; `--check` only looks |
+| Restart after changing settings | `sudo systemctl restart rino-server` or `rino-receiver` |
+| Logs | `journalctl -fu rino-server` or `rino-receiver`; for nginx, `/var/log/nginx/error.log` and `access.log` |
+| Change nginx settings | Edit `/etc/nginx/sites-available/rino`, then `sudo nginx -t && sudo systemctl reload nginx` |
+| Ask the installer's questions again, on a client | `sudo bash install-client.sh --setup` |
+| SDRs connected to a client | `sudo rino-receiver --list-sdrs` |
+| Clients that ask to join, without the website | `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver refuse SITE CODE` |
+| State and release of the server | `https://YOUR-SERVER/status`, with a login; in a lab without |
+| State of a client, on its local network | `https://IP-OF-THE-CLIENT:8443` |
+| Name of the deployment | `sudo bash install.sh --name W2DQ`, or `name` under `[website]` in `server.conf` |
+| Certificate status and renewal | `sudo certbot certificates`, `sudo certbot renew --dry-run` |
+| Change the server's name | Point the new name at the server, run `sudo bash install.sh NEW-FQDN`, then at every receiver `sudo bash install.sh --server NEW-FQDN` |
+
+**Back up** the server every night, encrypted and while it runs. Make a passphrase once, keep a copy of it elsewhere, and turn the timer on:
+
+```
+sudo sh -c 'umask 077; head -c 24 /dev/urandom | base64 > /etc/rino/backup.passphrase'
+sudo cat /etc/rino/backup.passphrase
+sudo systemctl enable --now rino-backup.timer
+```
+
+The backups are in `/var/backups/rino`. Copy them to another computer. Restoring is described in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+**Update** with `sudo rino-update` ([docs/GITHUB.md](docs/GITHUB.md)), or with a zip file. From an earlier version (called Repeater Watch or Repeater Input Recon; the installers move its settings, users and recordings to RINO): unpack the new package as in section 2.6 and run `sudo bash install.sh` in `server` (no name needed: it keeps the present one), then in `receiver` at each site. Settings, users and recordings are kept. The database is copied first, and if the new version does not start, the old one returns. `sudo bash install.sh --rollback` goes back later. **Read the top of [CHANGELOG.md](CHANGELOG.md) first.** Update the server first; it also works with receivers that still run an earlier version. Update those too, because they then send a better average signal level. Versions before 1.5 used the Caddy web server: the installer replaces it with nginx, gets a new certificate, and switches Caddy off. If the certificate cannot be issued, it goes back to Caddy. **From 1.6 or earlier: all existing users become read only.** Make yourself Super Admin with `sudo rino-ctl user role NAME superadmin`. The circles are now set once for all sites, on the Admin page. A `circle_miles` line in an older `receiver.conf` is ignored.
+
+**Uninstall:** `sudo systemctl disable --now rino-server` (or `-receiver`), and on the server `sudo rm /etc/nginx/sites-enabled/rino && sudo systemctl reload nginx`. Then delete `/opt/rino`, `/etc/rino`, `/var/lib/rino*`, `/usr/local/bin/rino-*`, `/etc/systemd/system/rino-*` and, on a receiver, `/etc/modprobe.d/rino-rtlsdr.conf`.
+
+## 9. Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `cannot execute ... install.sh: Permission denied` | Start it with `sudo bash install.sh`, and unpack the zip file on the computer itself: section 2.6. |
+| The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in the Linode Cloud Firewall and ufw. Remove a wrong AAAA record. Then run `install.sh` again. Details: `/var/log/letsencrypt/letsencrypt.log`. |
+| The browser shows a certificate error or no answer | Use the exact FQDN, not the IP address (in lab mode: [docs/LAB.md](docs/LAB.md), section 5). Check the expiry date with `sudo certbot certificates`. |
+| "502 Bad Gateway" | The application is not running: `sudo systemctl status rino-server`, then `journalctl -u rino-server`. |
+| Nobody can flag or open the Admin page | There is no Super Admin: `sudo rino-ctl user role NAME superadmin`. |
+| Authenticator codes are refused | Set the phone's time to automatic, and check the server with `timedatectl`. Each code works only once. |
+| No email arrives | Run `sudo rino-ctl email-test ADDRESS`. A time-out usually means that Linode blocks the port. Look in the spam folder, and use a sender address that your provider accepts. |
+| `--check` says that recordings are too large for the server | Lower `max_seconds` in `receiver.conf`, or raise `max_upload_mb` in `server.conf` and run the server's `install.sh` again: it adjusts nginx. |
+| A new site is "Not verified" | Approve its position on the Admin page. |
+| "Clock FAILED", or "Time uncertain" | At the site: `sudo timedatectl set-ntp true`, and allow 123/UDP outward. With a GPS clock, set `clock = trusted` in `receiver.conf`. |
+| Uploads are refused with "507" | The server's storage is full. See the Health section of the Admin page. |
+| Files named `.rejected` at a site | The server refused them. See docs/OPERATIONS.md, section 2. |
+| The service does not start after a change of the settings | `sudo rino-ctl check-config` or `sudo rino-receiver --check-config` names the line. |
+| A recording folder on another disk is refused | Set `directory`, then run `install.sh` again: it gives the service access. |
+| "does not accept this site id and token" | `id` and `token` must match what the server printed. Make a new one with `receiver new-token ID`. |
+| "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
+| "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Run the installer with `--setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
+| "in use by another program" | Stop the service before `--check` or `--calibrate`: `sudo systemctl stop rino-receiver`. |
+| Nothing is reported | Calibrate the SDR. Then set `report_without_tone = yes` for a while: if the signal appears, look at its tone. |
+| Too many or false reports | Raise `squelch_db` to 10 or 12. |
+| "The gain is too high" | Lower `gain`, or `lna_gain` and `vga_gain`. |
+| "samples were dropped" | The PC or board is too slow, too hot or short of power. Run `sudo rino-receiver --benchmark`. Use RTL-SDR instead of HackRF, or a faster PC. |
+| "clock is off by" on the map | Run `timedatectl` at the site and turn on network time. |
+| An RTL-SDR Blog V4 does not work well | It needs a recent driver. Follow the V4 instructions at rtl-sdr.com. |
+
+## 10. Security
+
+- All traffic uses TLS 1.2 or 1.3, with a certificate for the server's FQDN. nginx refuses other names and the bare IP address. Only in lab mode, for test networks, does it answer to IP addresses, with a certificate authority of its own that the receivers check. Receivers refuse a plain `http://` server and check the certificate.
+- Each person has their own password, stored only as a salted scrypt hash. Ten wrong passwords for an account from one address, or 30 from everywhere, block further attempts for 15 minutes; the account's owner can still log in from an address used before. Eight wrong authenticator codes block that user's codes. The counts survive a restart.
+- Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
+- Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
+- A client can ask to join without a login. That changes nothing until a Super Admin accepts it, after comparing a code. The server gets only a hash of the token. `join = no` turns it off.
+- The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
+- Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).
+- Receivers fetch their settings over the connection they open themselves. No port is open at a site. Only the radio settings can be changed, never the software, the server address or the token. **Whoever takes over a Super Admin's account can still make sites deaf,** so keep these accounts few. The change would be in the log, beside the map, and at the site.
+- Each site has its own token, and can only report as itself. A site cannot move itself on the map: a Super Admin approves positions.
+- A finished report and its recording never change. The SHA-256 of each recording is stored.
+- Without a login nothing can be seen but the main page and its description. Everyone who is logged in sees the exact receiver positions.
+- The operator of the server can change everything. The records show what the system received; they are not sealed against its own administrators.
+
+## 11. Limits
+
+- Monitoring 2 m and 70 cm at the same time needs at least 2 SDRs. One SDR covers only one band: frequencies up to about 190 kHz apart with an RTL-SDR, or 1.9 MHz with a HackRF.
+- It needs about 0.6 s of steady tone before it reports, so very short key-ups are missed.
+- Jamming without the CTCSS tone is ignored unless `report_without_tone = yes`.
+- Samples that are lost inside the USB driver of an RTL-SDR or HackRF cannot be seen, because their programs do not report them. Losses inside RINO are marked.
+- After a power cut, up to about 30 seconds of the recording under way may be missing.
+- Estimated areas are rough: see section 6. They need at least 3 sites that heard the signal.
+
+## 12. Files
+
+```
+receiver/  install.sh, receiver.conf.example, rino-receiver.service
+receiver/rino_receiver/
+    config.py     reads and checks receiver.conf
+    sources.py    RTL-SDR, HackRF, SoapySDR and simulated radios
+    dsp.py        channel filter, FM demodulator, CTCSS measurement
+    monitor.py    detects, records and reports signals; recovery after a power cut
+    clock.py      is the computer's clock right?
+    uplink.py     live reports, the upload queue, heartbeats
+    status.py     the status page for the local network
+    wizard.py     the installer's questions: finds SDRs, makes the token, joins the server
+    remote.py     settings from the dashboard: trying, going back, history
+    tools.py      position check, radio test, calibration, support bundle
+server/    install.sh, server.conf.example, nginx-rino.conf.template, rino-server.service,
+           rino-backup.service, rino-backup.timer
+server/rino_server/
+    app.py        receiver API, website, live updates
+    checks.py     strict checks of what is received
+    accounts.py   logins, roles, authenticator codes, email resets, settings
+    enroll.py     clients that ask to join, tokens made on the website
+    status.py     the server's status page
+    devices.py    settings of receivers, uptime, reboots, reports
+    db.py         database, trust, grouping into transmissions, the log
+    storage.py    IQ files: limits, safe storing, recovery
+    health.py     health and alerts
+    backup.py     the rino-backup command
+    support.py    support bundle
+    audio.py      turns IQ into audio
+    locate.py     estimated area of a transmitter
+    ctl.py        the rino-ctl command
+    static/       web pages, the Leaflet and QR code libraries, and the font
+install-server.sh, install-client.sh   start here
+rino-update.sh   installs and updates from GitHub; becomes the command rino-update
+docs/      installing, GitHub, remote receivers, logging, operations, messages, dependencies, release checklist
+demo/      run-demo.sh: the whole system with five simulated sites; screenshots
+tests/     run with: pytest tests (see CONTRIBUTING.md)
+tools/     bill of materials, building a release
+```
+
+This code is under the MIT licence. It uses Python, NumPy, Requests, aiohttp, SQLite, GnuPG, curl, rtl-sdr, hackrf, SoapySDR, nginx, Certbot, Leaflet, qrcode-generator, the Chakra Petch font and OpenStreetMap, all open source.

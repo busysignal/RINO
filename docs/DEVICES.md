@@ -1,0 +1,125 @@
+# Remote receivers: installing, updating and managing
+
+"Device" and "receiver" mean the same: a computer with SDRs at a site. Everything in sections 3 to 7 needs RINO 2.0 or later at the site and on the server.
+
+## 1. Who may do what
+
+| | Read only and shared password | Super User | Super Admin |
+|---|---|---|---|
+| Map, listen, download IQ, estimated areas | Yes | Yes | Yes |
+| See that a receiver's frequencies changed | Yes | Yes | Yes |
+| Flag transmissions, write notes | No | Yes | Yes |
+| Devices page: uptime, events, revisions, reports, alerts | No | Yes | Yes |
+| Network addresses | No | No | Yes |
+| **Change settings of a receiver** | No | No | **Yes** |
+| Users, sites, tokens, clients that ask to join, access, shared password, log | No | No | Yes |
+
+Super Admins and Super Users need an authenticator app (not in lab mode). A change of settings also needs a login, or a password-and-code check, from the last 15 minutes. The server checks all this for each request; hiding a button is not the protection.
+
+## 2. Install and update a device
+
+**New device**
+
+1. Unpack the package on the device in `/usr/local/src` (README.md, section 2.6), or use the `curl` line for clients.
+2. `sudo bash install-client.sh`. It finds the SDRs, asks for the server, site ID, position and frequencies, makes the token, and asks to join.
+3. On the Admin page, compare the code and click **Accept**. From now on its settings can be changed from the dashboard.
+
+[INSTALL-CLIENT.md](INSTALL-CLIENT.md) explains each question. README.md, section 4, has the details, also for the serial numbers of the SDRs.
+
+**Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update` ([GITHUB.md](GITHUB.md)). Or with a zip file: unpack the new package in `/usr/local/src`, `cd` to its folder `rino/receiver`, `sudo bash install.sh`. A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo bash install.sh --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
+
+RINO does not install software on devices from the dashboard, and cannot restart the computer there. That is on purpose: somebody who takes over the server must not be able to run programs at every site. Use SSH for it.
+
+**Point a device at another server:** `sudo bash install.sh --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The new server must know its site ID and token.
+
+**Remove a device:** `sudo rino-ctl receiver remove NORTH-01`. Its recordings and the record of its settings stay. A new device that later gets the same ID does not receive the old settings.
+
+**Look at a device on site:** its status page, `https://IP-OF-THE-CLIENT:8443`, shows temperature, connection, SDRs and settings, without a login, on the local network only: [INSTALL-CLIENT.md](INSTALL-CLIENT.md), section 4.
+
+## 3. Change what a receiver listens to
+
+Open the receiver: click its dot on the map and then **Open and change settings**, or use the **Devices** page. Change the values, write the reason, and click **Send to the receiver**.
+
+| Can be changed from the dashboard | Only in `receiver.conf` at the site |
+|---|---|
+| Frequencies and their tones, up to 20 for each radio | Site ID, name, position |
+| Squelch, gain, ppm | Token, server address |
+| Reporting signals without the right tone | Folders and storage limits |
+| Length of recordings, seconds before a signal | Kind, serial number and sample rate of each SDR; gains of a HackRF |
+
+Frequencies of one radio must lie close together: about 190 kHz with an RTL-SDR. RINO refuses others and says so.
+
+### The four steps, and the double check
+
+| Step | What it means |
+|---|---|
+| **Ordered** | Saved as a new revision with your name, network address, reason and a SHA-256 checksum. It can never be edited. Until the receiver has it, you can cancel it |
+| **Sent** | The receiver fetched it with its heartbeat, at most 15 seconds later |
+| **First check** | The receiver tested the settings, restarted its radios, and reported what they are *really running*. The server compared that value by value, and the checksum |
+| **Confirmed** | At least 10 seconds later, a second report matched again and every radio works |
+
+This takes 15 to 40 seconds. The radios stop for a few seconds, and a recording under way is finished first.
+
+**If something is wrong, the receiver keeps or returns to the settings it had:** a wrong value, a damaged message, a radio that does not work within 45 seconds, or a power cut during the change. The dashboard then shows "Failed" with the reason, and an alert. If a site is offline, the change waits until it is back.
+
+**Going back:** open **Revisions**, click **Put these settings in the form** or **Put the settings before it in the form**, and send. That is a new revision with its own entry.
+
+**At the map:** every change of the last 14 days is listed beside the map for all users, with its state, but without the name of who did it.
+
+### At the site
+
+`receiver.conf` is never rewritten. Settings from the dashboard are kept in `remote/` inside the recordings folder, and are used instead of the values in the file.
+
+| Command | |
+|---|---|
+| `sudo rino-receiver --show-config` | What is in use, and where it comes from |
+| `sudo rino-receiver --remote-log` | Every order: when, by whom, why, what, and the result. Also checks that no line was altered |
+| `sudo rino-receiver --remote-reset` | Uses `receiver.conf` again after a restart. The dashboard then shows "Changed at the site" |
+| `[remote] allow = no` in `receiver.conf` | This site accepts no changes. After a restart it uses only its own file |
+
+## 4. Chain of custody of a change
+
+Two independent records are kept, one on the server and one at the site. They hold the same revision number and SHA-256, so they can be compared.
+
+| | Server | Site |
+|---|---|---|
+| Where | Database: `config_revisions` and the log `audit`; also the system journal | `/var/lib/rino-receiver/remote/history.log` and `revisions/` |
+| Who | User name, role, network address | User name and role, as sent by the server |
+| What | All settings before and after, SHA-256 | The same |
+| Why | The reason that was typed | The same |
+| When | Ordered, sent, first check, confirmed | Received, in use or failed |
+| Protected by | Database locks against changing or deleting; a hash chain | A hash chain |
+| Show it | Device, **Revisions**; `sudo rino-ctl device settings SITE` | `sudo rino-receiver --remote-log` |
+| Check it | `sudo rino-ctl audit --verify` | The same command |
+| Export | CSV links in the device; `sudo rino-ctl audit --last 100000 --json` | Copy the file |
+
+## 5. Uptime, heartbeats and reboots
+
+Each receiver checks in every 15 seconds. The server counts these heartbeats in slots of 5 minutes and keeps them for 30 days (`[receivers] heartbeat_keep_days`, up to 400).
+
+- **Uptime** is the share of heartbeats that arrived. One missed heartbeat in 5 minutes is not counted. Only time during which the server itself was running is measured, so a server that was off lowers nobody's uptime. Days are UTC days.
+- **Offline** is noted after 60 seconds without a heartbeat.
+- **Reboots** are recognized by Linux's boot number. They are noted as an event and shown as an alert for 24 hours. A restart of only the RINO program is an event too, and an alert from the third in a day.
+- **Events** also hold: online again and after how long, new version, new network address, and each step of a change of settings. They are kept as long as the log (400 days).
+
+## 6. Reports
+
+In each device: **uptime by day**, **events** and **all revisions** as CSV files for a spreadsheet, for the last 30 days. For another period, change `days=30` in the address of the download, up to the time that is kept. Each download is noted in the log. On the server:
+
+```
+sudo rino-ctl device list
+sudo rino-ctl device events NORTH-01 --days 30
+sudo rino-ctl device settings NORTH-01
+```
+
+## 7. When something is not right
+
+| What you see | What to do |
+|---|---|
+| "cannot be set from here" | The site runs a version before 2.0, or has never connected |
+| "This site does not allow changes from here" | `[remote] allow = no` in its `receiver.conf` |
+| Stays at "Waiting for the receiver to check in" | The site is offline |
+| Failed: "the radio did not work with it" | The SDR refused the frequency or gain, or came loose. The earlier settings are in use |
+| Failed: "the settings are for sdr1, and this receiver has ..." | A radio was added or removed in `receiver.conf`. Open the device again and send again |
+| "Changed at the site" | Somebody there used `--remote-reset`, set `allow = no`, or changed the radios. Ask them, or send the settings again |
+| "Somebody else has changed these settings meanwhile" | Close the device, open it, and look at the newest revision |
