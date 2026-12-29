@@ -26,6 +26,8 @@ bash tools/github.sh
 
 It adds the release as one commit to what is in the repository already, and as a tag such as `v2.1.2`. Servers and clients take the newest **tag**. A release that is on GitHub never changes: a correction needs a new number.
 
+**If Claude uploads for you:** Claude can update the branch `main`, but not make tags. So you release each version yourself: open https://github.com/busysignal/RINO/releases/new, choose **Tag: Create new tag**, enter the version, such as `v2.1.2`, with **Target: main**, and click **Publish release**. Until then, no server or client takes it.
+
 ## 2. Connect a server or client, once
 
 **With RINO 2.1.2 or later already on it:**

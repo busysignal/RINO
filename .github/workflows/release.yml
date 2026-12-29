@@ -9,10 +9,14 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: the tag is the version
         run: test "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' server/rino_server/__init__.py)" = "$GITHUB_REF_NAME"
       - run: python3 tools/release.py /tmp/out "$(date -u +%F)"
-      - run: gh release create "$GITHUB_REF_NAME" /tmp/out/* --title "RINO $GITHUB_REF_NAME" --notes "See CHANGELOG.md. Checksums are in the file SHA256SUMS."
+      - name: add the packages to the release, or make it if only the tag was pushed
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "RINO $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+          gh release upload "$GITHUB_REF_NAME" /tmp/out/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}

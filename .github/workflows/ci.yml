@@ -12,7 +12,7 @@ jobs:
   style:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pip install --break-system-packages ruff
       - run: ruff check .
       - run: sudo apt-get update -q && sudo apt-get install -y -q shellcheck
@@ -27,7 +27,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -q && sudo apt-get install -y -q python3-numpy python3-aiohttp python3-requests python3-pytest python3-coverage gnupg openssl
       - if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -40,7 +40,7 @@ jobs:
     # A real installation with systemd and nginx: fresh, repeated, broken and rolled back.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           echo "127.0.0.1 rino.example.test" | sudo tee -a /etc/hosts
           sudo mkdir -p /etc/ssl/rino
@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: python3 tools/sbom.py > sbom.json
       - run: |
           pip install --break-system-packages pip-audit
