@@ -1,6 +1,6 @@
 # Adding a receiver, on one page
 
-Two people do it together: a **Super Admin** of the website, and the **operator** at the site. It takes about 15 minutes, and a phone call at the end helps.
+Two people do it together: a **Super Admin** of the website, and the **operator** at the site. A phone call at the end helps.
 
 ![Flow chart: who does what, and what is shared](add-a-receiver.svg)
 
