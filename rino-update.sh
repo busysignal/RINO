@@ -3,7 +3,8 @@
 #
 #   sudo rino-update                 update what is installed here to the newest release
 #   sudo rino-update --check         only say whether there is a newer release
-#   sudo rino-update --release v2.8.0     exactly this release
+#   sudo rino-update --release v3.0.0     exactly this release
+#   sudo rino-update --unsigned "why"      also if the signature is missing or wrong. This is logged
 #   sudo rino-update --setup         connect this computer with GitHub (again)
 #   sudo rino-update --yes           do not ask
 #   sudo rino-update client --setup  give options to the installer of the client, or of the server: ask again,
@@ -18,13 +19,16 @@
 # repository as a deploy key: it can only read, and only this repository, and you can remove it at any time.
 set -euo pipefail
 
+# 3.0: the keys that sign releases. The same as in the file release-keys.
+RELEASE_KEYS=""
+
 # Everything, from the options to the installer. It is called on the last line, because updating replaces this
 # file while it runs.
 # Globals: RINO_REPO, RINO_URL (for tests)
 # Arguments: those of the command line
 main() {
     local REPO=${RINO_REPO:-busysignal/RINO} SRC=/usr/local/src/rino KEY=/etc/rino/github_key HOSTS=/etc/rino/github_known_hosts
-    local SETUP="" CHECK="" YES="" WANT="" ROLE="" ARGS=() URL="" U NEWEST TODO=() HAVE part WHY="" ASKED=""
+    local SETUP="" CHECK="" YES="" WANT="" UNSIGNED="" ROLE="" ARGS=() URL="" U NEWEST TODO=() HAVE part WHY="" ASKED=""
 
     # Stops with a message.
     # Arguments: the reason
@@ -36,6 +40,44 @@ main() {
         exit 1
     }
 
+    # 3.0: looks whether a release is what the project has signed, before anything of it runs. The same in
+    # rino-update.sh, install-client.sh and install-server.sh; a test compares them.
+    # Globals: RELEASE_KEYS, the keys that this program came with; UNSIGNED, the reason to go on all the same
+    # Arguments: folder of the release, its tag
+    # Outputs: what was found
+    # Returns: 0 if it may be installed, else ends the program
+    check_release() {
+        local KEYS PROBLEM="" NAMES
+        # The keys of the first installation count. Only a release that they accept can change them.
+        KEYS=$(grep -hs '^rino-release ssh-' /etc/rino/release-keys || printf '%s\n' "$RELEASE_KEYS" | grep '^rino-release ssh-' || true)
+        if [ -z "$KEYS" ]; then
+            echo "Note: this release has no signature to check, because the project has no release keys yet."
+            return 0
+        fi
+        command -v ssh-keygen >/dev/null || { apt-get update -q && apt-get install -y -q openssh-client; }
+        NAMES=$(cd "$1" && find . -path ./.git -prune -o ! -type d -print | sed 's#^\./##' | grep -vx -e MANIFEST -e MANIFEST.sig | LC_ALL=C sort)
+        if [ ! -f "$1/MANIFEST" ] || [ ! -f "$1/MANIFEST.sig" ]; then
+            PROBLEM="it is not signed"
+        elif ! ssh-keygen -Y verify -f <(printf '%s\n' "$KEYS") -I rino-release -n rino-release -s "$1/MANIFEST.sig" <"$1/MANIFEST" >/dev/null 2>&1; then
+            PROBLEM="its signature is not from RINO's release keys"
+        elif [ "$(head -n 1 "$1/MANIFEST")" != "RINO $2" ]; then
+            PROBLEM="its signature is for $(head -n 1 "$1/MANIFEST")"
+        elif [ "$NAMES" != "$(sed '1d; s/^[0-9a-f]*  //' "$1/MANIFEST" | LC_ALL=C sort)" ]; then
+            PROBLEM="files were added or are missing"
+        elif ! (cd "$1" && sed 1d MANIFEST | sha256sum -c --quiet --strict >/dev/null 2>&1); then
+            PROBLEM="files were changed"
+        fi
+        if [ -z "$PROBLEM" ]; then
+            echo "The signature of $2 is right, and so are all its files."
+        elif [ -n "$UNSIGNED" ]; then
+            echo "WARNING: $2 is installed although $PROBLEM. Reason given: $UNSIGNED"
+            logger -t rino-update -p auth.warning "$2 installed by ${SUDO_USER:-root} although $PROBLEM. Reason: $UNSIGNED" || true
+            printf '%s %s %s, by %s: %s\n' "$(date -Is)" "$2" "$PROBLEM" "${SUDO_USER:-root}" "$UNSIGNED" >>/var/log/rino-unsigned.log
+        else
+            fail "$2 is NOT installed: $PROBLEM. Nothing of it was run. Ask the project. If you know why, and still want it:  --unsigned \"your reason\""
+        fi
+    }
+
     # ---- 0. Options, and the programs that this needs ----
     [ "$(id -u)" = 0 ] || fail "please run it with sudo."
     while [ $# -gt 0 ]; do
@@ -45,7 +87,12 @@ main() {
             --yes) YES=1 ;;
             --release)
                 WANT="${2:-}"
-                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.8.0."
+                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v3.0.0."
+                shift
+                ;;
+            --unsigned)
+                UNSIGNED="${2:-}"
+                [ -n "$UNSIGNED" ] || fail "--unsigned needs a reason, for the log."
                 shift
                 ;;
             --repository)
@@ -156,7 +203,7 @@ EOF
     # ---- 2. Which release?
     WHY=$(git -C $SRC fetch -q --tags origin 2>&1) || fail "$(reason). To connect again: sudo rino-update --setup"
     NEWEST=$(git -C $SRC tag -l 'v*' --sort=-v:refname | sed -n 's/^\(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | awk 'NR == 1')
-    [ -n "$NEWEST" ] || fail "the repository has no release yet, that is, no tag such as v2.8.0."
+    [ -n "$NEWEST" ] || fail "the repository has no release yet, that is, no tag such as v3.0.0."
     [ -z "$WANT" ] || git -C $SRC rev-parse -q --verify "refs/tags/$WANT" >/dev/null || fail "there is no release $WANT. The newest is $NEWEST."
 
     # Finds out what is installed.
@@ -193,6 +240,8 @@ EOF
     # ---- 3. Get it, and let its own installer do the rest: it asks, copies the database, and goes back if it fails
     WANT=${WANT:-$NEWEST}
     git -C $SRC -c advice.detachedHead=false checkout -q -f "$WANT" || fail "cannot unpack $WANT."
+    git -C $SRC clean -ffdxq
+    check_release "$SRC" "$WANT"
     [ -z "$YES" ] || ARGS+=(--yes)
     for part in "${TODO[@]}"; do # the server first
         echo

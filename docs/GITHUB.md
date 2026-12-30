@@ -34,7 +34,7 @@ The settings files get all options of the new version, commented out; yours stay
 | Option | |
 |---|---|
 | `--yes` | Do not ask |
-| `--release v2.8.0` | Exactly this release |
+| `--release v3.0.0` | Exactly this release |
 | `client --setup` | Run the client's installer with an option. The same with `server`: `server --name W2DQ` |
 | `--setup` | Connect again, without a key if the repository is public |
 
@@ -44,13 +44,14 @@ Several clients from one computer: `for h in north south; do ssh -t $h sudo rino
 
 0. An option or its explanation changed: `python3 tools/confknown.py`, in a clone with all tags. The tests stop a release in which an option is missing from the settings files.
 1. The change is on the branch `main`, with the new number in `server/rino_server/__init__.py`, `receiver/rino_receiver/__init__.py`, README.md and CHANGELOG.md. Claude can upload it there, or you do, with `git push`.
+   Last of all: `python3 tools/manifest.py`. Once there are release keys, sign MANIFEST now: [SIGNING.md](SIGNING.md).
 2. Wait until the checks under **Actions** are green.
-3. Open https://github.com/busysignal/RINO/releases/new, enter the version as a new tag, such as `v2.8.0`, with **Target: main**, and click **Publish release**.
+3. Open https://github.com/busysignal/RINO/releases/new, enter the version as a new tag, such as `v3.0.0`, with **Target: main**, and click **Publish release**.
 
 **Until step 3, no server or client takes the new version.** A published release never changes: a correction gets a new number. GitHub then adds the packages and their checksums to the release by itself. The date in their names is the date in New York.
 
 ## 5. Good to know
 
-- **Whoever can publish a release decides what everybody installs next.** Turn on two-factor login for all with write access, and invite few.
+- **Whoever can publish a release decides what everybody installs next.** Signed releases ([SIGNING.md](SIGNING.md)) change that, as soon as there are keys. Turn on two-factor login for all with write access, and invite few.
 - GitHub runs the checks in `.github/workflows` after each upload to a branch, not once more when you publish a release. The installation is tested in an Ubuntu system of its own, so other programs on GitHub's machine do not matter. In a public repository they cost nothing.
 - Never upload settings, tokens, keys, databases or recordings. `.gitignore` keeps them out. If a secret was uploaded all the same, make a new one at once: the history keeps the old one.

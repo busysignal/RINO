@@ -21,7 +21,7 @@ from aiohttp import web
 
 from . import __version__, checks, match
 from . import db as store
-from .accounts import fail
+from .accounts import Problem, fail
 from .storage import BYTES, DATA, KEYUP, META, file_sha256, keyup_meta, tar_stream
 
 PAGE = 100  # recordings in one answer
@@ -53,10 +53,14 @@ def row_of(r):
         "print": json.loads(r["print"]) if r["print"] else None,
         "transmitter": r["code"],
         "transmitter_name": r["name"],
+        "versions": r["versions"],
+        # 3.0: somebody put it with its transmitter when it had another fingerprint.
+        "outdated": bool(r["added"] and r["versions"] > 1 and (r["print_at"] or 0) > r["added"]),
     }
 
 
-ROWS = """SELECT r.*, t.frequency, x.code, x.name FROM receptions r
+ROWS = """SELECT r.*, t.frequency, x.code, x.name, m.added,
+    (SELECT COUNT(*) FROM prints p WHERE p.reception_id=r.id) AS versions FROM receptions r
     JOIN transmissions t ON t.id=r.tx_id
     LEFT JOIN members m ON m.reception_id=r.id LEFT JOIN transmitters x ON x.id=m.transmitter_id
     WHERE r.guid IS NOT NULL AND r.active=0"""
@@ -353,7 +357,58 @@ class Analysis:
             web.get("/api/analysis/recording/{id}", self.analysis_download),
             web.post("/api/analysis/import", self.analysis_import),
             web.post("/api/analysis/decide", self.analysis_decide),
+            web.get("/api/analysis/prints/{id}", self.analysis_prints),
+            web.post("/api/analysis/prints", self.analysis_use_print),
         ]
+
+    async def analysis_prints(self, request):
+        """3.0: lists all fingerprints that a recording ever had.
+
+        Args:
+            request: The HTTP request.
+        """
+        rx = request.match_info["id"]
+        found = await self.read(
+            lambda db: [
+                dict(r)
+                for r in db.execute(
+                    """SELECT p.n, p.v, p.input, p.software, p.came, p.print=r.print AS used
+                    FROM prints p JOIN receptions r ON r.id=p.reception_id
+                    WHERE p.reception_id=? ORDER BY p.n DESC""",
+                    (rx,),
+                )
+            ]
+        )
+        return web.json_response({"prints": found})
+
+    async def analysis_use_print(self, request):
+        """3.0: takes an earlier fingerprint into use again. It becomes the newest line of the history.
+
+        Args:
+            request: The HTTP request.
+        """
+        b, me = await self.json_body(request), request["user"]
+        rx, n = str(b.get("id") or "")[:80], b.get("n")
+
+        def work(db):
+            """Copies it.
+
+            Args:
+                db: Open database connection.
+            """
+            r = db.execute(
+                "SELECT print FROM prints WHERE reception_id=? AND n=?",
+                (rx, n if type(n) is int else 0),
+            ).fetchone()
+            if not r:
+                raise Problem("There is no such fingerprint.", 404)
+            if not store.add_print(db, rx, json.loads(r["print"]), f"version {n}, chosen by {me}"):
+                raise Problem("This one is in use already.", 409)
+            store.audit(db, me, "fingerprint chosen", rx, f"version {n}")
+
+        await self.write(work)
+        self.prints_changed()
+        return web.json_response({"ok": True})
 
     def prints_changed(self):
         """Something changed that can change the suggestions."""
@@ -893,6 +948,19 @@ class Analysis:
             )
         if row["print"]:
             files.append((f"{rx_id}/fingerprint.json", row["print"].encode()))
+        earlier = await self.read(
+            lambda db: [
+                dict(r)
+                for r in db.execute(
+                    "SELECT n,v,input,software,came,print FROM prints WHERE reception_id=? ORDER BY n",
+                    (rx_id,),
+                )
+            ]
+        )
+        if len(earlier) > 1:  # 3.0
+            for r in earlier:
+                r["print"] = json.loads(r["print"])
+            files.append((f"{rx_id}/fingerprint-history.json", json.dumps(earlier).encode()))
         if not files:
             raise web.HTTPNotFound(text="its files have been deleted")
         await self.write(
@@ -916,8 +984,8 @@ class Analysis:
         if size is None or size > IMPORT_BYTES:
             raise checks.bad(f"The file is larger than {IMPORT_BYTES // 1000} kB.")
         try:
-            b = json.loads(await self.whole_body(request, IMPORT_BYTES))
-        except (ValueError, RecursionError):
+            b = checks.strict_json(await self.whole_body(request, IMPORT_BYTES))
+        except web.HTTPBadRequest:
             raise checks.bad("This is not a results file: it is not JSON.") from None
         body = check_results(b)
 

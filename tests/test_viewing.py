@@ -26,7 +26,7 @@ def test_map_link_shows_the_map_and_nothing_else(tmp_path):
         boss, eve, anon = person(), person(), person()
         await boss.login("boss")
         assert (await anon("/login/map", {"key": ""}))[0] == 401  # there is no link yet
-        key = (await boss("/api/admin/map-link", {"action": "new"}))[1]["key"]
+        key = (await boss("/api/admin/map-link", {"action": "new", "days": 0}))[1]["key"]
         assert key not in str([tuple(r) for r in srv.db.execute("SELECT * FROM map_links")])
         assert (await anon("/login/map", {"key": key + "x"}))[0] == 401
         assert (await eve("/login/map", {"key": key})) == (200, {"next": "/map"})

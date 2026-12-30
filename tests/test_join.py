@@ -13,6 +13,12 @@ EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "receiver", "receiver.co
 HASH = "ab" * 32
 
 
+def yes_to(w, **more):
+    """What the Admin page sends after the box beside the code was ticked."""
+    a = {"action": "accept", "id": w["id"], "compared": True, "code": w["code"], "replace": True}
+    return {**a, **more}
+
+
 def usb(root, *devices):
     """Devices as the Linux kernel shows them: (port, vendor, product, serial, name)."""
     base = root / "bus/usb/devices"
@@ -318,6 +324,7 @@ def test_same_code_on_both_sides():
 
 def test_join(tmp_path):
     async def t(srv, person):
+        srv.cfg.join = "open"
         boss, guest, client = person(), person(), person()
         await boss.login("boss")
         await guest.login("guest")
@@ -344,23 +351,15 @@ def test_join(tmp_path):
         assert not any("token" in w for w in waiting) and any(
             "asks to join" in a for a in (await boss("/api/admin/health"))[1]["alerts"]
         )
-        assert (
-            await guest("/api/admin/enrollment", {"action": "accept", "id": waiting[0]["id"]})
-        )[0] == 403
-        assert (
-            await client("/api/admin/enrollment", {"action": "accept", "id": waiting[0]["id"]})
-        )[0] == 401
-        assert (await boss("/api/admin/enrollment", {"action": "accept", "id": waiting[0]["id"]}))[
-            0
-        ] == 200
+        assert (await guest("/api/admin/enrollment", yes_to(waiting[0])))[0] == 403
+        assert (await client("/api/admin/enrollment", yes_to(waiting[0])))[0] == 401
+        assert (await boss("/api/admin/enrollment", yes_to(waiting[0])))[0] == 200
         r = await client("/api/v1/hello", **me)
         assert r[0] == 200 and "deployment" in r[1]
         row = srv.db.execute("SELECT * FROM receivers WHERE site_id='NEW-1'").fetchone()
         assert (row["status"], row["appr_lat"]) == ("approved", 40.9)
         # only once
-        assert (await boss("/api/admin/enrollment", {"action": "accept", "id": waiting[0]["id"]}))[
-            0
-        ] == 404
+        assert (await boss("/api/admin/enrollment", yes_to(waiting[0])))[0] == 404
         # A known site: refused, its token stays; accepted, the new one takes over, and the approved position stays.
         old = store.new_receiver_token(srv.db, "A-1", "t")
         a1 = lambda x: client(
@@ -372,7 +371,7 @@ def test_join(tmp_path):
         await client("/api/v1/enroll", ask("A-1", store.hash_token("two")))
         w = (await boss("/api/admin"))[1]["waiting"]
         assert (
-            (await boss("/api/admin/enrollment", {"action": "accept", "id": w[0]["id"]}))[0] == 200
+            (await boss("/api/admin/enrollment", yes_to(w[0])))[0] == 200
             and (await a1(old))[0] == 401
             and (await a1("two"))[0] == 200
         )
@@ -393,7 +392,7 @@ def test_join(tmp_path):
         assert 429 in [
             (await client("/api/v1/enroll", ask(f"C-{i}", f"{i:064x}")))[0] for i in range(25)
         ]
-        srv.cfg.join = False
+        srv.cfg.join = "no"
         assert (await client("/api/v1/enroll", ask()))[0] == 403
         assert store.verify_log(srv.db)[1] is None
 
@@ -404,6 +403,7 @@ def test_28_asking_again_always_works(tmp_path):
     """Until 2.7 a request that was refused or too old was never listed again, and nobody was told."""
 
     async def t(srv, person):
+        srv.cfg.join = "open"
         boss, client = person(), person()
         await boss.login("boss")
         me = {"X-Site-ID": "N-1", "Authorization": "Bearer one"}
@@ -415,7 +415,7 @@ def test_28_asking_again_always_works(tmp_path):
         async def decide(action, **more):
             w = enroll.waiting(srv.db)
             assert len(w) == 1
-            r = await boss("/api/admin/enrollment", {"action": action, "id": w[0]["id"], **more})
+            r = await boss("/api/admin/enrollment", {**yes_to(w[0], **more), "action": action})
             assert r[0] == 200, r
             return w[0]
 
@@ -433,8 +433,7 @@ def test_28_asking_again_always_works(tmp_path):
         await client("/api/v1/enroll", ask("N-1", one))
         # The position is corrected on the map before the client is accepted.
         for wrong in ({"lat": 95, "lon": 1}, {"lat": 40}, {"lat": "x", "lon": 2}):
-            n = enroll.waiting(srv.db)[0]["id"]
-            r = await boss("/api/admin/enrollment", {"action": "accept", "id": n, **wrong})
+            r = await boss("/api/admin/enrollment", yes_to(enroll.waiting(srv.db)[0], **wrong))
             assert r[0] == 400, wrong
         await decide("accept", lat=41.5, lon=-72.5)
         assert (await client("/api/v1/hello", **me))[0] == 200
@@ -461,13 +460,13 @@ def test_28_a_corrected_position(tmp_path):
             "lat": 40.9,
             "lon": -73.1,
             "token": HASH,
-            "version": "2.8.0",
+            "version": "3.0.0",
             "sdrs": [],
         },
         "1.1.1.1",
     )
     enroll.decide(db, enroll.waiting(db)[0]["id"], True, "boss", (41.5, -72.5))
-    beat = dict(name="n", received=time.time(), clock_error=0, version="2.8.0", sdrs=[], health={})
+    beat = dict(name="n", received=time.time(), clock_error=0, version="3.0.0", sdrs=[], health={})
 
     def after(lat, lon):
         store.save_heartbeat(db, "N-1", {**beat, "lat": lat, "lon": lon}, 100)
@@ -494,7 +493,9 @@ def test_28_a_line_for_a_new_receiver(tmp_path, monkeypatch):
             site="n-7", name="Bob's $(reboot) hill", channels="441.625:162.2, 144.61:100"
         )
         assert r[0] == 200 and "token" not in r[1]["line"]
-        words = shlex.split(r[1]["line"].partition("bash -s -- ")[2])
+        words = shlex.split(r[1]["line"].partition(" --release v")[2])[1:]
+        assert wizard.re.fullmatch(r"([A-Z2-7]{4}-){3}[A-Z2-7]{4}", words.pop())
+        assert words.pop() == "--invite"
         assert words == [
             "--server",
             "rino.example.org",
@@ -532,6 +533,7 @@ def test_28_a_line_for_a_new_receiver(tmp_path, monkeypatch):
 
 def test_28_super_admins_are_told_by_email(tmp_path):
     async def t(srv, person):
+        srv.cfg.join = "open"
         client, sent = person(), []
 
         async def mail(to, subject, text):
@@ -572,6 +574,7 @@ def test_28_a_client_registers_waits_and_renews_its_token(tmp_path, monkeypatch)
     monkeypatch.setattr(uplink, "HEARTBEAT_S", 0.2)
 
     async def t(srv, person):
+        srv.cfg.join = "open"
         boss = person()
         await boss.login("boss")
         monkeypatch.setattr("rino_server.devices.TICK_S", 0.2)
@@ -607,7 +610,7 @@ def test_28_a_client_registers_waits_and_renews_its_token(tmp_path, monkeypatch)
         async def accept(**more):
             await until(lambda: enroll.waiting(srv.db))
             w = enroll.waiting(srv.db)[0]
-            r = await boss("/api/admin/enrollment", {"action": "accept", "id": w["id"], **more})
+            r = await boss("/api/admin/enrollment", yes_to(w, **more))
             assert r[0] == 200, r
 
         try:
@@ -701,6 +704,7 @@ def test_real_client_joins(tmp_path, capsys, monkeypatch):
     """The assistant's own request, against a real server."""
 
     async def t(srv, person):
+        srv.cfg.join = "open"
         boss = person()
         await boss.login("boss")
         usb(tmp_path / "sys", ONE)
@@ -719,9 +723,7 @@ def test_real_client_joins(tmp_path, capsys, monkeypatch):
             if w := enroll.waiting(srv.db):
                 break
         assert w[0]["sdrs"] == ["rtlsdr 70CM0001: 441.625 MHz"]
-        assert (await boss("/api/admin/enrollment", {"action": "accept", "id": w[0]["id"]}))[
-            0
-        ] == 200 and await waits == 0
+        assert (await boss("/api/admin/enrollment", yes_to(w[0])))[0] == 200 and await waits == 0
         assert (
             w[0]["code"] in capsys.readouterr().out
             and await loop.run_in_executor(None, wizard.join, str(p), 0) == 0
@@ -750,7 +752,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 2.8.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 3.0.0" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private

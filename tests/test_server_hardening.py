@@ -473,7 +473,7 @@ def test_cr005_backup_and_restore(tmp_path):
     f, m = backup.create(cfg, str(live / "server.conf"), str(tmp_path / "b"), str(key))
     assert (
         os.path.basename(f).startswith("RINO_20")
-        and "_v2.8.0_backup_" in f
+        and "_v3.0.0_backup_" in f
         and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     )
     raw = open(f, "rb").read()
@@ -781,8 +781,8 @@ def test_cr009_malformed_input_changes_nothing(tmp_path):
         for body in (b"", b"[]", b"{", b"null", b"\xff", b'{"id": NaN}', b"[" * 5000):
             assert (
                 (await a("POST", "reception", body))[0]
-                == 400
                 == (await a("POST", "heartbeat", body))[0]
+                == 415
             ), body[:9]
         for extra in (
             {"position": (91, 0)},
@@ -925,7 +925,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
             name, data = support.bundle(srv.cfg, str(tmp_path / "server.conf"))
         finally:
             monkey.undo()
-        assert name.startswith("RINO_20") and name.endswith("_v2.8.0_support_server.tar.gz")
+        assert name.startswith("RINO_20") and name.endswith("_v3.0.0_support_server.tar.gz")
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             text = "".join(tar.extractfile(m).read().decode() for m in tar)
         for private in (

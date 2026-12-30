@@ -43,7 +43,7 @@ async function api(path, body) {
       ? {}
       : {
           method: "POST",
-          headers: {"Content-Type": "application/json"},
+          headers: {"Content-Type": "application/json", "X-RINO": "1"},
           body: JSON.stringify(body),
         },
   );
@@ -63,7 +63,11 @@ async function api(path, body) {
     await verify(data.app !== false);
     return api(path, body);
   }
-  if (!r.ok) throw new Error((data && data.error) || text || "The server did not answer.");
+  if (!r.ok) {
+    const e = new Error((data && data.error) || text || "The server did not answer.");
+    e.data = data; // 3.0: what else the server said
+    throw e;
+  }
   return data;
 }
 

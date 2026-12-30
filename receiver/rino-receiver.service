@@ -17,6 +17,11 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+# 3.0. What the SDRs need, such as USB and udev, stays as it was
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 # For recordings in another folder, install.sh adds a file in rino-receiver.service.d
 
 [Install]

@@ -24,6 +24,7 @@
   <section>
     <h2>Health</h2>
     <ul class="alerts" id="alerts"></ul>
+    <p id="refused"></p>
     <p id="healthtext"></p>
     <p><a href="/status">Status page of the server</a></p>
   </section>
@@ -36,23 +37,29 @@
       <p>Ask the operator for the code that the client shows, and compare it. It is in the installer, and on the client's own status page. <span id="joinmail"></span></p>
       <div class="scroll"><table id="waitinglist"></table></div>
     </div>
+    <div id="invitations" hidden>
+      <h3>Invitations that nobody has used yet</h3>
+      <div class="scroll"><table id="invitationlist"></table></div>
+    </div>
     <p class="result" id="siteresult" role="alert"></p>
     <div class="scroll"><table id="sites"></table></div>
   </section>
 
   <section>
     <h2>Add a receiver</h2>
-    <p>This makes one line for the operator. It holds no password or token, so you can send it in any way. The operator runs it on the receiver's computer and confirms the position and the SDRs. The receiver then appears above and waits for you.</p>
+    <p>This makes one line for the operator. It holds an invitation, which works once, only for this site ID, and only until it ends. It is no password: you still compare the code of the receiver before it is let in. The operator runs it on the receiver's computer and confirms the position and the SDRs. The receiver then appears above and waits for you.</p>
     <form id="invite" class="grid">
       <div><label for="is">Site ID</label><input id="is" name="site" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, digits and dashes, such as NORTH-01" required></div>
       <div><label for="in">Name on the map</label><input id="in" name="name" autocomplete="off" maxlength="80"></div>
       <div><label for="ic">Frequencies in MHz, each with its tone in Hz</label><input id="ic" name="channels" autocomplete="off"></div>
+      <div><label for="idd">The invitation works for this many days</label><input id="idd" name="days" type="number" min="1" max="90" step="1" required></div>
       <p class="result" role="alert"></p>
       <button>Make the line</button>
     </form>
     <div id="inviteline" class="notice" hidden>
       <p>For the operator of <b id="invitesite"></b>:</p>
       <pre class="lines" id="invitetext"></pre>
+      <p id="inviteagain" hidden>If RINO is on that computer already, this is enough: <code id="inviteagaintext"></code></p>
       <button type="button" id="invitecopy">Copy</button>
     </div>
   </section>
@@ -91,6 +98,13 @@
       <div class="two"><label for="lm">Log out after this many minutes without activity (0 = never)</label>
         <input id="lm" name="logout_minutes" type="number" min="0" max="1440" step="1" required></div>
       <p class="hint">Clicks, keys and touches count as activity, in any tab. A map that is only open does not. One minute before the end there is a question.</p>
+      <div class="two"><label for="jo">Receivers that ask to join</label>
+        <select id="jo" name="join">
+          <option value="invited">Only those with an invitation</option>
+          <option value="open">Everybody can ask</option>
+          <option value="no">Nobody can ask</option>
+        </select></div>
+      <p class="hint">In every case a receiver works only after you have accepted it.</p>
       <p class="hint">Users who need an app and have none yet are asked to set one up before they can go on.</p>
       <p class="result" role="alert"></p>
       <button>Save access</button>
@@ -108,8 +122,12 @@
 
   <section>
     <h2>Link to the map without a login</h2>
-    <p>Whoever has this link sees only the map: the sites that are online, roughly where they are, and which of them receives something now. No recordings, no list of transmissions, no notes. The link works until you end it. The log notes the network address of everybody who opens it.</p>
+    <p>Whoever has this link sees only the map: the sites that are online, roughly where they are, and which of them receives something now. No recordings, no list of transmissions, no notes. The link works until its end date, or until you end it. The log notes the network address of everybody who opens it.</p>
     <p id="linkstate"></p>
+    <div class="grid">
+      <div><label for="linkdays">A new link works for this many days (0 = no end)</label><input id="linkdays" type="number" min="0" max="3650" step="1" value="30" required></div>
+      <div><label for="linknames">Visitors see the names of the sites</label><select id="linknames"><option value="no">No: "Site 1", "Site 2"</option><option value="yes">Yes</option></select></div>
+    </div>
     <div id="linknew" class="notice" hidden><p>The new link. It is shown only now, so copy it:</p><code id="linktext"></code></div>
     <p class="result" id="linkresult" role="alert"></p>
     <div class="actions"><button id="makelink"></button><button id="endlink" class="danger">End it now</button></div>

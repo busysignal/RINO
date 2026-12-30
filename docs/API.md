@@ -1,8 +1,10 @@
 # Messages between receiver and server
 
-Everything goes over HTTPS to `/api/v1/`, with the headers `X-Site-ID: SITE-01` and `Authorization: Bearer TOKEN`. Bodies are JSON objects without compression. Times are UTC in seconds since 1970, sizes are bytes, and 1 MB is 1,000,000 bytes.
+Everything goes over HTTPS to `/api/v1/`, with the headers `X-Site-ID: SITE-01` and `Authorization: Bearer TOKEN`. Bodies are JSON objects without compression. **Since 3.0** each of the two headers must be there exactly once, the site ID in capitals, and `Content-Type` must be `application/json` (otherwise 415). A name that is there twice, NaN or Infinity gives 400. Times are UTC in seconds since 1970, sizes are bytes, and 1 MB is 1,000,000 bytes.
 
 Fields marked * are needed. Unknown fields are ignored. A field with a wrong type or value gives **400** with a text that names it, and nothing is changed.
+
+**Limits since 3.0:** one receiver may make 20 requests in a second on average and 200 at once. After 30 wrong tokens in a minute for a site ID, or 300 from one address, further ones are refused without a look at the database. Both answer **429** with `Retry-After`. **503** means that the server has too much to do. An isolated receiver gets **401**. In all these cases the receiver keeps what it has and tries again.
 
 ## POST /api/v1/heartbeat, every 15 seconds, or as the answer says
 
@@ -21,11 +23,11 @@ Answer: `{"ok": true, "time": ..., "max_upload_mb": 100}`. Since 2.0 it can also
 
 ### Joining (since 2.1)
 
-`POST /api/v1/enroll` is the only address that needs no token: `site`, `name`, `lat`, `lon`, `version`, `sdrs` (up to 3 lines of text) and `token_sha256`, the SHA-256 of a token that the client has made, as 64 hex digits. Answer 202: `code`, which the client can also compute by itself, and `days`, how long the request waits. 403: this server takes no requests. 429: too many.
+`POST /api/v1/enroll` is the only address that needs no token: `site`, `name`, `lat`, `lon`, `version`, `sdrs` (up to 3 lines of text) and `token_sha256`, the SHA-256 of a token that the client has made, as 64 hex digits, and since 3.0 `invite`, the invitation. Answer 202: `code`, which the client can also compute by itself, and `days`, how long the request waits. 403: it is not invited, or this server takes no requests. 429: too many.
 
 The code is the first 5 bytes of SHA-256 of `rino join SITE TOKEN_SHA256`, as base32 with a dash.
 
-`GET /api/v1/hello`, with site ID and token as always, answers 200 once the client is accepted, and 401 before. Since 2.8 the 401 has a `state`: `waiting`, `refused`, `revoked` (this token will never work again) or `unknown` (it has not asked, or nobody answered within 7 days). A request to join with a token that was used before gets 409 with `new_token`: the client must make another.
+`GET /api/v1/hello`, with site ID and token as always, answers 200 once the client is accepted, and 401 before. Since 2.8 the 401 has a `state`: `waiting`, `refused`, `revoked` (this token will never work again), `isolated` (since 3.0) or `unknown` (it has not asked, or nobody answered within 7 days). A request to join with a token that was used before gets 409 with `new_token`: the client must make another.
 
 **New token** (2.8): if the answer to a heartbeat has `new_token`, the client makes one and sends its hash with `POST /api/v1/token`, `{"token_sha256": ...}`, signed in with the present one. The present one works for another 24 hours. `position` in that answer is the place that a Super Admin has corrected.
 

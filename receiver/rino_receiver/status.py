@@ -300,7 +300,11 @@ def page(f):
         "waiting": "Tell this code to a Super Admin, who accepts the receiver on the website. It then "
         "connects by itself.",
         "refused": "To ask again, on this computer: sudo rino-receiver --join",
-        "revoked": "To ask with a new token, on this computer: sudo rino-receiver --join",
+        "revoked": "Ask a Super Admin for an invitation. Then, on this computer: "
+        "sudo rino-receiver --join --invite CODE",
+        "invite": "Ask a Super Admin for an invitation. Then, on this computer: "
+        "sudo rino-receiver --join --invite CODE",
+        "isolated": "Nothing is accepted at the moment. The recordings stay here. Ask a Super Admin.",
     }
     warm = pc["temperature_c"]
     # The head of the page, and three boxes: connection, computer, SDRs.

@@ -2,11 +2,33 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
-## 3.0.0 - in work, not released
+## 3.0.0 - 2026-12-30
 
 A security review by an independent reviewer (CR-039 to CR-070), and a review of resource use.
 
-### Corrected so far
+Each point with its test: [docs/SECURITY-REVIEW-3.0.md](docs/SECURITY-REVIEW-3.0.md).
+
+### Read this before you update
+
+- **Update the server first.** Receivers from 2.5 on go on working, and the Health section reminds you to update them.
+- **New receivers need an invitation.** "Add a receiver" puts it into the line for the operator. This also counts if `server.conf` says `join = yes`. To let everybody ask, as before: Admin page, **Access**, or `join = open`.
+- **Important changes need a code of the authenticator app once after each login,** also in a browser that is trusted for 30 days. The first such change after the update asks for it.
+- **Your map link goes on working,** with a reminder that it has no end date.
+- Only the 3 newest settings files are kept in `/etc/rino/old`. Older ones hold tokens and passwords, so the update deletes them.
+
+### New
+
+- **CR-045, 044: invitations.** They work once, for one site ID, for 7 days or as chosen, and can be ended. The server checks the box and the code when a receiver is accepted. Strangers cannot take the place of invited receivers.
+- **The line for the operator** names the release, and the installer runs only if its checksum fits.
+- **CR-068: Isolate,** a button that shuts a receiver out at once and until you end it. It keeps its token and its recordings.
+- **CR-056: a code once after each login** for users, receivers, tokens, the map link, the shared password, the rules for logging in, and radio settings.
+- **CR-059: the map link** gets an end date and shows the names of the sites or not, as chosen each time.
+- **CR-057: signed releases.** `rino-update` and the installers check a release before anything of it runs. **There are no keys yet, so nothing is checked in 3.0.0.** docs/SIGNING.md says how to make them on Windows.
+- **CR-053: every fingerprint is kept,** with the version of the method, the checksum of the recording and the software. An earlier one can be used again, and recordings that were put with a transmitter before a change are marked.
+- **CR-060, 069: counters** of what was refused, and alerts, in the Health section. By email too, if you turn it on: `[logging] alert_email`.
+- New options: `invite_days`, `requests_per_second`, `requests_at_once`, `wrong_tokens_minute`, `wrong_tokens_minute_address`, `read_queue`, `door_queue`, `alert_email`, and `invite` in `receiver.conf`.
+
+### Corrected
 
 - **CR-042: a receiver could lock itself out** when the server's answer was lost while it changed its token. The change is now finished only when the server has seen the new token in use.
 - **CR-064: a malformed answer of the server ended the heartbeat,** and the site was offline until a restart. Such parts are ignored and logged now, and no error can end a thread.
@@ -18,9 +40,16 @@ A security review by an independent reviewer (CR-039 to CR-070), and a review of
 - **CR-052: an upload makes room only when it is complete and good.**
 - **CR-043: nothing is stored for a token that was revoked while the request was running.**
 
+- **CR-046: a revoked token stays revoked** after its site was removed, and after an older backup was restored. The same for ended links, shared passwords, isolated receivers and disabled users.
+- **CR-039, 047: strict requests.** One site ID, one token, the right media type, no name twice, no NaN.
+- **CR-055: changes are accepted only from the server's own pages.**
+- **CR-040, 048: limits** for each receiver and for wrong tokens, and a line of their own for receivers, so that neither pages nor attacks hold up heartbeats.
+- **CR-070:** the server's program has fewer rights in the system, and open joining is shown as an alert.
+- **An installer that was started from a file did not ask its questions.** Only `curl | sudo bash` did.
+
 ### Less load
 
-- The receiver has a second way to compute its channel filter, and uses the faster one of the two on each computer. The results are the same.
+- The receiver has a second way to compute its channel filter, and uses the faster one of the two on each computer. The results are the same. With a HackRF the installer adds the package `libopenblas0-pthread` (44 MB), with which filtering needs about 1 % of a processor core instead of 4 to 6 %.
 
 ## 2.8.0 - 2026-12-30
 

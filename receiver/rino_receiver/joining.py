@@ -26,6 +26,9 @@ WORDS = {
     "refused": "The request to join was refused",
     "revoked": "The token does not work any more",
     "unknown": "Not registered yet",
+    # 3.0
+    "invite": "Needs an invitation",
+    "isolated": "Shut out by a Super Admin",
 }
 
 
@@ -67,6 +70,7 @@ def request(cfg):
         "lon": cfg.lon,
         "version": __version__,
         "token_sha256": token_hash(cfg.token),
+        **({"invite": cfg.invite} if cfg.invite else {}),  # 3.0
         "sdrs": [
             f"{s.driver} {s.device}: {', '.join(f'{f / 1e6:g}' for f, _ in s.channels)} MHz"[:120]
             for s in cfg.sdrs

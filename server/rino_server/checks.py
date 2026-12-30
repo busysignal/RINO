@@ -21,6 +21,44 @@ def bad(what):
     return web.HTTPBadRequest(text=what)
 
 
+def strict_json(body):
+    """3.0: reads JSON that can have only one meaning.
+
+    Args:
+        body: The bytes that came.
+
+    Returns:
+        What it says.
+
+    Raises:
+        HTTPBadRequest: If it is no JSON, has a name twice, or a number that is none.
+    """
+
+    def once(pairs):
+        """Makes a dictionary, unless a name is there twice.
+
+        Args:
+            pairs: [(name, value), ...]
+        """
+        out = dict(pairs)
+        if len(out) != len(pairs):
+            raise ValueError("a name is there twice")
+        return out
+
+    def never(word):
+        """Refuses NaN and Infinity.
+
+        Args:
+            word: What stands there.
+        """
+        raise ValueError(word)
+
+    try:
+        return json.loads(body, object_pairs_hook=once, parse_constant=never)
+    except (ValueError, RecursionError):
+        raise bad("expected a JSON object") from None
+
+
 def description(body, guid, iq_rate):
     """3.0: checks the SigMF description of a recording. File, report and database must name it alike.
 
@@ -33,8 +71,8 @@ def description(body, guid, iq_rate):
         HTTPBadRequest: If it is something else.
     """
     try:
-        meta = json.loads(body)
-    except (ValueError, RecursionError):
+        meta = strict_json(body)
+    except web.HTTPBadRequest:
         raise bad("the description is not JSON") from None
     about = meta.get("global") if isinstance(meta, dict) else None
     if not isinstance(about, dict) or not all(

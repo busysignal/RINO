@@ -117,6 +117,9 @@ def main():
             "waiting",
             "accept",
             "refuse",
+            "isolate",
+            "release",
+            "invite",
         ],
     )
     r.add_argument("name", nargs="?", metavar="SITE-ID")
@@ -126,7 +129,10 @@ def main():
     r.add_argument(
         "--position", metavar="LAT,LON", help="the surveyed antenna position, for add and approve"
     )
-    r.add_argument("--reason", default="", help="why, for quarantine")
+    r.add_argument("--reason", default="", help="why, for quarantine and isolate")
+    r.add_argument(
+        "--days", type=float, default=0, help="with invite: how long the invitation works"
+    )
     r.add_argument(
         "--overlap",
         type=float,
@@ -164,6 +170,14 @@ def main():
     p.add_argument("action", choices=["new", "end", "status"])
     m = sub.add_parser("map-link", help="a secret link that shows only the map, without a login")
     m.add_argument("action", choices=["new", "end", "status"])
+    m.add_argument(
+        "--days", type=float, default=0, help="with new: it ends after this. 0 = never by itself"
+    )
+    m.add_argument(
+        "--no-names",
+        action="store_true",
+        help="with new: visitors do not see which sites these are",
+    )
     sub.add_parser("conflicts", help="reports that contradicted a finished observation")
     sub.add_parser(
         "support-bundle",
@@ -372,7 +386,14 @@ def map_link(db, a, cfg):
     if a.action == "status":
         row = maplink.present_link(db)
         print(
-            f"Made by {row['created_by']} on {time.ctime(row['created'])}, opened {row['uses']} times."
+            f"Made by {row['created_by']} on {time.ctime(row['created'])}, opened {row['uses']} times. "
+            + (
+                f"It ends on {time.ctime(row['expires'])}. "
+                if row["expires"]
+                else "It has no end. "
+            )
+            + ("With" if row["names"] else "Without")
+            + " the names of the sites."
             if row
             else "There is none."
         )
@@ -381,8 +402,10 @@ def map_link(db, a, cfg):
         return
     db.execute("BEGIN IMMEDIATE")
     try:
-        make = maplink.new_link if a.action == "new" else maplink.end_link
-        key = make(db, ACTOR)
+        if a.action == "new":
+            key = maplink.new_link(db, ACTOR, a.days or None, not a.no_names)
+        else:
+            key = maplink.end_link(db, ACTOR)
     except Problem as e:
         sys.exit(str(e))
     db.execute("COMMIT")
@@ -522,6 +545,18 @@ def receiver(db, a, cfg):
             position = lat, lon
         except (ValueError, AssertionError):
             sys.exit("Give the position in degrees, for example --position=40.94900,-73.09400")
+    if a.action == "invite":  # 3.0
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,31}", site):
+            sys.exit("A site ID uses only letters, digits and dashes (2 to 32 characters).")
+        db.execute("BEGIN IMMEDIATE")
+        text = enroll.new_invitation(db, site, ACTOR, a.days or enroll.INVITE_DAYS)
+        db.execute("COMMIT")
+        print(
+            f"The invitation for {site}. It works once:  {text}\n\n"
+            f"New receiver:              add  --id {site} --invite {text}  to the installer's options\n"
+            f"Receiver with RINO on it:  sudo rino-receiver --join --invite {text}"
+        )
+        return
     if a.action != "add" and not exists:
         sys.exit(f"There is no receiver {site}.")
     db.execute("BEGIN IMMEDIATE")
@@ -540,6 +575,10 @@ def receiver(db, a, cfg):
         if not a.reason:
             sys.exit("Give a reason: --reason 'antenna was moved'")
         store.quarantine_receiver(db, site, ACTOR, a.reason)
+    elif a.action == "isolate":
+        store.isolate_receiver(db, site, ACTOR, a.reason)
+    elif a.action == "release":
+        store.release_receiver(db, site, ACTOR)
     elif a.action == "revoke":
         store.revoke_receiver(db, site, ACTOR)
     elif a.action == "remove":

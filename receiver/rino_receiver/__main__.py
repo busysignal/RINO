@@ -119,6 +119,12 @@ def main():
         "--join", action="store_true", help="ask the server to accept this client, and wait for it"
     )
     ap.add_argument(
+        "--invite",
+        metavar="CODE",
+        default="",
+        help="with --join: the invitation from a Super Admin",
+    )
+    ap.add_argument(
         "--list-sdrs",
         action="store_true",
         help="show the SDRs that are connected, and their serial numbers",
@@ -164,7 +170,7 @@ def main():
 
     if args.join:
         try:
-            sys.exit(join(args.config, 900))
+            sys.exit(join(args.config, 900, args.invite))
         except Stop as e:
             sys.exit(f"STOPPED: {e}.")
     if args.show_config or args.remote_log or args.remote_reset:

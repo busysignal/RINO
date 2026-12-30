@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -27,13 +28,17 @@ from .enroll import Enroll
 from .health import Health
 from .status import Status
 from .locate import estimate
-from .maplink import VIEWER, MapLink
+from .maplink import VIEWER, MapLink, map_ended
+from .watch import Watch
 from .storage import DATA, ID_RE, KEYUP, META, Full, Storage, tar_parts
 
 log = logging.getLogger("server")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 STALE_S = 20
 WRITE_QUEUE = 300  # database changes waiting; more than this means trouble
+READ_QUEUE = 300  # 3.0: reads that may wait, for pages
+DOOR_QUEUE = 100  # and for signing in receivers
+BEARER = re.compile(r"Bearer ([A-Za-z0-9._~+/=-]{1,200})", re.IGNORECASE)
 MEDIA_QUEUE = 4  # audio, estimates and downloads that may wait for a free place
 MAX_AUDIO_BYTES = 80e6  # about 14 minutes of IQ
 STREAMS, STREAMS_PER_ADDRESS = 300, 30
@@ -66,7 +71,10 @@ def for_the_map(db):
     """
     hidden = ("analysis_waiting", "cellular", "upload_today", "upload_limit")
     return [
-        {**r, "health": {k: v for k, v in (r["health"] or {}).items() if k not in hidden}}
+        {
+            **{k: v for k, v in r.items() if k != "isolated"},
+            "health": {k: v for k, v in (r["health"] or {}).items() if k not in hidden},
+        }
         for r in store.receivers(db)
     ]
 
@@ -88,6 +96,12 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         self.writer = ThreadPoolExecutor(1, "db-write")
         self.readers = ThreadPoolExecutor(3, "db-read")
         self.waiting, self.local = 0, threading.local()
+        # 3.0: receivers have a thread of their own for signing in. Other reads can wait in a line.
+        self.door_pool = ThreadPoolExecutor(1, "door")
+        self.at_the_door = self.reading = 0
+        self.watch = Watch()
+        self.watch.load(self.db)
+        self.mailed_at = 0.0  # when alerts were last sent by email
         # Separate places for passwords and for media: playing recordings cannot block logins.
         self.auth_pool = ThreadPoolExecutor(2, "auth")
         self.media_pool = ThreadPoolExecutor(2, "media")
@@ -180,9 +194,16 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         Returns:
             What it returned.
         """
-        return await asyncio.get_running_loop().run_in_executor(
-            self.readers, lambda: work(self._connection(True), *args)
-        )
+        if self.reading >= READ_QUEUE:
+            self.metrics["refused_busy"] += 1
+            raise Busy("the server has too much to do, try again")
+        self.reading += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self.readers, lambda: work(self._connection(True), *args)
+            )
+        finally:
+            self.reading -= 1
 
     async def media(self, work, *args):
         """Runs an expensive job. Refuses it at once when too many are waiting already."""
@@ -280,26 +301,12 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             if path in OPEN_API:  # 2.1: a client asks to join. It has no token yet
                 pass
             elif path.startswith("/api/v1/"):
-                site = request.headers.get("X-Site-ID", "")
-                token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-                if not await self.read(store.receiver_token_ok, site, token):
-                    # 2.1: an installer that looks whether it was accepted
-                    if path != "/api/v1/hello":
-                        await self.note_stranger(site)
-                    else:  # 2.8: the client shows on its status page what it waits for
-                        why = await self.read(enroll.state, site, store.hash_token(token))
-                        return fail("unknown site id or token", 401, state=why)
-                    raise web.HTTPUnauthorized(text="unknown site id or token")
-                request["site"], request["token"] = site, store.hash_token(token)
+                refusal = await self.door(request)
+                if refusal is not None:
+                    return refusal
             else:
+                self.own_page(request)
                 await self.authorize(request)
-            # No other website may act in the name of a user.
-            if (
-                request.method == "POST"
-                and not path.startswith("/api/v1/")
-                and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
-            ):
-                raise web.HTTPForbidden(text="cross-site request")
             return await handler(request)
         # Expected problems go to the visitor in words. Others go to the log.
         except Problem as e:
@@ -314,26 +321,128 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 status=500, text="Something went wrong on the server. Its log has the details."
             )
 
-    async def note_stranger(self, site):
-        """A wrong token or site ID: one entry in the log for each address in 10 minutes."""
+    async def door(self, request):
+        """3.0: lets a receiver in, or not. What is wrong at first sight never reaches the database.
+
+        Args:
+            request: The HTTP request. Gets "site" and "token".
+
+        Returns:
+            None, or the answer that refuses it.
+
+        Raises:
+            HTTPException: If it is refused in an ordinary way.
+        """
+        w = self.watch
+        sites = request.headers.getall("X-Site-ID", [])
+        words = request.headers.getall("Authorization", [])
+        m = BEARER.fullmatch(words[0]) if len(words) == 1 else None
+        if not m or len(sites) != 1 or not enroll.SITE_RE.fullmatch(sites[0]):
+            w.note("malformed")
+            raise web.HTTPUnauthorized(text="one X-Site-ID and one bearer token are needed")
+        site, token = sites[0], store.hash_token(m[1])
+        address = self.client_address(request)
+        if w.shut_out(address, site):
+            w.note("too_many")
+            raise web.HTTPTooManyRequests(
+                text="too many wrong tokens, try again in a minute", headers={"Retry-After": "60"}
+            )
+        found = await self.at_door(store.access, site, token)
+        if found == "isolated":
+            w.note("isolated")
+            if request.path == "/api/v1/hello":
+                return fail("this receiver is isolated", 401, state="isolated")
+            raise web.HTTPUnauthorized(  # as after a revocation: every version then keeps its recordings
+                text="this receiver is isolated", headers={"Retry-After": "300"}
+            )
+        if not found:
+            w.failed(address, site)
+            why = await self.at_door(enroll.state, site, token)
+            w.note("revoked" if why == "revoked" else "bad_token")
+            if why == "revoked":
+                w.names[site] = time.time()
+            if request.path == "/api/v1/hello":
+                # 2.8: the client shows on its status page what it waits for
+                return fail("unknown site id or token", 401, state=why)
+            await self.note_stranger(site, why)
+            raise web.HTTPUnauthorized(text="unknown site id or token")
+        w.names.pop(site, None)
+        if w.passed(address, site):
+            w.note("too_many")
+            raise web.HTTPTooManyRequests(
+                text="too many requests from this receiver", headers={"Retry-After": "5"}
+            )
+        request["site"], request["token"] = site, token
+        return None
+
+    async def at_door(self, work, *args):
+        """3.0: reads from the database in a thread that is kept for receivers.
+
+        So neither many open pages nor wrong requests can keep heartbeats waiting.
+
+        Args:
+            work: Function that gets the connection first.
+            args: Arguments passed on.
+
+        Returns:
+            What it returned.
+        """
+        if self.at_the_door >= DOOR_QUEUE:
+            self.metrics["refused_busy"] += 1
+            raise Busy("the server has too much to do, try again")
+        self.at_the_door += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self.door_pool, lambda: work(self._connection(True), *args)
+            )
+        finally:
+            self.at_the_door -= 1
+
+    def own_page(self, request):
+        """3.0: refuses changes that do not come from a page of this server (CR-055).
+
+        A page of another website can make a browser send a form, but not this header: for that the
+        browser would first ask this server, which never agrees.
+
+        Args:
+            request: The HTTP request.
+
+        Raises:
+            HTTPForbidden: If it comes from elsewhere.
+        """
+        if request.method in ("GET", "HEAD"):
+            return
+        h = request.headers
+        origin = urlsplit(h.get("Origin", "")).hostname
+        if (
+            h.get("X-RINO") != "1"
+            or h.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            or "Origin" in h
+            and origin != urlsplit("//" + request.host).hostname
+        ):
+            self.watch.note("cross_site")
+            raise web.HTTPForbidden(text="cross-site request")
+
+    async def note_stranger(self, site, why=""):
+        """A wrong token or site ID: one entry in the log for each address in 10 minutes.
+
+        Args:
+            site: Site ID that it names.
+            why: From enroll.state().
+        """
         now, address = time.time(), store.ADDRESS.get()
         self.strangers = {a: t for a, t in self.strangers.items() if now - t < 600}
-        # 2.1: it asked to join, and calls until it is accepted
-        waits = await self.read(
-            lambda db: db.execute(
-                "SELECT 1 FROM enrollments WHERE state='waiting' AND site_id=? AND address=?",
-                (site, address),
-            ).fetchone()
+        # 2.1: one that asked to join calls until it is accepted
+        if why == "waiting" or address in self.strangers or len(self.strangers) >= 1000:
+            return
+        self.strangers[address] = now
+        await self.write(
+            store.audit,
+            "unknown",
+            "receiver refused",
+            site,
+            "a token that was revoked" if why == "revoked" else "wrong site ID or token",
         )
-        if not waits and address not in self.strangers and len(self.strangers) < 1000:
-            self.strangers[address] = now
-            await self.write(
-                store.audit,
-                "unknown",
-                "receiver refused",
-                re.sub(r"[^\w-]", "?", site)[:32],
-                "wrong site ID or token",
-            )
 
     async def add_headers(self, request, resp):
         """On every answer, also errors, redirects, downloads and the live stream."""
@@ -365,7 +474,13 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             t.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await t
-        for pool in (self.media_pool, self.auth_pool, self.readers, self.writer):
+        for pool in (
+            self.media_pool,
+            self.auth_pool,
+            self.door_pool,
+            self.readers,
+            self.writer,
+        ):
             pool.shutdown(wait=True, cancel_futures=True)
         self.db.close()
 
@@ -380,7 +495,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
 
     async def housekeeping(self):
         """Does the regular jobs: uptime every minute, silent signals, cleaning every hour."""
-        next_clean = next_tick = 0
+        next_clean = next_tick = next_count = 0
         while True:
             try:
                 if time.monotonic() >= next_tick:
@@ -390,6 +505,12 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                         await self.publish_receivers()
                 for tx in await self.write(store.close_stale, STALE_S):
                     await self.publish_tx(tx)
+                if time.monotonic() > next_count:  # 3.0: the counters, and what follows from them
+                    next_count = time.monotonic() + 60
+                    await self.write(self.watch.store, self.watch.take())
+                    await self.tell_alerts()
+                    if await self.read(map_ended):  # 3.0: the map link has reached its end
+                        self.close_viewers()
                 if time.time() > next_clean:
                     next_clean = time.time() + 3600
                     await self.clean()
@@ -519,10 +640,10 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         Raises:
             HTTPBadRequest: If it is not a JSON object.
         """
-        try:
-            body = await request.json()
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            body = None
+        # 3.0: exactly one meaning: the right media type, no name twice, only real numbers.
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType(text="expected application/json")
+        body = checks.strict_json(await request.read())
         if not isinstance(body, dict):
             raise web.HTTPBadRequest(text="expected a JSON object")
         return body
@@ -549,6 +670,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 part = await asyncio.wait_for(request.content.read(1 << 18), max(left, 0.001))
             except (TimeoutError, asyncio.TimeoutError):
                 self.metrics["uploads_too_slow"] += 1
+                self.watch.note("slow_upload")
                 raise web.HTTPRequestTimeout(
                     text="the upload is too slow", headers={"Connection": "close"}
                 ) from None
@@ -667,10 +789,12 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         what, tx, files = await self.write(work)
         if what == "guid":
             self.metrics["conflicts"] += 1
+            self.watch.note("conflict")
             log.warning("%s: its GUID belongs to another recording", rec["id"])
             raise web.HTTPConflict(text="this GUID belongs to another recording")
         if what == "conflict":
             self.metrics["conflicts"] += 1
+            self.watch.note("conflict")
             log.warning(
                 "%s: a report contradicts the finished one. The original was kept", rec["id"]
             )
@@ -682,7 +806,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         return web.json_response({"ok": True, **files})
 
     async def fingerprint(self, request):
-        """2.6: takes the fingerprint of a recording. A later one replaces it.
+        """2.6: takes the fingerprint of a recording. 3.0: earlier ones are kept beside it.
 
         Args:
             request: The HTTP request.
@@ -704,10 +828,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 raise web.HTTPNotFound(text="unknown reception")
             if not guid or row["guid"] != guid:
                 raise web.HTTPConflict(text="this GUID belongs to another recording")
-            db.execute(
-                "UPDATE receptions SET print=?, print_at=? WHERE id=?",
-                (json.dumps(found, separators=(",", ":")), time.time(), rx_id),
-            )
+            r = db.execute("SELECT version FROM receivers WHERE site_id=?", (site,)).fetchone()
+            store.add_print(db, rx_id, found, f"receiver {r['version'] or 'unknown'}")
 
         await self.write(work)
         self.prints_changed()
@@ -788,6 +910,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         """
         await self.write(store.add_conflict, rx_id, site, kind, {"sha256": digest, "size": size})
         self.metrics["conflicts"] += 1
+        self.watch.note("conflict")
 
     async def receive_iq(self, request, site, rx_id, path, size, digest, tx, kind="iq"):
         """Receives the IQ, or the key-up, into a temporary file, checks it, and takes it over.
@@ -1037,7 +1160,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             request: The HTTP request.
         """
         if request["session"]["role"] == "viewer":
-            return await self.viewer_answer()
+            return await self.viewer_answer(request["session"]["names"])
         txs, rows, notices = await self.read(
             lambda db: (store.transmissions(db), for_the_map(db), devices.notices(db))
         )

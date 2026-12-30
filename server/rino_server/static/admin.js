@@ -122,6 +122,21 @@ function siteRow(r) {
                 siteAction("approve", r.site_id);
             },
           }),
+        el("button", {
+          className: state.isolated[r.site_id] ? "" : "danger",
+          textContent: state.isolated[r.site_id] ? "End isolation" : "Isolate",
+          onclick: () => {
+            if (state.isolated[r.site_id]) {
+              if (confirm(`Accept what ${r.site_id} sends again?`))
+                siteAction("release", r.site_id);
+              return;
+            }
+            const reason = prompt(
+              `Shut ${r.site_id} out now? Nothing that it sends is accepted until you end this. What it reported stays, and it keeps its recordings. Reason:`,
+            );
+            if (reason) siteAction("isolate", r.site_id, {reason});
+          },
+        }),
         r.status !== "quarantined" &&
           el("button", {
             textContent: "Quarantine",
@@ -141,7 +156,7 @@ function siteRow(r) {
           onclick: () => {
             if (
               confirm(
-                `Revoke the token of ${r.site_id}? It cannot report from now on. To let it back in, the operator runs on it: sudo rino-receiver --join`,
+                `Revoke the token of ${r.site_id}? It cannot report from now on. To let it back in, make an invitation for it under Add a receiver.`,
               )
             )
               siteAction("revoke", r.site_id);
@@ -224,6 +239,9 @@ function review(w) {
             await api("/api/admin/enrollment", {
               action: "accept",
               id: w.id,
+              compared: same.checked,
+              code: w.code,
+              replace: w.known,
               ...(changed ? {lat: Number(lat.value), lon: Number(lon.value)} : {}),
             });
             box.close();
@@ -318,6 +336,48 @@ async function refuse(w) {
   await load(false);
 }
 
+/** 3.0: draws the invitations that nobody has used yet. */
+function drawInvitations() {
+  const list = state.invitations;
+  $("invitations").hidden = !list.length;
+  $("invitationlist").replaceChildren(
+    el(
+      "thead",
+      {},
+      el("tr", {}, ...["For", "Ends", "By", ""].map((h) => el("th", {textContent: h}))),
+    ),
+    el(
+      "tbody",
+      {},
+      ...list.map((v) =>
+        el(
+          "tr",
+          {},
+          el("td", {textContent: v.site_id}),
+          el("td", {textContent: when(v.expires)}),
+          el("td", {textContent: v.created_by}),
+          el(
+            "td",
+            {},
+            el("button", {
+              textContent: "End it",
+              onclick: async () => {
+                try {
+                  await api("/api/admin/invite", {action: "end", id: v.id});
+                } catch (e) {
+                  $("siteresult").className = "result bad";
+                  $("siteresult").textContent = e.message;
+                }
+                await load(false);
+              },
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /** Draws the clients that ask to join. */
 function drawWaiting() {
   const list = state.waiting;
@@ -404,6 +464,11 @@ async function loadHealth() {
     ? `WARNING: ${h.log.problem}.`
     : `${h.log.entries} entries were checked: none altered or missing.`;
   $("logstate").className = h.log.problem ? "warn" : "";
+  // 3.0: what was refused in the last day
+  const refused = Object.values(h.security).filter((k) => k.day);
+  $("refused").textContent = refused.length
+    ? `Refused in the last 24 hours: ${refused.map((k) => `${k.day} ${k.text}`).join(", ")}.`
+    : "Nothing was refused in the last 24 hours.";
   $("healthtext").textContent =
     `${h.release}. Recordings use ${gb(s.used)} of ${gb(s.budget)}, of which ${gb(s.protected)} are marked as possible interference. The archive holds ${gb(s.archive)} of ${gb(s.archive_budget)}. ` +
     `Disk: ${gb(s.disk_free)} free of ${gb(s.disk_total)}. Longest delay since the start ` +
@@ -425,7 +490,11 @@ function drawShared() {
   const s = state.shared;
   $("sharedstate").textContent = s
     ? `It works until ${when(s.expires)}. Made by ${s.created_by} on ${when(s.created)}, used ${times(s.uses)}` +
-      (s.last_used ? `, last on ${when(s.last_used)}.` : ".")
+      (s.last_used ? `, last on ${when(s.last_used)}.` : ".") +
+      (s.expires
+        ? ` It ends on ${when(s.expires)}.`
+        : " It has no end date: to give it one, make a new link.") +
+      (s.names ? " Visitors see the names of the sites." : " Visitors do not see the names.")
     : "There is none now, so nobody can log in without a user name.";
   $("makeshared").textContent = s
     ? "Renew: make a new one, and end this one"
@@ -514,7 +583,12 @@ async function linkAction(action) {
   out.className = "result";
   out.textContent = "";
   try {
-    const r = await api("/api/admin/map-link", {action});
+    const r = await api("/api/admin/map-link", {
+      action,
+      ...(action === "new"
+        ? {days: Number($("linkdays").value), names: $("linknames").value === "yes"}
+        : {}),
+    });
     $("linknew").hidden = !r.key;
     $("linktext").textContent = r.key ? `${location.origin}/#map=${r.key}` : "";
     out.className = "result good";
@@ -528,6 +602,7 @@ async function linkAction(action) {
   await load(false);
 }
 $("makelink").onclick = () => {
+  if (!$("linkdays").reportValidity()) return;
   if (!state.map_link || confirm("The present link stops working for everybody. Go on?"))
     linkAction("new");
 };
@@ -825,9 +900,11 @@ async function load(settings) {
   });
   drawShared();
   drawLink();
+  drawInvitations();
   drawList();
   drawWaiting();
   if (!$("ic").value) $("ic").value = state.channels;
+  if (!$("idd").value) $("idd").value = Math.max(1, Math.round(state.invite_days));
   $("joinmail").textContent = state.join_mail
     ? "All Super Admins with an email address are told by email when a client asks."
     : "";
@@ -849,6 +926,7 @@ async function load(settings) {
     circle_fill: "circle fill",
     offline_minutes: "when receivers count as offline",
     logout_minutes: "automatic logout",
+    join: "who may ask to join",
   };
   $("changed").textContent = state.changed.length
     ? `Changed on this page, and used instead of server.conf: ${state.changed.map((k) => names[k]).join(", ")}.`
@@ -860,6 +938,7 @@ async function load(settings) {
     c = $("circles").elements;
   a.mfa.value = s.mfa;
   a.logout_minutes.value = s.logout_minutes;
+  a.join.value = s.join;
   $("labapp").hidden = !state.lab_without_app;
   c.circle_show.checked = s.circle_show;
   for (const k of ["circle_miles", "circle_width", "circle_fill"]) c[k].value = s[k];
@@ -888,14 +967,26 @@ onSubmit($("add"), async (f) => {
 });
 onSubmit($("invite"), async (f) => {
   const e = f.elements;
-  const r = await api("/api/admin/invite", {
+  const wish = {
     site: e.site.value,
     name: e.name.value,
     channels: e.channels.value,
-  });
+    days: Number(e.days.value),
+  };
+  let r;
+  try {
+    r = await api("/api/admin/invite", wish);
+  } catch (err) {
+    if (!err.data || !err.data.known) throw err;
+    if (!confirm(`${err.message} Then OK makes an invitation for it.`)) return "";
+    r = await api("/api/admin/invite", {...wish, again: true});
+  }
+  $("inviteagain").hidden = !r.known;
+  $("inviteagaintext").textContent = r.again;
   $("invitesite").textContent = r.site;
   $("invitetext").textContent = r.line;
   $("inviteline").hidden = false;
+  await load(false);
   return "";
 });
 $("invitecopy").onclick = async () => {
@@ -911,6 +1002,7 @@ onSubmit($("access"), async (f) => {
   await api("/api/admin/settings", {
     mfa: f.elements.mfa.value,
     logout_minutes: Number(f.elements.logout_minutes.value),
+    join: f.elements.join.value,
   });
   await load();
   return "Saved.";

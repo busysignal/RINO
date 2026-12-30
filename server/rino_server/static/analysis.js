@@ -255,6 +255,43 @@ function files(r) {
 }
 
 /**
+ * 3.0: lists all fingerprints that a recording ever had, in place of the button.
+ *
+ * @param {object} r The recording.
+ * @param {HTMLElement} at The button.
+ */
+async function earlier(r, at) {
+  const found = await api(`/api/analysis/prints/${encodeURIComponent(r.id)}`);
+  at.replaceWith(
+    el(
+      "ul",
+      {},
+      ...found.prints.map((p) =>
+        el(
+          "li",
+          {},
+          `Version ${p.n}, method ${p.v}, ${p.came ? when(p.came) : "before 3.0"}` +
+            `${p.software ? ", " + p.software : ""}${p.used ? ", in use " : " "}`,
+          !p.used &&
+            el("button", {
+              type: "button",
+              textContent: "Use this one",
+              onclick: async (e) => {
+                try {
+                  await api("/api/analysis/prints", {id: r.id, n: p.n});
+                  location.reload();
+                } catch (err) {
+                  e.target.replaceWith(err.message);
+                }
+              },
+            }),
+        ),
+      ),
+    ),
+  );
+}
+
+/**
  * Makes the row with the details of a recording.
  *
  * @param {object} r The recording.
@@ -280,6 +317,15 @@ function details(r) {
             ["Files", files(r)],
             ["Signal", num(r.snr_avg_db, 0, " dB above the noise")],
             ...(p ? values(r) : [["Fingerprint", "not here yet"]]),
+            ...(r.versions > 1 ? [["Fingerprint versions", r.versions]] : []),
+            ...(r.outdated
+              ? [
+                  [
+                    "Please check",
+                    "The fingerprint has changed since this recording was put with its transmitter.",
+                  ],
+                ]
+              : []),
           ].flatMap(([k, v]) => [el("dt", {textContent: k}), el("dd", {textContent: v})]),
         ),
         el(
@@ -297,6 +343,12 @@ function details(r) {
               href: `/api/analysis/recording/${encodeURIComponent(r.id)}`,
               download: "",
               textContent: "Download IQ, key-up and fingerprint",
+            }),
+          r.versions > 1 &&
+            el("button", {
+              type: "button",
+              textContent: "Earlier fingerprints",
+              onclick: (e) => earlier(r, e.target).catch(console.error),
             }),
         ),
       ),

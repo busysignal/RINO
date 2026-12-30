@@ -1,0 +1,3 @@
+# RINO's release keys, one in each line: rino-release ssh-ed25519 AAAA...
+# A release that is signed with one of them is accepted. See docs/SIGNING.md.
+# None yet: signatures are checked from the first release on that has keys here.

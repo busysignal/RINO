@@ -266,6 +266,10 @@ class Uplink:
                 )
             else:
                 log.warning("the server did not take the request to join: %s", r.text[:200])
+                if r.status_code == 403:  # 3.0: only invited receivers may ask
+                    why = "invite"
+        elif why == "unknown" and (self.joining or {}).get("state") == "invite":
+            why = "invite"  # asked a moment ago
         self.joining = {
             "state": why or "waiting",
             "text": joining.WORDS.get(why, "Not accepted yet"),

@@ -205,6 +205,17 @@ def _policy(v):
     return v
 
 
+def _join(v):
+    """3.0: checks who may ask to join.
+
+    Args:
+        v: The value.
+    """
+    if v not in ("no", "invited", "open"):
+        raise ValueError("must be no, invited or open")
+    return v
+
+
 SETTINGS = {
     "mfa": _policy,
     "circle_show": _bool,
@@ -215,6 +226,7 @@ SETTINGS = {
     # 2.2
     "offline_minutes": _number(0.5, 60),
     "logout_minutes": _number(0, 1440),
+    "join": _join,  # 3.0
 }
 
 
@@ -328,15 +340,27 @@ def forgive_attempt(db, keys):
         )
 
 
-def open_session(db, user, checked_password, stage, life):
-    """Starts a session, if the account is still as it was when the password was checked."""
+def open_session(db, user, checked_password, stage, life, coded=False):
+    """Starts a session, if the account is still as it was when the password was checked.
+
+    Args:
+        db: Open database connection.
+        user: Name of the user.
+        checked_password: Hash of the password that was right.
+        stage: "mfa" while the code is missing, else "full".
+        life: How many seconds it lasts.
+        coded: 3.0: whether a code of the authenticator app was entered.
+
+    Returns:
+        Its secret.
+    """
     now_row = find(db, user)
     if not now_row or now_row["disabled"] or now_row["password"] != checked_password:
         raise Problem("Wrong user name or password.", 401)
     token, now = secrets.token_urlsafe(32), time.time()
     ip = store.ADDRESS.get()
     db.execute(
-        "INSERT INTO sessions(token,user,expires,stage,verified,created,ip) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO sessions(token,user,expires,stage,verified,created,ip,coded) VALUES(?,?,?,?,?,?,?,?)",
         (
             store.hash_token(token),
             now_row["name"],
@@ -345,6 +369,7 @@ def open_session(db, user, checked_password, stage, life):
             now if stage == "full" else 0,
             now,
             ip,
+            now if coded else 0,
         ),
     )
     if stage == "full":
@@ -631,7 +656,7 @@ class Accounts:
         """
         out = {}
         for key, value in found.items():
-            section = {"offline_minutes": "receivers"}.get(
+            section = {"offline_minutes": "receivers", "join": "receivers"}.get(
                 key, "map" if key.startswith("circle") else "access"
             )
             text = ("yes" if value else "no") if isinstance(value, bool) else str(value)
@@ -705,7 +730,8 @@ class Accounts:
                     "mfa_secret": None,
                 }
             row = db.execute(
-                """SELECT u.*, s.stage, s.token, s.verified, s.active FROM sessions s JOIN users u ON u.name=s.user
+                """SELECT u.*, s.stage, s.token, s.verified, s.active, s.coded
+                FROM sessions s JOIN users u ON u.name=s.user
                 WHERE s.token=? AND s.expires>? AND u.disabled=0""",
                 (digest, now),
             ).fetchone()
@@ -754,18 +780,33 @@ class Accounts:
                 raise web.HTTPForbidden(text="your account may not do this")
             raise web.HTTPFound("/map")
         # Users, sites and settings: a session left open on some screen is not enough.
-        if (
-            request.method == "POST"
-            and path.startswith("/api/admin/")
-            and time.time() - s["verified"] > RECENT_S
-        ):
-            known = await self.trusts(request, s)
-            raise Problem(
-                "Confirm that it is you.",
-                403,
-                verify=True,
-                app=bool(s["mfa_secret"]) and not known,
-            )
+        if request.method == "POST" and path.startswith("/api/admin/"):
+            missing = bool(s["mfa_secret"]) and not s["coded"] and await self.risky(request)
+            if missing or time.time() - s["verified"] > RECENT_S:
+                known = await self.trusts(request, s)
+                raise Problem(
+                    "This needs a code of your authenticator app, once after each login."
+                    if missing
+                    else "Confirm that it is you.",
+                    403,
+                    verify=True,
+                    app=missing or bool(s["mfa_secret"]) and not known,
+                )
+
+    async def risky(self, request):
+        """3.0: does this change need a code of the authenticator app, once in each login?
+
+        That is so for users, receivers, tokens, the map link, the shared password, the rules for logging
+        in, and the radio settings of receivers, also in a browser that is trusted for 30 days.
+
+        Args:
+            request: The HTTP request.
+        """
+        path = request.path.removeprefix("/api/admin/")
+        if path == "settings":
+            b = await self.json_body(request)
+            return b.get("restore") is True or bool({"mfa", "logout_minutes", "join"} & set(b))
+        return path not in ("transmissions", "email-test")
 
     async def trusts(self, request, s):
         """2.6: returns whether this browser needs no code from the authenticator app.
@@ -953,6 +994,7 @@ class Accounts:
                 "failed login for %r from %s", row["name"] if row else "an unknown name", addr
             )
             # An unknown name is not written down: people sometimes type their password there.
+            self.watch.note("login_failed")
             await self.write(
                 store.audit,
                 row["name"] if row else "unknown",
@@ -1029,7 +1071,7 @@ class Accounts:
             forgive_attempt(db, [key])
             db.execute("DELETE FROM sessions WHERE token=?", (s["token"],))
             self.remember(db, s["name"], addr)
-            token = open_session(db, s["name"], s["password"], "full", self.life("full"))
+            token = open_session(db, s["name"], s["password"], "full", self.life("full"), True)
             if token and days:
                 now = time.time()
                 db.execute(
@@ -1050,6 +1092,7 @@ class Accounts:
         token = await self.write(work)
         if not token:
             log.warning("wrong authenticator code for %s from %s", s["name"], addr)
+            self.watch.note("login_failed")
             await self.write(
                 store.audit, s["name"], "login failed", s["name"], "wrong authenticator code"
             )
@@ -1114,6 +1157,7 @@ class Accounts:
 
         token = await self.write(work)
         if not token:
+            self.watch.note("login_failed")
             await self.write(store.audit, "unknown", "login failed", "shared password")
             return fail(
                 "This password is wrong or has expired. Ask the administrator for the new one.",
@@ -1143,6 +1187,8 @@ class Accounts:
                 "Lab mode: authenticator apps are not required, so a password alone opens every account "
                 "that has none."
             )
+        if self.setting("join") == "open":  # 3.0
+            out.append("Everybody can ask to join: see Access. Only invited receivers is safer.")
         if row and row["expires"] - now < 5 * 86400:
             out.append(
                 f"The shared password ends in {(row['expires'] - now) / 86400:.0f} days. "
@@ -1457,7 +1503,7 @@ class Accounts:
         secret = base64.b32encode(secrets.token_bytes(20)).decode()
         # 2.6: a trusted browser confirms with the password alone. Changes to the own login always
         # need a code.
-        known = action == "verify" and await self.trusts(request, s)
+        known = action == "verify" and not b.get("code") and await self.trusts(request, s)
 
         def work(db):
             """Checks the code, and makes the change, in one transaction.
@@ -1478,7 +1524,8 @@ class Accounts:
             codes = None
             if action == "verify":
                 db.execute(
-                    "UPDATE sessions SET verified=? WHERE token=?", (time.time(), s["token"])
+                    "UPDATE sessions SET verified=?, coded=MAX(coded, ?) WHERE token=?",
+                    (time.time(), 0 if known else time.time(), s["token"]),
                 )
                 return None
             if action == "password":
@@ -1563,6 +1610,7 @@ class Accounts:
                 (step, me),
             )
             end_sessions(db, me, s["token"])
+            db.execute("UPDATE sessions SET coded=? WHERE token=?", (time.time(), s["token"]))
             store.audit(db, me, "authenticator app turned on", me)
             return new_codes(db, me)
 
@@ -1627,6 +1675,15 @@ class Accounts:
                 "users": users,
                 "receivers": sites,
                 "waiting": await self.read(enroll.waiting),
+                "invitations": await self.read(enroll.invitations),  # 3.0
+                "invite_days": enroll.INVITE_DAYS,
+                "isolated": await self.read(
+                    lambda db: {
+                        r["site_id"]: r["isolated"]
+                        for r in db.execute("SELECT site_id, isolated FROM receivers")
+                        if r["isolated"]
+                    }
+                ),
                 # 2.8: receivers that shall make a new token, and what new ones usually listen to
                 "renew": await self.read(
                     lambda db: [
@@ -1646,7 +1703,10 @@ class Accounts:
                 },
                 "shared_days": self.cfg.access_days,
                 "map_link": link
-                and {k: link[k] for k in ("created", "created_by", "uses", "last_used")},
+                and {
+                    k: link[k]
+                    for k in ("created", "created_by", "uses", "last_used", "expires", "names")
+                },
                 "map_visitors": visited,
                 "listed": counts[0],
                 "cleared": counts[1],
@@ -1809,9 +1869,9 @@ class Accounts:
             str(b.get("site", "")),
             str(b.get("reason") or "")[:200],
         )
-        if action not in ("approve", "quarantine", "revoke"):
+        if action not in ("approve", "quarantine", "revoke", "isolate", "release"):
             return fail("Unknown action.")
-        if action == "quarantine" and not reason.strip():
+        if action in ("quarantine", "isolate") and not reason.strip():
             return fail("Give a reason, for those who look at this later.")
 
         def work(db):
@@ -1827,6 +1887,10 @@ class Accounts:
                     store.approve_receiver(db, site, me)
                 elif action == "quarantine":
                     store.quarantine_receiver(db, site, me, reason)
+                elif action == "isolate":
+                    store.isolate_receiver(db, site, me, reason)
+                elif action == "release":
+                    store.release_receiver(db, site, me)
                 else:
                     store.revoke_receiver(db, site, me)
             except ValueError as e:

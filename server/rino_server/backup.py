@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from . import __version__, config
+from . import db as store
 from .storage import DATA, KEYUP, META, file_sha256
 
 NAME = "RINO_{date}_v{version}_backup_{time}.tar.gpg"
@@ -230,6 +231,93 @@ def verify(archive, passphrase_file):
         return unpack(archive, d, passphrase_file)
 
 
+def keep_locked(present, restored):
+    """3.0: whatever was shut out since the backup was made stays shut out after restoring it.
+
+    An older state would otherwise bring back tokens that were revoked, receivers that were isolated or
+    removed, links and shared passwords that were ended, and users who were disabled.
+
+    Args:
+        present: Path of the database in use until now. It is only read.
+        restored: Path of the database from the backup. It is changed.
+
+    Returns:
+        Sentences for the person who restores.
+    """
+    out = []
+    if not os.path.exists(present):
+        return [
+            "There is no present database to compare with. Check on the Admin page that no receiver, user, map "
+            "link or shared password works that had been ended since the backup."
+        ]
+    new = store.connect(restored)
+    try:
+        old = sqlite3.connect(f"file:{present}?mode=ro", uri=True)
+        old.row_factory = sqlite3.Row
+
+        def ask(question):
+            """Reads from the present database. One from before 3.0 may not have the table.
+
+            Args:
+                question: SQL.
+            """
+            try:
+                return old.execute(question).fetchall()
+            except sqlite3.DatabaseError:
+                return []
+
+        now = time.time()
+        new.execute("BEGIN IMMEDIATE")
+        dead = {
+            r["token"]: r["site_id"]
+            for r in (
+                *ask("SELECT token, site_id FROM receiver_tokens WHERE revoked=1"),
+                *ask("SELECT token, site_id FROM dead_tokens"),
+            )
+        }
+        for token, site in dead.items():
+            new.execute("INSERT OR IGNORE INTO dead_tokens VALUES(?,?,?)", (token, site, now))
+            if new.execute(
+                "UPDATE receiver_tokens SET revoked=1 WHERE token=? AND revoked=0", (token,)
+            ).rowcount:
+                out.append(f"A token of {site} was revoked since the backup. It stays revoked.")
+        for r in ask("SELECT site_id, isolated FROM receivers WHERE isolated IS NOT NULL"):
+            if new.execute(
+                "UPDATE receivers SET isolated=? WHERE site_id=? AND isolated IS NULL",
+                (r["isolated"], r["site_id"]),
+            ).rowcount:
+                out.append(f"{r['site_id']} was isolated since the backup. It stays isolated.")
+        for table, words in (
+            ("map_links", "The map link"),
+            ("access_passwords", "The shared password"),
+        ):
+            for r in ask(f"SELECT hash FROM {table} WHERE revoked=1"):
+                if new.execute(
+                    f"UPDATE {table} SET revoked=1 WHERE hash=? AND revoked=0", (r["hash"],)
+                ).rowcount:
+                    out.append(f"{words} of that time was ended since the backup. It stays ended.")
+        for r in ask("SELECT hash FROM invitations WHERE ended=1 OR used IS NOT NULL"):
+            new.execute("UPDATE invitations SET ended=1 WHERE hash=?", (r["hash"],))
+        for r in ask("SELECT name FROM users WHERE disabled=1"):
+            if new.execute(
+                "UPDATE users SET disabled=1 WHERE name=? AND disabled=0", (r["name"],)
+            ).rowcount:
+                out.append(f"The user {r['name']} was disabled since the backup, and stays so.")
+        there = {r["name"].lower() for r in ask("SELECT name FROM users")}
+        for r in new.execute("SELECT name FROM users WHERE disabled=0").fetchall():
+            if there and r["name"].lower() not in there:
+                out.append(
+                    f"CHECK: the user {r['name']} was removed since the backup, and is back."
+                )
+        store.audit(new, "rino-backup", "backup restored", "server", " ".join(out)[:900])
+        new.execute("COMMIT")
+        old.close()
+        new.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        new.close()
+    return out
+
+
 def restore(archive, data_dir, config_path, passphrase_file, with_config=False):
     """Puts a backup in place. What is there now is renamed, never deleted."""
     # A disk of its own cannot be renamed. Then the present data goes into a folder on it.
@@ -242,6 +330,7 @@ def restore(archive, data_dir, config_path, passphrase_file, with_config=False):
         kept = []
         os.remove(os.path.join(fresh, "manifest.json"))
         os.makedirs(os.path.join(fresh, "iq"), exist_ok=True)
+        said = keep_locked(os.path.join(data_dir, "rino.db"), os.path.join(fresh, "rino.db"))
         conf = os.path.join(fresh, "server.conf")
         if with_config:
             if os.path.exists(config_path):
@@ -266,12 +355,12 @@ def restore(archive, data_dir, config_path, passphrase_file, with_config=False):
             for name in os.listdir(fresh):
                 os.rename(os.path.join(fresh, name), os.path.join(data_dir, name))
             own(data_dir)
-            return manifest, [*kept, keep]
+            return {**manifest, "locked": said}, [*kept, keep]
         if os.path.exists(data_dir):
             os.rename(data_dir, f"{data_dir}.before-restore-{stamp}")
             kept.append(f"{data_dir}.before-restore-{stamp}")
         os.rename(fresh, data_dir)
-        return manifest, kept
+        return {**manifest, "locked": said}, kept
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
 
@@ -384,6 +473,8 @@ def main():
             print(
                 f"Restored the state of {time.ctime(m['created'])} in {time.monotonic() - began:.0f} s."
             )
+            for text in m["locked"]:
+                print(text)
             for k in kept:
                 print(f"The earlier data is kept in {k}")
             print(

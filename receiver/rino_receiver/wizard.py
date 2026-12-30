@@ -18,6 +18,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -652,6 +653,8 @@ def write(text, a, sdrs):
         {"id": a["id"], "name": a["name"], "latitude": a["lat"], "longitude": a["lon"]},
     )
     text = put(text, "server", {"url": a["url"], "ca_file": a["ca"], "token": a["token"]})
+    if a.get("invite"):  # 3.0
+        text = put(text, "server", {"invite": a["invite"]})
     if a.get("upload"):
         text = put(text, "upload", a["upload"])
     # The chosen SDRs become [sdr1], [sdr2] and so on.
@@ -722,7 +725,40 @@ def call(url, ca, path, body=None, headers=None):
             return e.code, {"error": text}
 
 
-def join(path, wait_s):
+def remember(path, invite):
+    """3.0: writes an invitation into the settings file, so that the service can use it, too.
+
+    Args:
+        path: Path of receiver.conf.
+        invite: The invitation as typed.
+
+    Raises:
+        Stop: If it is not one, or the file cannot be written.
+    """
+    invite = invite.strip().upper()
+    if not re.fullmatch(r"[A-Z2-7]{4}(-[A-Z2-7]{4}){3}", invite):
+        raise Stop(
+            "an invitation has four groups of four letters or digits, such as K7QF-2MXA-LQ4T-WBCD"
+        )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+            was = os.fstat(fh.fileno())
+        new = path + ".new"
+        with open(
+            os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8"
+        ) as fh:
+            fh.write(put(text, "server", {"invite": invite}))
+            fh.flush()
+            os.fchown(fh.fileno(), was.st_uid, was.st_gid)
+            os.fchmod(fh.fileno(), stat.S_IMODE(was.st_mode))
+            os.fsync(fh.fileno())
+        os.replace(new, path)
+    except OSError as e:
+        raise Stop(f"{path} cannot be written: {e.strerror}. Run it with sudo") from None
+
+
+def join(path, wait_s, invite=""):
     """Asks the server to accept this client, unless its token works already.
 
     2.8: if the token was revoked or used before, a new one is made. The service takes it over by itself.
@@ -730,6 +766,7 @@ def join(path, wait_s):
     Args:
         path: Path of receiver.conf.
         wait_s: How long to wait for a Super Admin.
+        invite: 3.0: an invitation. It is written into the settings file.
 
     Returns:
         0 = accepted, 3 = still waiting.
@@ -737,6 +774,8 @@ def join(path, wait_s):
     Raises:
         Stop: If the server cannot be reached or does not take the request.
     """
+    if invite:
+        remember(path, invite)
     cfg = load(path)
 
     def accepted():
@@ -851,6 +890,8 @@ def converse(a):
     }
     if not out["url"]:
         raise Stop("the server's address is missing")
+    if a.invite:
+        out["invite"] = a.invite.strip().upper()
     most = int(present("site", "max_sdrs") or MAX_SDRS)
     wanted = channels(a.channels)
     # Site and position.
@@ -1052,7 +1093,7 @@ def main(argv=None):
     p = sub.add_parser("ask")
     for name in ("conf", "example", "out"):
         p.add_argument("--" + name, required=True)
-    for name in ("url", "ca", "id", "name", "position", "token", "notes", "channels"):
+    for name in ("url", "ca", "id", "name", "position", "token", "notes", "channels", "invite"):
         p.add_argument("--" + name, default="")
     p.add_argument("--sys", default="/sys")
     p.add_argument("--auto", action="store_true")
