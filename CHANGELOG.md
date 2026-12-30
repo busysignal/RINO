@@ -2,6 +2,26 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.0.0 - in work, not released
+
+A security review by an independent reviewer (CR-039 to CR-070), and a review of resource use.
+
+### Corrected so far
+
+- **CR-042: a receiver could lock itself out** when the server's answer was lost while it changed its token. The change is now finished only when the server has seen the new token in use.
+- **CR-064: a malformed answer of the server ended the heartbeat,** and the site was offline until a restart. Such parts are ignored and logged now, and no error can end a thread.
+- **CR-054: a missing file counted as delivered.** It is noted in the journal of losses now. A missing description no longer stops the uploads behind it.
+- **CR-058: redirects are not followed,** so the token cannot reach another server.
+- **CR-050: the first original stays,** also with two uploads at the same moment. No file is ever replaced.
+- **CR-051: descriptions are read completely and checked.** The same for results files of an analysis, which were refused if they arrived in pieces.
+- **CR-049: uploads have time limits,** and there is a limit for all sites together (`uploads_all`, `upload_idle_seconds`, `upload_min_kb`).
+- **CR-052: an upload makes room only when it is complete and good.**
+- **CR-043: nothing is stored for a token that was revoked while the request was running.**
+
+### Less load
+
+- The receiver has a second way to compute its channel filter, and uses the faster one of the two on each computer. The results are the same.
+
 ## 2.8.0 - 2026-12-30
 
 ### New: adding a receiver

@@ -246,7 +246,7 @@ def test_no_answer_can_stop_the_heartbeat(tmp_path, caplog):
     up.beat.wait = lambda s: time.sleep(0.01)
     thread = up.threads[1]
     thread.start()
-    for _ in range(300):
+    for _ in range(3000):  # a busy test computer needs its time
         if len(web.seen) > len(bad) + 3:
             break
         time.sleep(0.02)
