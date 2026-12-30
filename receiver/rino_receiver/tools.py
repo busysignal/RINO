@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import __version__, clock
+from . import __version__, clock, fingerprint
 from .dsp import Channel, noise_density
 from .config import SDR
 from .monitor import BLOCK_S, ChannelMonitor
@@ -171,6 +171,24 @@ def benchmark():
             # Reading the SDR and switching between threads about doubles the work.
             load[name] = 2 * used / (count * BLOCK_S)
             print(f"  One {name}: about {load[name]:.0%} of one processor core while receiving")
+        # 2.6: the fingerprint, which is made between the signals.
+        base = os.path.join(folder, "recordings", "analysis")
+        signal = synth_fm(24000, 24000, 300, 0)
+        noise = np.random.default_rng(1).standard_normal(48000).astype(np.float32)
+        second = np.round((signal * 5 + noise.view(np.complex64) * 0.01).view(np.float32) * 32767)
+        with open(base, "wb") as fh:
+            for _ in range(60):
+                fh.write(second.astype("<i2").tobytes())
+        used = time.process_time()
+        fingerprint.measure(base, 24000, 162.2, 0)
+        used = time.process_time() - used
+    minutes = 60 / max(used + 1.5, 0.1) * 0.5
+    print(f"  Fingerprint of one minute of signal: {used:.1f} s of one core")
+    print()
+    print(
+        f"Analysis: about {minutes * 60:.0f} minutes of signal in one hour, at half of one core. "
+        + ("Enough." if minutes >= 2 else "TOO SLOW: tell the RINO project.")
+    )
     print()
     for rtl, hackrf in ((1, 0), (2, 0), (3, 0), (0, 1), (2, 1)):
         total = rtl * load["RTL-SDR"] + hackrf * load["HackRF"]

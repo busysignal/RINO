@@ -916,6 +916,7 @@ class Devices:
                 "offline_s": self.offline_s(),
                 "user": request["user"],
                 "admin": admin,
+                "pages": [{"path": "/analysis", "name": "Signal Analysis"}],
                 "days": days,
                 "time": time.time(),
                 "keep_days": self.cfg.heartbeat_keep_days,

@@ -199,6 +199,17 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") showMenu(false);
 });
 
+/**
+ * 2.6: adds links to pages that only some users have. The server names them.
+ *
+ * @param {{path: string, name: string}[]} [pages]
+ */
+function addPages(pages) {
+  for (const p of pages || [])
+    if (location.pathname !== p.path && !$("nav").querySelector(`a[href="${p.path}"]`))
+      $("nav").prepend(el("a", {className: "button", href: p.path, textContent: p.name}));
+}
+
 // ---- 2.4: tables on phones ----
 
 /**

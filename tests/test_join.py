@@ -111,8 +111,13 @@ def test_asks_and_writes_the_settings(tmp_path, monkeypatch, capsys):
             "162.2",
             "n",
             "",
+            "y",  # mobile data
+            "lots",
+            "2,5",
         ],
     )
+    c = load(str(tmp_path / "new.conf"))
+    assert c.cellular and c.daily_limit_gb == 2.5
     text, c = (tmp_path / "new.conf").read_text(), load(str(tmp_path / "new.conf"))
     assert (
         r == 0
@@ -144,7 +149,7 @@ def test_asks_and_writes_the_settings(tmp_path, monkeypatch, capsys):
         tmp_path,
         "--id",
         "NORTH-01",
-        answers=["", "", "", "", "", "", "", "", "", "", ""],
+        answers=["", "", "", "", "", "", "", "", "", "", "", "", ""],
     )
     assert load(str(tmp_path / "new.conf")).token == c.token  # and nobody has to accept it again
     c = load(str(tmp_path / "new.conf"))
@@ -189,9 +194,9 @@ def test_without_questions(tmp_path, monkeypatch, capsys):
 
 def test_no_sdr_then_one_is_plugged_in(tmp_path, monkeypatch):
     plug = lambda: usb(tmp_path / "sys", ONE)
-    assert run(monkeypatch, tmp_path, answers=["S-1", "", "1", "1", plug, "", "", "", ""]) == 0
+    assert run(monkeypatch, tmp_path, answers=["S-1", "", "1", "1", plug, "", "", "", "", ""]) == 0
     usb(tmp_path / "sys")
-    assert run(monkeypatch, tmp_path, answers=["S-1", "", "1", "1", "skip", ""]) == 4
+    assert run(monkeypatch, tmp_path, answers=["S-1", "", "1", "1", "skip", "", ""]) == 4
 
 
 def test_twins_get_serial_numbers(tmp_path, monkeypatch):
@@ -225,6 +230,7 @@ def test_twins_get_serial_numbers(tmp_path, monkeypatch):
             lambda: usb(root, b),
             "",
             lambda: usb(root, (*a[:3], "70CM0009", "x"), (*b[:3], "RINO0002", "x")),
+            "",
             "",
             "",
             "",
@@ -502,7 +508,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 2.5.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 2.6.0" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private

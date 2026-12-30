@@ -302,6 +302,56 @@ def synth_fm(
     return (amplitude * np.exp(1j * phase)).astype(np.complex64)
 
 
+# 2.6: pretend transmitters, each with its own character: frequency error (ppm), exact tone (Hz) and its
+# deviation (Hz), rise of the power (ms), and how the frequency swings in: by how many Hz, for how many
+# ms, and how often a second. The last value is a steady whine: its frequency and deviation in Hz.
+RADIOS = (
+    dict(ppm=1.1, tone=0.02, dev=610, rise=1.5, swing=4200, calm=9, turns=55, whine=(0, 0)),
+    dict(ppm=-0.8, tone=-0.09, dev=720, rise=4.0, swing=-2600, calm=18, turns=20, whine=(0, 0)),
+    dict(ppm=0.2, tone=0.14, dev=520, rise=0.6, swing=1200, calm=4, turns=0, whine=(3700, 60)),
+    dict(ppm=1.9, tone=0.02, dev=655, rise=1.6, swing=3900, calm=10, turns=50, whine=(0, 0)),
+)
+
+
+def synth_radio(radio, n, rate, offset_hz, start, tone, freq, amplitude=0.1, audio_dev=2000.0):
+    """One of the pretend transmitters, from its key-up on.
+
+    Args:
+        radio: One of RADIOS.
+        n: How many samples.
+        rate: Samples per second.
+        offset_hz: Where the channel lies in the received band.
+        start: Number of the first sample, counted from the key-up. Below 0 there is nothing.
+        tone: Nominal CTCSS tone in Hz.
+        freq: Frequency on the air in Hz, for the frequency error.
+        amplitude: Amplitude once it is settled.
+        audio_dev: Deviation of the pretend voice in Hz.
+
+    Returns:
+        Complex samples.
+    """
+    t = (start + np.arange(n)) / rate
+    on = np.clip(t, 0, None)
+    hz, whine, dev = tone + radio["tone"], *radio["whine"]
+    phase = 2 * np.pi * (offset_hz + radio["ppm"] * freq / 1e6) * on
+    phase += radio["dev"] / hz * np.sin(2 * np.pi * hz * on)
+    # The voice comes and goes, as in speech.
+    talk = (
+        audio_dev
+        / 700
+        * (np.sin(2 * np.pi * 0.7 * on) > -0.2)
+        * (0.6 + 0.4 * np.sin(6 * np.pi * on))
+    )
+    phase += talk * np.sin(2 * np.pi * 700 * on)
+    if whine:
+        phase += dev / whine * np.sin(2 * np.pi * whine * on)
+    # A damped swing of the frequency, as phase: the integral of exp(-t/calm) * cos(turns * t).
+    k = -1000 / radio["calm"] + 2j * np.pi * radio["turns"]
+    phase += 2 * np.pi * radio["swing"] * ((np.exp(k * on) - 1) / k).real
+    level = amplitude * (1 - np.exp(-on * 1000 / (radio["rise"] / 2.2))) * (t >= 0)
+    return (level * np.exp(1j * phase)).astype(np.complex64)
+
+
 class Simulator:
     """Pretend SDR for trying the system without hardware (driver = sim)."""
 
@@ -316,6 +366,9 @@ class Simulator:
         chan_noise = self.noise**2 * 18000 / cfg.sample_rate
         self.amp = float(np.sqrt(chan_noise * 10 ** (float(o.get("sim_snr", 25)) / 10)))
         self.offset = cfg.channels[0][0] - cfg.center_hz
+        # 2.6: how many of the pretend transmitters take turns, and this SDR's own frequency error.
+        self.radios = RADIOS[: int(o.get("sim_radios", 0))]
+        self.error = float(o.get("sim_error", 0)) * cfg.channels[0][0] / 1e6
         self.rng = np.random.default_rng()
         self.t0, self.pos = time.time(), 0
 
@@ -333,7 +386,20 @@ class Simulator:
         x = g.view(np.complex64)
         now = self.t0 + self.pos / self.cfg.sample_rate
         # All pretend radios with the same settings send at the same moments.
-        if 0 <= (now % self.period) - self.delay < self.length:
+        since = (now % self.period) - self.delay
+        if self.radios and -self.n / self.cfg.sample_rate < since < self.length:
+            # The same one at all sites: it follows from the time.
+            x = x + synth_radio(
+                self.radios[int(now // self.period) % len(self.radios)],
+                self.n,
+                self.cfg.sample_rate,
+                self.offset + self.error,
+                round(since * self.cfg.sample_rate),
+                self.tone,
+                self.cfg.channels[0][0],
+                self.amp,
+            )
+        elif not self.radios and 0 <= since < self.length:
             x = x + synth_fm(
                 self.n,
                 self.cfg.sample_rate,

@@ -1751,6 +1751,133 @@ body:has(#tologin) #copyright {
     min-height: 40px;
   }
 }
+/* ---- 2.6: the page that compares recordings ---- */
+.content h3 {
+  font-size: 17px;
+  margin: 0 0 6px;
+}
+.group {
+  background: var(--field);
+  border-left: 4px solid var(--line);
+  padding: 12px 14px;
+  margin-top: 12px;
+}
+.group .row {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.group .row button,
+#bar button {
+  background: var(--panel);
+}
+.group details:not(:last-child) {
+  margin-top: 6px;
+}
+.group summary {
+  cursor: pointer;
+}
+ul.why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+ul.why .against {
+  color: var(--accent-text);
+}
+ul.results {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+ul.results > li {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+#bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  margin: 10px 0;
+}
+#recordings tr.on > td {
+  background: var(--field);
+}
+.content td.buttons {
+  white-space: nowrap;
+}
+.content td.buttons button {
+  margin: 0 6px 6px 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) 3fr;
+  gap: 8px 22px;
+  background: var(--field);
+  padding: 12px 14px;
+}
+.facts dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 14px;
+  margin: 0;
+  align-content: start;
+}
+.facts dt {
+  opacity: 0.85;
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.facts audio {
+  width: 100%;
+}
+.curves {
+  margin: 8px 0;
+}
+.curves svg {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: auto;
+}
+.curves text {
+  fill: var(--text);
+  font-size: 13px;
+}
+.curves figcaption {
+  font-size: 14px;
+}
+.curves .key {
+  display: inline-block;
+  margin-right: 14px;
+}
+.curves .key i {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.group .wide {
+  overflow-x: auto;
+}
+#exportfiles:empty,
+#comparison:empty {
+  display: none;
+}
+
 /* ---- 2.4.1: the other pages on phones ---- */
 @media (max-width: 540px),
   (max-width: 760px) and (min-height: 501px),
@@ -1895,6 +2022,21 @@ body:has(#tologin) #copyright {
     max-height: 70dvh;
   }
   .actions span {
+    flex: 1 1 100%;
+  }
+  .facts {
+    grid-template-columns: 1fr;
+  }
+  .content td.buttons {
+    white-space: normal;
+  }
+  .curves text {
+    font-size: 22px; /* the picture is drawn at half its size here */
+  }
+  #bar {
+    position: static; /* it would hide half of the screen */
+  }
+  #bar b {
     flex: 1 1 100%;
   }
   .actions span input {

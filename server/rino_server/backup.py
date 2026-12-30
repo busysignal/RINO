@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from . import __version__, config
-from .storage import DATA, META, file_sha256
+from .storage import DATA, KEYUP, META, file_sha256
 
 NAME = "RINO_{date}_v{version}_backup_{time}.tar.gpg"
 WORK_FILES = ("rino.db", "manifest.json", "server.conf")
@@ -68,6 +68,11 @@ def recordings(db):
     for r in db.execute("SELECT id, site_id, iq_sha256 FROM receptions WHERE iq_state='stored'"):
         base = os.path.join(r["site_id"], r["id"].rsplit("_", 1)[1][:8], r["id"])
         out[base + DATA], out[base + META] = r["iq_sha256"], None
+    for r in db.execute(
+        "SELECT id, site_id, keyup_sha256 FROM receptions WHERE keyup_state='stored'"
+    ):
+        base = os.path.join(r["site_id"], r["id"].rsplit("_", 1)[1][:8], r["id"])
+        out[base + KEYUP] = r["keyup_sha256"]
     return out
 
 
@@ -94,7 +99,7 @@ def create(cfg, config_path, folder, passphrase_file, with_iq=True):
         db.row_factory = sqlite3.Row
         wanted = recordings(db) if with_iq else {}
         # Logins and unfinished password resets are not worth keeping, and are secrets.
-        for table in ("sessions", "resets", "throttle"):
+        for table in ("sessions", "resets", "throttle", "trusted_browsers"):
             db.execute(f"DELETE FROM {table}")
         db.commit()
         db.execute("PRAGMA journal_mode=DELETE")

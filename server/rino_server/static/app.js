@@ -642,7 +642,11 @@ function details(t) {
                 className: "dim",
                 textContent: r.active
                   ? "recording"
-                  : {deleted: "deleted", missing: "missing"}[r.iq_state] || "no file",
+                  : {
+                      deleted: "deleted",
+                      missing: "missing",
+                      held: "not uploaded: daily limit of the site",
+                    }[r.iq_state] || "no file",
               }),
             ]),
       ),
@@ -914,6 +918,7 @@ async function refresh() {
   offlineS = s.offline_s;
   document.body.classList.toggle("darkmap", s.map_style === "dark");
   setTitle(s.brand);
+  addPages(s.pages);
   $("who").textContent = s.user || "";
   receivers.clear();
   for (const r of s.receivers) receivers.set(r.site_id, r);

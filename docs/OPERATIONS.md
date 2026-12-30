@@ -19,7 +19,8 @@
 | "recordings were lost before they could be uploaded" | See `/var/lib/rino-receiver/losses.log`. Raise `local_max_gb`, or repair the connection |
 | "damaged queue entries were set aside" | Look at the `.corrupt` files. Several point to a failing SD card |
 | "samples were dropped" | The computer is too slow, too hot or short of power: `sudo rino-receiver --benchmark` |
-| "Flagged recordings use ..." | Remove flags that are no longer needed, download what you want to keep, or raise `max_gb` |
+| "Recordings marked as possible interference use ..." | Remove marks that are no longer needed, download what you want to keep, or raise `max_gb` |
+| "... of recordings are in the archive" | Download them within 7 days if you want to keep them: [ANALYSIS.md](ANALYSIS.md), section 4 |
 | "The disk is nearly full" | Lower `max_gb`, delete old folders named `before-restore-...`, or use a larger disk |
 | "uploads were refused for lack of room" | As above. The receivers try again by themselves |
 | "recordings are missing from the disk" | Files were deleted by hand, or the disk is failing. Restore a backup if you need them |

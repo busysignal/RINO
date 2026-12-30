@@ -284,6 +284,27 @@ def tones(a):
     return ", ".join(values)
 
 
+def gigabytes(a):
+    """Checks the daily limit for uploads.
+
+    Args:
+        a: The answer.
+
+    Returns:
+        The number, as text.
+
+    Raises:
+        ValueError: With what to enter instead.
+    """
+    try:
+        n = float(a.replace(",", "."))
+    except ValueError:
+        n = -1
+    if n != 0 and not 0.05 <= n <= 10000:
+        raise ValueError("enter a number such as 5, or 0 for no limit")
+    return f"{n:g}"
+
+
 def token_text(a):
     """Checks a token. Nothing is right, too: then one is made.
 
@@ -573,6 +594,8 @@ def write(text, a, sdrs):
         {"id": a["id"], "name": a["name"], "latitude": a["lat"], "longitude": a["lon"]},
     )
     text = put(text, "server", {"url": a["url"], "ca_file": a["ca"], "token": a["token"]})
+    if a.get("upload"):
+        text = put(text, "upload", a["upload"])
     # The chosen SDRs become [sdr1], [sdr2] and so on.
     for i, s in enumerate(sdrs, 1):
         keys = {
@@ -858,6 +881,19 @@ def converse(a):
             "accepts this client on the website. Or paste a token that was made on the Admin page."
         )
         out["token"] = ask("Token", "", token_text)
+    # 2.6: mobile data. An update without questions leaves this as it is.
+    out["upload"] = None
+    if not auto:
+        now = present("upload", "cellular").lower() in ("yes", "on", "true", "1")
+        if yes("\nDoes this site use mobile data (LTE, 5G)?", now):
+            limit = ask(
+                "Most to upload in one day, in GB (0 = no limit)",
+                present("upload", "daily_limit_gb") or "5",
+                gigabytes,
+            )
+            out["upload"] = {"cellular": "yes", "daily_limit_gb": limit}
+        else:
+            out["upload"] = {"cellular": "no"}
     # Write the file, and read it back with all the checks of the service.
     made = not out["token"]
     out["token"] = out["token"] or secrets.token_urlsafe(32)
@@ -889,6 +925,16 @@ def converse(a):
             else "as entered"
         ),
     ]
+    if out["upload"]:
+        u = out["upload"]
+        summary.append(
+            "Uploads:   "
+            + (
+                "no limit"
+                if u.get("daily_limit_gb", "0") == "0"
+                else f"at most {u['daily_limit_gb']} GB a day, on mobile data"
+            )
+        )
     summary += [
         f"{f'sdr{i}:':<10} {s['kind']}, serial {s['device'] or 'none'}: {s['frequency']} MHz, "
         f"tone {s['ctcss']} Hz"

@@ -46,6 +46,7 @@
   <form id="mfa" hidden>
     <label for="code">Code from your authenticator app</label>
     <input id="code" name="code" autocomplete="one-time-code" inputmode="text" autocapitalize="none" required>
+    <label class="check" id="trustbox" hidden><input type="checkbox" name="trust" id="trust"> <span id="trusttext"></span></label>
     <p class="hint">Lost your phone? Enter one of your recovery codes instead.</p>
     <p class="result" role="alert"></p>
     <button>Continue</button>

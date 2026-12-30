@@ -437,6 +437,12 @@ if [ -n "$CLUB" ]; then
     sed -i -e '/^\[website\]/,/^\[[^w]/{/^club *=/d}' $CONF
     sed -i "s/^\[website\] *$/&\nclub = $CLUB/" $CONF
 fi
+# 2.6: the new default is 25 GB for recordings, and an archive beside it. Only the old default is changed,
+# and only if the disk is large enough for both.
+if [ -n "$OLD_VERSION" ] && [ "$(printf '%s\n' "$OLD_VERSION" 2.6.0 | sort -V | head -n 1)" != 2.6.0 ] \
+    && [ "$(df -Pk "$(dirname /var/lib/rino)" | awk 'NR == 2 {print $2}')" -gt 40000000 ]; then
+    sed -i -E 's/^max_gb *= *20 *$/max_gb = 25/' $CONF
+fi
 # Outside a lab the app is required again. The program also checks this by itself.
 sed -i '/^lab_without_app *=/d' $CONF
 sed -i "s/^public_url = .*/&\nlab_without_app = ${APP:-no}/" $CONF

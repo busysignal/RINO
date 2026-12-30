@@ -44,6 +44,8 @@ class Config:
     keep_days: float
     max_gb: float
     site_max_gb: float
+    archive_gb: float
+    archive_days: float
     min_free_gb: float
     position_tolerance_m: float
     log_format: str
@@ -77,6 +79,7 @@ class Config:
     join: bool  # 2.1: clients may ask to join
     status_page: str  # 2.1: auto, login or local
     log_keep_days: float
+    trust_days: float  # 2.6: browsers that need no code from the authenticator app
     access_days: float
     offline_minutes: float  # 2.2: without a heartbeat for this long, a site is offline
     logout_minutes: float  # 2.2: without activity for this long, a user is logged out. 0 = never
@@ -92,11 +95,11 @@ class Config:
 KNOWN = {
     "website": "name club status_page title about session_hours group_window_seconds",
     "network": "listen port tls_cert tls_key log_format",
-    "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb",
+    "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb archive_gb archive_days",
     "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes",
     "logging": "keep_days",
     "map": "style circle_show circle_miles circle_color circle_width circle_fill tile_url attribution bloom",
-    "access": "login_required mfa lab_without_app public_url shared_password_days logout_minutes",
+    "access": "login_required mfa lab_without_app public_url shared_password_days logout_minutes trust_days",
     "email": "enabled host port security username password from",
     "location": "enabled min_sites distance_exponent spread_db reach_miles",
     "colors": " ".join(COLORS),
@@ -110,6 +113,9 @@ LIMITS = {
     "keep_days": ("storage", "keep_days", 1, 36500),
     "max_gb": ("storage", "max_gb", 0.1, 100000),
     "site_max_gb": ("storage", "site_max_gb", 0, 100000),
+    "archive_gb": ("storage", "archive_gb", 0, 100000),
+    "archive_days": ("storage", "archive_days", 0, 3650),
+    "trust_days": ("access", "trust_days", 0, 365),
     "min_free_gb": ("storage", "min_free_gb", 0.5, 1000),
     "position_tolerance_m": ("receivers", "position_tolerance_m", 5, 5000),
     "heartbeat_keep_days": ("receivers", "heartbeat_keep_days", 30, 400),
@@ -276,8 +282,11 @@ def _load(path):
         session_hours=num("website", "session_hours", 12),
         max_upload_mb=num("storage", "max_upload_mb", 100),
         keep_days=num("storage", "keep_days", 90),
-        max_gb=num("storage", "max_gb", 20),
+        max_gb=num("storage", "max_gb", 25),
         site_max_gb=num("storage", "site_max_gb", 0),
+        archive_gb=num("storage", "archive_gb", 5),
+        archive_days=num("storage", "archive_days", 7),
+        trust_days=num("access", "trust_days", 30),
         min_free_gb=num("storage", "min_free_gb", 2),
         position_tolerance_m=num("receivers", "position_tolerance_m", 100),
         log_format=get("network", "log_format", "text").lower(),

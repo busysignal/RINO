@@ -117,6 +117,27 @@ CREATE TABLE IF NOT EXISTS access_passwords(
 CREATE TABLE IF NOT EXISTS map_links(
   id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
+-- 2.6: possible transmitters, and the recordings that people have put together. See analysis.py.
+CREATE TABLE IF NOT EXISTS transmitters(
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS members(
+  reception_id TEXT PRIMARY KEY REFERENCES receptions(id) ON DELETE CASCADE,
+  transmitter_id INTEGER NOT NULL REFERENCES transmitters(id) ON DELETE CASCADE,
+  added REAL NOT NULL, added_by TEXT NOT NULL, import_id INTEGER);
+CREATE INDEX IF NOT EXISTS member_of ON members(transmitter_id);
+-- Pairs of transmissions that people have separated: they are not suggested again.
+CREATE TABLE IF NOT EXISTS separated(
+  a INTEGER NOT NULL, b INTEGER NOT NULL, at REAL NOT NULL, by TEXT NOT NULL,
+  PRIMARY KEY(a, b)) WITHOUT ROWID;
+-- Results of an analysis elsewhere, with what was decided about each group.
+CREATE TABLE IF NOT EXISTS imports(
+  id INTEGER PRIMARY KEY, time REAL NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
+  decided TEXT NOT NULL DEFAULT '{}');
+-- 2.6: browsers that need no code from the authenticator app for some days. Only a hash of the key.
+CREATE TABLE IF NOT EXISTS trusted_browsers(
+  token TEXT PRIMARY KEY, user TEXT NOT NULL COLLATE NOCASE, created REAL NOT NULL, expires REAL NOT NULL,
+  ip TEXT NOT NULL DEFAULT '');
 """
 # Entries of the log cannot be altered, and not be deleted before their time. These come after the
 # columns have been added.
@@ -186,6 +207,17 @@ COLUMNS = (
     ("transmissions", "cleared", "INTEGER NOT NULL DEFAULT 0"),
     # 2.5. guid: made by the client for each recording. NULL = recorded before 2.5.
     ("receptions", "guid", "TEXT"),
+    # 2.6. keyup: description of the key-up as JSON, and its file. print: the fingerprint as JSON.
+    ("receptions", "keyup", "TEXT"),
+    ("receptions", "keyup_state", "TEXT NOT NULL DEFAULT ''"),
+    ("receptions", "keyup_bytes", "INTEGER NOT NULL DEFAULT 0"),
+    ("receptions", "keyup_sha256", "TEXT"),
+    ("receptions", "print", "TEXT"),
+    ("receptions", "print_at", "REAL"),
+    # mark: '', 'ok' or 'interference'. archived: since when it waits for a last download.
+    ("receptions", "mark", "TEXT NOT NULL DEFAULT ''"),
+    ("receptions", "test_radio", "TEXT NOT NULL DEFAULT ''"),
+    ("receptions", "archived", "REAL"),
 )
 
 
@@ -765,6 +797,7 @@ def save_reception(db, site_id, r, window):
         "clock_error_ms": None,
         "clock_jump": False,
         "guid": None,
+        "keyup": None,
         **r,
     }
     old = db.execute(
@@ -821,6 +854,7 @@ def save_reception(db, site_id, r, window):
             )
         },
         "guid": r["guid"] or (old["guid"] if old else None),
+        "keyup": json.dumps(r["keyup"]) if r["keyup"] else None,
         "ctcss_ok": int(bool(r["ctcss_ok"])),
         "incomplete": int(bool(r["incomplete"])),
         "clock_synced": None if r["clock_synced"] is None else int(r["clock_synced"]),
@@ -1129,6 +1163,12 @@ def restore_list(db, actor):
     return n
 
 
+# 2.6: columns that only the Signal Analysis page shows, to Super Admins and Super Users.
+PRIVATE = (
+    "guid keyup keyup_state keyup_bytes keyup_sha256 print print_at mark test_radio archived"
+).split()
+
+
 def transmissions(db, where="1", args=(), limit=200):
     """Lists transmissions with everything that belongs to them, newest first.
 
@@ -1162,7 +1202,9 @@ def transmissions(db, where="1", args=(), limit=200):
                 ORDER BY snr_max_db DESC""",
             part,
         ):
-            by_id[r["tx_id"]]["receptions"].append(dict(r))
+            by_id[r["tx_id"]]["receptions"].append(
+                {k: v for k, v in dict(r).items() if k not in PRIVATE}
+            )
         for r in db.execute(
             f"""SELECT tx_id, site_id, confirmed FROM listeners WHERE tx_id IN
                 ({",".join("?" * len(part))}) ORDER BY site_id""",

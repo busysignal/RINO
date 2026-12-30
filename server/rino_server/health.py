@@ -57,7 +57,7 @@ class Health:
             Args:
                 db: Open database connection.
             """
-            used, flagged = self.storage.usage(db)
+            used, flagged, archive = self.storage.usage(db)
             missing = db.execute(
                 "SELECT COUNT(*) FROM receptions WHERE iq_state='missing'"
             ).fetchone()[0]
@@ -65,16 +65,17 @@ class Health:
             return (
                 used,
                 flagged,
+                archive,
                 missing,
                 conflicts,
                 store.receivers(db),
                 devices.device_alerts(db) + self.access_alerts(db),
             )
 
-        used, flagged, missing, conflicts, sites, more = await self.read(work)
+        used, flagged, archive, missing, conflicts, sites, more = await self.read(work)
         disk = shutil.disk_usage(self.storage.dir)
         total = sum(used.values())
-        alerts = self.alerts(total, used, flagged, missing, conflicts, disk, sites) + more
+        alerts = self.alerts(total, used, flagged, archive, missing, conflicts, disk, sites) + more
         # Checking the whole log takes a while, so it is done once a minute at most.
         if time.monotonic() > self.log_checked + 60:
             self.log_checked = time.monotonic()
@@ -91,7 +92,9 @@ class Health:
             "storage": {
                 "used": total,
                 "budget": self.storage.budget,
-                "flagged": flagged,
+                "protected": flagged,
+                "archive": archive,
+                "archive_budget": self.storage.archive_budget,
                 "by_site": used,
                 "site_budget": self.storage.site_budget,
                 "disk_free": disk.free,
@@ -123,13 +126,14 @@ class Health:
             ],
         }
 
-    def alerts(self, total, used, flagged, missing, conflicts, disk, sites):
+    def alerts(self, total, used, flagged, archive, missing, conflicts, disk, sites):
         """Puts everything that needs attention into words.
 
         Args:
             total: Bytes that all recordings use.
             used: Bytes for each site.
-            flagged: Bytes of flagged recordings.
+            flagged: Bytes of recordings marked as possible interference.
+            archive: Bytes that wait for a last download.
             missing: How many recordings the disk lost.
             conflicts: How many reports contradicted an earlier one.
             disk: Space of the disk, from shutil.disk_usage().
@@ -153,15 +157,20 @@ class Health:
             out.append(f"The disk is nearly full: {gb(disk.free)} free.")
         if flagged > self.storage.budget * 0.8:
             out.append(
-                f"Flagged recordings use {gb(flagged)} of {gb(self.storage.budget)}. They are never deleted "
-                "automatically, so new recordings will soon be refused."
+                f"Recordings marked as possible interference use {gb(flagged)} of {gb(self.storage.budget)}. "
+                "When nothing else is left, the oldest of them go to the archive. Download what you want to keep."
             )
         for site, n in used.items():
             if n > self.storage.site_budget * 0.95:
                 out.append(
                     f"{site} has used up its share of the storage ({gb(n)}). "
-                    "Its oldest unflagged recordings make room."
+                    "Its oldest recordings go to the archive."
                 )
+        if archive > 0:
+            out.append(
+                f"{gb(archive)} of recordings are in the archive. They are deleted after "
+                f"{self.storage.archive_s / 86400:g} days: see Signal Analysis, filter Archive."
+            )
         if self.storage.counts["refused"]:
             out.append(
                 f"{self.storage.counts['refused']} uploads were refused for lack of room. "

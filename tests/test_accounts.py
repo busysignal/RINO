@@ -40,10 +40,11 @@ class Person:
 
     def __init__(self, srv):
         self.srv, self.http, self.base, self.cookie = srv, srv.http, srv.base, ""
+        self.trusted = ""  # 2.6: the cookie of a trusted browser
 
     async def __call__(self, path, body=None, **headers):
-        if self.cookie:
-            headers["Cookie"] = self.cookie
+        if self.cookie or self.trusted:
+            headers["Cookie"] = "; ".join(c for c in (self.cookie, self.trusted) if c)
         async with self.http.request(
             "GET" if body is None else "POST",
             self.base + path,
@@ -51,14 +52,25 @@ class Person:
             headers=headers,
             allow_redirects=False,
         ) as r:
-            if (c := r.headers.get("Set-Cookie")) and "Max-Age=0" not in c:
+            for c in r.headers.getall("Set-Cookie", []):
+                if "Max-Age=0" in c:
+                    continue
                 assert "HttpOnly" in c and "Secure" in c and "SameSite=Strict" in c
-                self.cookie = c.split(";")[0]
+                if c.startswith("rino_trusted"):
+                    self.trusted = c.split(";")[0]
+                else:
+                    self.cookie = c.split(";")[0]
             text = await r.text()
             try:
                 return r.status, json.loads(text)
             except ValueError:
                 return r.status, r.headers.get("Location", text)
+
+    async def raw(self, path):
+        """Fetches a download."""
+        async with self.http.get(self.base + path, headers={"Cookie": self.cookie}) as r:
+            assert r.status == 200, await r.text()
+            return await r.read()
 
     def code(self, ahead=0):
         """The newest code. The tests go faster than codes change, so the server forgets the last one."""

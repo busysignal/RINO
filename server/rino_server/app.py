@@ -19,7 +19,8 @@ from aiohttp import web
 
 from . import __version__, checks, devices
 from . import db as store
-from .accounts import Accounts, Problem, fail
+from .accounts import Accounts, Problem, extra_pages, fail
+from .analysis import Analysis
 from .audio import iq_to_wav
 from .devices import Devices
 from .enroll import Enroll
@@ -27,7 +28,7 @@ from .health import Health
 from .status import Status
 from .locate import estimate
 from .maplink import VIEWER, MapLink
-from .storage import DATA, ID_RE, META, Full, Storage, tar_parts
+from .storage import DATA, ID_RE, KEYUP, META, Full, Storage, tar_parts
 
 log = logging.getLogger("server")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -50,7 +51,20 @@ class Busy(web.HTTPServiceUnavailable):
 OPEN_API = ("/api/v1/enroll",)
 
 
-class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
+def for_the_map(db):
+    """2.6: the sites as every user may see them. What concerns the analysis is left out.
+
+    Args:
+        db: Open database connection.
+    """
+    hidden = ("analysis_waiting", "cellular", "upload_today", "upload_limit")
+    return [
+        {**r, "health": {k: v for k, v in (r["health"] or {}).items() if k not in hidden}}
+        for r in store.receivers(db)
+    ]
+
+
+class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
     """The whole website and the API for clients.
 
     One thread writes to the database, three read, and slow work such as hashing has threads of
@@ -186,7 +200,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                 web.get("/healthz", self.healthz),
                 web.post("/api/v1/heartbeat", self.heartbeat),
                 web.post("/api/v1/reception", self.reception),
-                web.put("/api/v1/reception/{id}/{kind:iq|meta}", self.upload),
+                web.put("/api/v1/reception/{id}/{kind:iq|meta|keyup}", self.upload),
+                web.put("/api/v1/reception/{id}/print", self.fingerprint),
                 web.get("/", self.front),
                 web.get("/map", self.map_page),
                 web.get("/api/state", self.state),
@@ -204,6 +219,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                 *self.enroll_routes(),
                 *self.status_routes(),
                 *self.map_link_routes(),
+                *self.analysis_routes(),
                 web.post("/api/admin/transmissions", self.admin_transmissions),
             ]
         )
@@ -367,7 +383,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                     AND user NOT LIKE ?""",
                     (now - idle_s, VIEWER + "%"),
                 )
-            for table in ("sessions", "resets"):
+            for table in ("sessions", "resets", "trusted_browsers"):
                 db.execute(f"DELETE FROM {table} WHERE expires<?", (now,))
             db.execute("DELETE FROM throttle WHERE at<?", (now - 3600,))
             db.execute("DELETE FROM known_clients WHERE seen<?", (now - 90 * 86400,))
@@ -424,7 +440,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
 
     async def publish_receivers(self):
         """Sends the state of all sites to all open maps."""
-        self.publish("receivers", await self.read(store.receivers))
+        self.publish("receivers", await self.read(for_the_map))
 
     def settings_changed(self):
         """Tells all open maps to load the settings again."""
@@ -532,14 +548,24 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             what, tx = store.save_reception(db, site, rec, self.cfg.group_window_s)
             if what == "guid":
                 return what, tx, None
-            row = db.execute("SELECT iq_state FROM receptions WHERE id=?", (rec["id"],)).fetchone()
+            # 2.6: the site has reached its daily limit for uploads.
+            if rec["iq_held"]:
+                db.execute(
+                    "UPDATE receptions SET iq_state='held' WHERE id=? AND iq_state=''",
+                    (rec["id"],),
+                )
+            row = db.execute("SELECT * FROM receptions WHERE id=?", (rec["id"],)).fetchone()
+            known = {"stored": "stored", "deleted": "deleted"}
             return (
                 what,
                 tx,
-                {"stored": "stored", "deleted": "deleted"}.get(row["iq_state"], "wanted"),
+                {
+                    "iq": known.get(row["iq_state"], "wanted"),
+                    **({"keyup": known.get(row["keyup_state"], "wanted")} if row["keyup"] else {}),
+                },
             )
 
-        what, tx, iq = await self.write(work)
+        what, tx, files = await self.write(work)
         if what == "guid":
             self.metrics["conflicts"] += 1
             log.warning("%s: its GUID belongs to another recording", rec["id"])
@@ -554,7 +580,38 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             )
         if what == "saved":
             await self.publish_tx(tx)
-        return web.json_response({"ok": True, "iq": iq})
+        return web.json_response({"ok": True, **files})
+
+    async def fingerprint(self, request):
+        """2.6: takes the fingerprint of a recording. A later one replaces it.
+
+        Args:
+            request: The HTTP request.
+        """
+        site, rx_id, b = request["site"], request.match_info["id"], await self.json_body(request)
+        guid, found = checks.guid(b.get("guid")), checks.fingerprint(b.get("print"))
+
+        def work(db):
+            """Stores it.
+
+            Args:
+                db: Open database connection.
+            """
+            row = db.execute(
+                "SELECT guid FROM receptions WHERE id=? AND site_id=?", (rx_id, site)
+            ).fetchone()
+            if not row:
+                raise web.HTTPNotFound(text="unknown reception")
+            if not guid or row["guid"] != guid:
+                raise web.HTTPConflict(text="this GUID belongs to another recording")
+            db.execute(
+                "UPDATE receptions SET print=?, print_at=? WHERE id=?",
+                (json.dumps(found, separators=(",", ":")), time.time(), rx_id),
+            )
+
+        await self.write(work)
+        self.prints_changed()
+        return web.json_response({"ok": True})
 
     async def upload(self, request):
         """Takes the IQ or the description of a recording. What is stored never changes.
@@ -564,7 +621,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
         """
         site, rx_id, kind = request["site"], request.match_info["id"], request.match_info["kind"]
         size, digest = request.content_length, request.headers.get("X-SHA256", "")
-        limit = self.cfg.max_upload_mb * 1e6 if kind == "iq" else 65536
+        limit = self.cfg.max_upload_mb * 1e6 if kind != "meta" else 65536
         # Is there room for it, and does the report exist?
         if size is None:
             raise web.HTTPLengthRequired(text="Content-Length is needed")
@@ -585,19 +642,19 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
         # It must fit the final report.
         if row["end"] is None and not row["incomplete"]:
             raise web.HTTPConflict(text="send the final report first")
-        if row["iq_samples"] is not None and size != row["iq_samples"] * 4:
+        if kind == "keyup":
+            if not row["keyup"] or size != json.loads(row["keyup"])["samples"] * 2:
+                raise web.HTTPBadRequest(text="the size does not match the final report")
+        elif row["iq_samples"] is not None and size != row["iq_samples"] * 4:
             raise web.HTTPBadRequest(text="the size does not match the final report")
+        state, known = row[kind + "_state"], row[kind + "_sha256"]
         # Sent once more: fine if it is the same, a conflict if not.
-        if (
-            row["iq_state"] == "deleted"
-            or row["iq_state"] == "stored"
-            and row["iq_sha256"] in (digest, None)
-        ):
+        if state == "deleted" or state == "stored" and known in (digest, None):
             await self.drain(request)
-            return web.json_response({"ok": True, "iq": row["iq_state"]})
-        if row["iq_state"] == "stored":
+            return web.json_response({"ok": True, kind: state})
+        if state == "stored":
             await self.write(
-                store.add_conflict, rx_id, site, "iq", {"sha256": digest, "size": size}
+                store.add_conflict, rx_id, site, kind, {"sha256": digest, "size": size}
             )
             self.metrics["conflicts"] += 1
             await self.drain(request)
@@ -609,12 +666,14 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             raise Busy("too many uploads from this site at once")
         self.uploading[site] = self.uploading.get(site, 0) + 1
         try:
-            return await self.receive_iq(request, site, rx_id, path, size, digest, row["tx_id"])
+            return await self.receive_iq(
+                request, site, rx_id, path, size, digest, row["tx_id"], kind
+            )
         finally:
             self.uploading[site] -= 1
 
-    async def receive_iq(self, request, site, rx_id, path, size, digest, tx):
-        """Receives the IQ into a temporary file, checks it, and gives it its name.
+    async def receive_iq(self, request, site, rx_id, path, size, digest, tx, kind="iq"):
+        """Receives the IQ, or the key-up, into a temporary file, checks it, and gives it its name.
 
         Args:
             request: The HTTP request.
@@ -624,6 +683,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             size: Size in bytes.
             digest: SHA-256 that the client announced.
             tx: Number of the transmission.
+            kind: "iq" or "keyup". Its columns in the database begin with the same word.
         """
         try:
             # Reserve the space, which can cost older recordings.
@@ -659,7 +719,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                     db: Open database connection.
                 """
                 db.execute(
-                    "UPDATE receptions SET iq_state='committing', iq_sha256=? WHERE id=?",
+                    f"UPDATE receptions SET {kind}_state='committing', {kind}_sha256=? WHERE id=?",
                     (digest, rx_id),
                 )
 
@@ -670,11 +730,14 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                     db: Open database connection.
                 """
                 db.execute(
-                    "UPDATE receptions SET iq_state='stored', iq_bytes=? WHERE id=?", (size, rx_id)
+                    f"UPDATE receptions SET {kind}_state='stored', {kind}_bytes=? WHERE id=?",
+                    (size, rx_id),
                 )
 
             await self.write(announce)
-            await loop.run_in_executor(None, self.storage.commit, tmp, path + DATA)
+            await loop.run_in_executor(
+                None, self.storage.commit, tmp, path + (DATA if kind == "iq" else KEYUP)
+            )
             await self.write(done)
         except OSError as e:
             log.error("cannot store a recording: %s", e)
@@ -686,7 +749,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(tmp)
         await self.publish_tx(tx)
-        return web.json_response({"ok": True, "iq": "stored"})
+        return web.json_response({"ok": True, kind: "stored"})
 
     async def upload_meta(self, request, path, guid):
         """Takes the SigMF description of a recording.
@@ -763,7 +826,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
         if request["session"]["role"] == "viewer":
             return await self.viewer_answer()
         txs, rows, notices = await self.read(
-            lambda db: (store.transmissions(db), store.receivers(db), devices.notices(db))
+            lambda db: (store.transmissions(db), for_the_map(db), devices.notices(db))
         )
         role = request["session"]["role"]
         return web.json_response(
@@ -774,6 +837,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
                 "user": request["user"],
                 "time": time.time(),
                 "admin": role == "admin",
+                "pages": extra_pages(role),
                 "editor": role in ("admin", "superuser"),
                 "shared": request["session"]["shared"],
                 "notices": notices,

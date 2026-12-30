@@ -72,6 +72,7 @@ async function load() {
   // Not while somebody is typing a new value.
   if (document.activeElement !== $("om")) $("om").value = s.offline_s / 60;
   setTitle(s.brand, "Devices");
+  addPages(s.pages);
   $("who").textContent = s.user;
   $("admin").hidden = !s.admin;
   $("intro").textContent =

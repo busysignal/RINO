@@ -1,4 +1,4 @@
-# RINO 2.5.0 - Repeater Input Network Observatory
+# RINO 2.6.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -19,7 +19,7 @@ Remote SDR receivers listen on amateur repeater input frequencies. When a signal
 
 Contents: 1. Settings | 2. What you need | 3. Install the server | 4. Install a receiver | 5. Test | 6. Use the map | 7. IQ files | 8. Maintenance | 9. Troubleshooting | 10. Security | 11. Limits | 12. Files
 
-More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | **[docs/ANALYSIS.md](docs/ANALYSIS.md) (which recordings come from the same transmitter?)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 1. Settings
 
@@ -129,7 +129,7 @@ Measured with 10 sites sending on both bands without a pause, and 20 people watc
 | CPU | 1 shared core | 1 shared core | 2 shared cores |
 | Memory | 1 GB | 2 GB | 4 GB |
 | Disk | 25 GB | 50 GB | 80 GB |
-| Set `max_gb` to | 12 | 35 | 60 |
+| Set `max_gb` to | 12 | 25 (default) | 50 |
 | Suits | Testing, up to about 5 sites | 6 to 10 sites | More sites, or weeks of IQ |
 
 IQ needs about **5.8 MB per minute, for each site that hears the signal** (346 MB per hour). How long recordings are kept, if 8 sites hear everything:
@@ -139,7 +139,7 @@ IQ needs about **5.8 MB per minute, for each site that hears the signal** (346 M
 | 30 minutes | 1.4 GB | 9 days | 25 days | 43 days |
 | 2 hours | 5.5 GB | 2 days | 6 days | 11 days |
 
-When a limit is reached, the oldest recordings that are not flagged are deleted: first those of the site that sends, if it has used up its own share (`site_max_gb`, half of `max_gb` unless you set it). The list of transmissions stays for `keep_days`. **Flagged recordings are never deleted.** If they fill the storage, or less than `min_free_gb` of the disk is free, new uploads are refused; the receivers keep them and try again. The Admin page warns before that. Set the limits in `/etc/rino/server.conf`.
+When the space is used up, the oldest recordings go to an archive of 5 GB, and are deleted there after 7 days: first those of the site that sends, if it has used up its own share (`site_max_gb`, half of `max_gb` unless you set it). Recordings marked as possible interference on the Signal Analysis page go last. Leave room for the archive on top of `max_gb`. What is known about each recording stays for good.
 
 ### 2.5 Receiver hardware
 
@@ -606,7 +606,7 @@ The map's own colors are those of the standard OpenStreetMap street map. `style 
 
 Recordings are in [SigMF](https://sigmf.org), an open format: 16-bit complex samples at 24 kHz, plus a text file with frequency, time and position. The **IQ** link downloads both in one `.sigmf` file, which is a plain tar archive (`tar xf FILE.sigmf`). Inspectrum and GNU Radio can read the data.
 
-**GUID.** Since 2.5, the client gives each recording an identifier of its own, such as `0f8fad5b-d9cb-469f-a165-70867728950e`. It is in the text file (`rino:guid`), in the report and in the server's database, and never changes. If three sites hear one transmission, there are three recordings with three GUIDs. Recordings from before 2.5 have none. GUIDs are the basis for comparing recordings in later versions.
+**GUID.** Since 2.5, the client gives each recording an identifier of its own, such as `0f8fad5b-d9cb-469f-a165-70867728950e`. It is in the text file (`rino:guid`), in the report and in the server's database, and never changes. If three sites hear one transmission, there are three recordings with three GUIDs. Recordings from before 2.5 have none. The GUIDs are used on the Signal Analysis page: [docs/ANALYSIS.md](docs/ANALYSIS.md).
 
 **Length.** A recording ends after 5 minutes, about 29 MB, even if the signal goes on. The map still shows the signal, and its whole duration is reported. A Super Admin changes the limit for each client on the Devices page.
 

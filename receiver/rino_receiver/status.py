@@ -166,6 +166,10 @@ def facts(cfg, runner, uplink, remote):
             "problem": uplink.problem,
             "recordings_waiting": health["queue_pending"],
             "recordings_refused": health["queue_rejected"],
+            "analysis_waiting": health["analysis_waiting"],
+            "cellular": health["cellular"],
+            "uploaded_today_gb": round(health["upload_today"] / 1e9, 2),
+            "daily_limit_gb": health["upload_limit"] / 1e9,
         },
         "computer": {**computer(cfg.rec_dir), "clock_synchronized": health["clock_synced"]},
         "sdrs_set_up": len(sdrs),
@@ -299,6 +303,21 @@ def page(f):
             ("Last contact", ago(c["last_contact"], now), not c["connected"]),
             *([("Problem", c["problem"], True)] if c["problem"] else []),
             ("Recordings waiting", c["recordings_waiting"], False),
+            ("Waiting for analysis", c["analysis_waiting"], False),
+            *(
+                [
+                    (
+                        "Uploaded today",
+                        f"{c['uploaded_today_gb']:g} GB of {c['daily_limit_gb']:g} GB"
+                        if c["daily_limit_gb"]
+                        else f"{c['uploaded_today_gb']:g} GB, no limit",
+                        bool(c["daily_limit_gb"])
+                        and c["uploaded_today_gb"] >= 0.9 * c["daily_limit_gb"],
+                    )
+                ]
+                if c["cellular"]
+                else []
+            ),
             *(
                 [("Recordings refused", c["recordings_refused"], True)]
                 if c["recordings_refused"]

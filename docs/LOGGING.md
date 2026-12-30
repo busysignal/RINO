@@ -44,6 +44,7 @@ Each entry has a number, the time (UTC, to the millisecond), who, network addres
 | Data | Kept for | Setting |
 |---|---|---|
 | Log, and events of receivers | 400 days | `[logging] keep_days`, at least 90 |
+| GUIDs, fingerprints, marks and transmitters | For good | |
 | Heartbeats | 30 days | `[receivers] heartbeat_keep_days` |
 | Revisions of settings | For good | They cannot be deleted |
 | Recordings and reports | 90 days or 20 GB; flagged ones for good | `[storage]` |
@@ -80,3 +81,7 @@ When the log is shortened, an entry says up to which number and with which last 
 NIST and ISO want each person to be identified (AC-2, IA-2). With one password for many people, the log shows *that* somebody was there, when and from which address, but **not who**. RINO therefore gives it read only rights, ends it after at most 30 days, shows it only once, and logs each use. Better is an account for each person. If you use it, write down who received it, and renew it early when somebody should no longer have it.
 
 The link to the map (since 2.2) is weaker still: it has no end date, and whoever gets it can pass it on. That is why it shows so little: which sites are online, about where they are, and what they hear at the moment. Without need, do not make one. `sudo rino-ctl map-link end` ends it at once.
+
+## Trusted browsers (since 2.6)
+
+After a valid code, people can choose that this browser asks for no code for 30 days (`[access] trust_days`, 0 = never). The password is always needed. Both the choice and each login without a code are in the log. The trust ends for all browsers of a user with a new password, a new or removed authenticator app, when a Super Admin logs the user out, or with the button on the Account page. Changes to the own login always need a code. A stolen computer with a saved password is then no longer stopped by the app: use this only on devices of your own.

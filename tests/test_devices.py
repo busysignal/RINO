@@ -343,7 +343,9 @@ def test_rights_of_every_role_on_every_route(tmp_path):
                 ("viewer", viewer),
             ):
                 status, a = await who(url, {} if r.method == "POST" else None)
-                if status not in (403, 302):
+                if status not in (403, 302) and not (
+                    status == 404 and "analysis" in path and name != "sue"
+                ):
                     got[name].add((r.method, path))
         read = {
             ("GET", p)
@@ -371,7 +373,12 @@ def test_rights_of_every_role_on_every_route(tmp_path):
             ("GET", "/api/devices.csv"),
             ("GET", "/api/device/{site}"),
             ("GET", "/api/device/{site}/report.csv"),
-        }
+        } | {x for x in got["sue"] if "/api/analysis" in x[1]}
+        # 2.6: the Signal Analysis page exists only for Super Admins and Super Users.
+        assert len({x for x in got["sue"] if "analysis" in x[1]}) == 9
+        for who in (guest, shared):
+            assert (await who("/api/analysis"))[0] == (await who("/api/nothing"))[0] == 404
+            assert (await who("/analysis"))[0] == (await who("/nothing"))[0] == 404
         # Changing settings is refused to a Super User whatever is sent.
         assert (
             await sue(

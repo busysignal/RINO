@@ -164,6 +164,15 @@ function facts(d) {
   if (d.address !== undefined) rows.push(["Network address", d.address || "Unknown"]);
   if (r.health && r.health.temperature_c)
     rows.push(["Temperature", `${r.health.temperature_c} °C`]);
+  // 2.6
+  if (r.health && r.health.analysis_waiting !== undefined && r.health.analysis_waiting !== null)
+    rows.push(["Recordings waiting for analysis", String(r.health.analysis_waiting)]);
+  if (r.health && r.health.cellular)
+    rows.push([
+      "Uploaded today, on mobile data",
+      `${(r.health.upload_today / 1e9).toFixed(2)} GB of ` +
+        (r.health.upload_limit ? `${r.health.upload_limit / 1e9} GB` : "no limit"),
+    ]);
   for (const s of r.sdrs)
     rows.push([
       s.name,

@@ -340,7 +340,7 @@ async function loadHealth() {
     : `${h.log.entries} entries were checked: none altered or missing.`;
   $("logstate").className = h.log.problem ? "warn" : "";
   $("healthtext").textContent =
-    `${h.release}. Recordings use ${gb(s.used)} of ${gb(s.budget)}, of which ${gb(s.flagged)} flagged. ` +
+    `${h.release}. Recordings use ${gb(s.used)} of ${gb(s.budget)}, of which ${gb(s.protected)} are marked as possible interference. The archive holds ${gb(s.archive)} of ${gb(s.archive_budget)}. ` +
     `Disk: ${gb(s.disk_free)} free of ${gb(s.disk_total)}. Longest delay since the start ` +
     `${(h.uptime_s / 86400).toFixed(1)} days ago: ${Math.round(h.load.loop_delay_max_ms)} ms.`;
 }
@@ -710,6 +710,7 @@ function preview() {
 async function load(settings) {
   state = await api("/api/admin");
   setTitle(state.brand, "Admin");
+  addPages(state.pages);
   $("users").replaceChildren(
     el(
       "thead",

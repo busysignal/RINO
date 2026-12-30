@@ -32,7 +32,44 @@ FILES = (
     ".rejected",
     ".corrupt",
     ".orphan",
+    ".keyup",  # 2.6: the key-up at the full width
+    ".analyze",  # waits for its fingerprint
+    ".print",  # the fingerprint, waits for the server
 )
+
+
+class Meter:
+    """2.6: counts what was uploaded today, also across restarts. For sites on mobile data."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "upload-today.json")
+        try:
+            with open(self.path) as fh:
+                d = json.load(fh)
+            self.day, self.bytes = str(d["day"]), int(d["bytes"])
+        except (OSError, ValueError, KeyError, TypeError):
+            self.day, self.bytes = "", 0
+
+    def today(self):
+        """Returns the bytes since midnight, by this computer's clock."""
+        day = time.strftime("%Y-%m-%d")
+        if day != self.day:
+            self.day, self.bytes = day, 0
+        return self.bytes
+
+    def add(self, n):
+        """Counts an upload.
+
+        Args:
+            n: Its bytes.
+        """
+        self.bytes = self.today() + n
+        try:
+            with open(self.path + ".tmp", "w") as fh:
+                json.dump({"day": self.day, "bytes": self.bytes}, fh)
+            os.replace(self.path + ".tmp", self.path)
+        except OSError as e:
+            log.error("cannot write %s: %s", self.path, e)
 
 
 class Uplink:
@@ -53,6 +90,7 @@ class Uplink:
         self.last_contact, self.problem, self.deployment, self.heard = None, "", "", {}
         self.live_dropped, self.not_before = 0, 0.0
         self.tries, self.retry_at = {}, {}  # for reports that fail by themselves
+        self.meter = Meter(cfg.rec_dir)
         try:
             with open(os.path.join(cfg.rec_dir, "losses.log"), "rb") as fh:
                 self.losses = sum(1 for _ in fh)
@@ -242,7 +280,7 @@ class Uplink:
                 self.wake.set()
                 continue
             # The random part keeps many sites from coming back at the same moment.
-            wait = self.upload_all(s)
+            wait = self.upload_all(s) or self.upload_prints(s)
             # Longer and longer, and never all sites at the same moment after an outage.
             delay = min(max(delay * 2, wait, 5), 600) * random.uniform(0.7, 1.3) if wait else 0
             self.not_before = time.monotonic() + delay
@@ -289,8 +327,7 @@ class Uplink:
                 log.info("uploaded %s", rec["id"])
                 os.remove(path)
                 self.retry_at.pop(base, None)
-                if self.cfg.local_keep_days <= 0:
-                    self._delete(base)
+                self.drop_copy(base)
             elif code in (400, 409, 413) or code == 404 and step != "report":
                 self._reject(base, rec, code, r.text[:300])
             elif code in (422, 500):  # a problem with this one: the others go on
@@ -302,6 +339,90 @@ class Uplink:
                 after = r.headers.get("Retry-After", "")
                 return max(int(after) if after.isdigit() else 0, 30)
         return 0
+
+    def drop_copy(self, base):
+        """With local_keep_days = 0: deletes a recording once nothing more is to be done with it.
+
+        Args:
+            base: Path of the recording without its ending.
+        """
+        if self.cfg.local_keep_days <= 0 and not any(
+            os.path.exists(base + e) for e in (".pending", ".rejected", ".analyze", ".print")
+        ):
+            self._delete(base)
+
+    def upload_prints(self, s):
+        """2.6: sends the fingerprints whose recordings the server knows already.
+
+        Args:
+            s: The requests session to use.
+
+        Returns:
+            0, or the seconds to wait if the server has a problem.
+        """
+        for path in sorted(glob.glob(self.dir + "/*.print"), key=modified):
+            base = path[: -len(".print")]
+            if self.stopping.is_set():
+                return 0
+            if os.path.exists(base + ".pending") or self.retry_at.get(path, 0) > time.monotonic():
+                continue
+            try:
+                with open(path) as fh:
+                    d = json.load(fh)
+                r = s.put(
+                    f"{self.cfg.url}/api/v1/reception/{d['id']}/print",
+                    json={"guid": d["guid"], "print": d["print"]},
+                    timeout=15,
+                )
+            except (ValueError, KeyError, TypeError) as e:
+                log.error("%s cannot be read: %s", os.path.basename(path), e)
+                os.remove(path)
+                continue
+            except (requests.RequestException, OSError) as e:
+                log.warning("fingerprints wait: %s", explain(e))
+                return 10
+            if r.status_code < 400 or r.status_code in (400, 409, 413):
+                if r.status_code >= 400:
+                    log.error("fingerprint of %s refused: %s", d["id"], r.text[:200])
+                os.remove(path)
+                self.drop_copy(base)
+            elif r.status_code in (404, 405):
+                # A server before 2.6, or one that no longer knows this recording.
+                if time.time() - modified(path) > 30 * 86400:
+                    os.remove(path)
+                self.retry_at[path] = time.monotonic() + 3600
+            else:
+                return 30
+        return 0
+
+    def over_limit(self, more):
+        """Returns whether an upload would go beyond this site's daily limit.
+
+        Args:
+            more: Its bytes.
+        """
+        limit = self.cfg.daily_limit_gb * 1e9
+        return bool(self.cfg.cellular and limit and self.meter.today() + more > limit)
+
+    def put_file(self, s, url, path):
+        """Uploads a file with its SHA-256, so that damage on the way is noticed.
+
+        Args:
+            s: The requests session to use.
+            url: Where to.
+            path: The file.
+
+        Returns:
+            The answer of the server.
+        """
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+            fh.seek(0)
+            r = s.put(url, data=fh, timeout=(10, 120), headers={"X-SHA256": digest.hexdigest()})
+        self.meter.add(os.path.getsize(path))
+        return r
 
     def _reject(self, base, rec, code, text):
         """Sets a report aside that the server will never take. People can look into it.
@@ -349,28 +470,34 @@ class Uplink:
         Returns:
             (the last answer of the server, which step it belongs to).
         """
-        r = s.post(self.cfg.url + "/api/v1/reception", json=rec, timeout=15)
+        data = base + ".sigmf-data"
+        size = os.path.getsize(data) if os.path.exists(data) else 0
+        held = size > 0 and self.over_limit(size)
+        if held:
+            log.warning("%s stays here: the daily upload limit is reached", rec["id"])
+        body = {**rec, "iq_held": True} if held else rec
+        r = s.post(self.cfg.url + "/api/v1/reception", json=body, timeout=15)
         if r.status_code >= 400:
             return r, "report"
         try:
-            iq = r.json().get("iq", "wanted")  # servers before 1.8 do not say
+            answer = r.json()
         except ValueError:
-            iq = "wanted"
-        if iq == "deleted" or not rec["iq_samples"] or not os.path.exists(base + ".sigmf-data"):
+            answer = {}
+        iq = answer.get("iq", "wanted")  # servers before 1.8 do not say
+        u = f"{self.cfg.url}/api/v1/reception/{rec['id']}"
+        # 2. The key-up. It is small, so it is sent also beyond the daily limit. Servers before 2.6
+        # do not ask for it.
+        if answer.get("keyup") == "wanted" and os.path.exists(base + ".keyup"):
+            k = self.put_file(s, u + "/keyup", base + ".keyup")
+            if k.status_code >= 400:
+                return k, "keyup"
+        if iq == "deleted" or held or not rec["iq_samples"] or not size:
             return r, "report"
         with open(base + ".sigmf-meta", "rb") as fh:
             meta = fh.read()
-        u = f"{self.cfg.url}/api/v1/reception/{rec['id']}"
-        # 2. The IQ, with its SHA-256, so that damage on the way is noticed.
+        # The IQ of the whole signal.
         if iq != "stored":
-            digest = hashlib.sha256()
-            with open(base + ".sigmf-data", "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    digest.update(chunk)
-                fh.seek(0)
-                r = s.put(
-                    u + "/iq", data=fh, timeout=(10, 120), headers={"X-SHA256": digest.hexdigest()}
-                )
+            r = self.put_file(s, u + "/iq", data)
             if r.status_code >= 400:
                 return r, "iq"
         # 3. The description, in SigMF format.
@@ -453,7 +580,7 @@ class Uplink:
 
     def health(self):
         """What the server shows administrators about this site."""
-        n, oldest, size = {".pending": 0, ".rejected": 0, ".corrupt": 0, ".orphan": 0}, None, 0
+        n, oldest, size = dict.fromkeys(FILES, 0), None, 0
         try:
             with os.scandir(self.dir) as entries:
                 for e in entries:
@@ -484,6 +611,11 @@ class Uplink:
             "clock_error_ms": error_ms,
             "disk_free": free,
             "temperature_c": temperature(),
+            # 2.6
+            "analysis_waiting": n[".analyze"],
+            "cellular": self.cfg.cellular,
+            "upload_today": self.meter.today(),
+            "upload_limit": self.cfg.daily_limit_gb * 1e9 if self.cfg.cellular else 0,
         }
 
 

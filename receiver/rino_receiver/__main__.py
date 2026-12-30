@@ -11,6 +11,7 @@ import threading
 import requests
 
 from . import __version__, status
+from .analysis import Analyst
 from .config import ConfigError
 from .monitor import SdrWorker, recover
 from .remote import Remote, Runner
@@ -131,8 +132,19 @@ def main():
         return remote_command(args, remote)
 
     # The parts of the service. Tools below use them without starting threads.
-    runner = Runner(lambda c, s: SdrWorker(c, s, uplink.send, uplink.finished))
+    runner = Runner(lambda c, s: SdrWorker(c, s, uplink.send, ended))
     uplink = Uplink(cfg, runner.status, remote)
+    analyst = Analyst(
+        uplink.dir,
+        lambda: any(getattr(w, "on_air", False) for w in runner.workers),
+        uplink.finished,
+    )
+
+    def ended():
+        """A recording is finished: it can be uploaded and analyzed."""
+        uplink.finished()
+        analyst.wake.set()
+
     if cfg.log_format == "json":
         logging.getLogger().handlers[0].setFormatter(JsonLines())
     if args.requeue:
@@ -189,12 +201,14 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: done.set())
     uplink.start()
+    analyst.start()
     runner.start(cfg)
     web = status.start(cfg, runner, uplink, remote)  # 2.0.2: the status page for the local network
     done.wait()
     if web:
         web.shutdown()
     runner.stop()
+    analyst.stop()
     uplink.stop()
 
 

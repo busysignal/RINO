@@ -2,6 +2,44 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.6.0 - 2026-12-30
+
+### Read this before you update
+
+- **Update the server first, then the clients.**
+- **The flag on the map no longer protects a recording from deletion.** Only the mark "Possible interference" on the new page does.
+- **Recordings may use 25 GB, and an archive 5 GB more.** The update changes `max_gb = 20` to 25 if the disk has 40 GB or more. Any other value stays. There is no limit in days any more, except for recordings from before 2.5.
+- **Recordings from before 2.5 are not listed on the new page,** because they have no GUID.
+- **If you go back to an earlier version and then forward again:** signals received by a server before 2.5 never get a GUID and are not listed, those received by a server before 2.6 have no key-up, and the older server deletes transmissions older than 90 days, with GUIDs, fingerprints and marks. Make a backup first. Details: VERSIONING.md.
+
+### New: Signal Analysis
+
+Only for Super Admins and Super Users. Guide: docs/ANALYSIS.md.
+
+- **Key-up at full width:** clients also record the 2 seconds around the beginning of each signal at 240 kHz.
+- **Fingerprints:** clients measure carrier error, exact tone, deviation, steady oscillations and the key-up curve. Recording always comes first: the analysis stands still while a signal is on the air or the processor is hot.
+- **Suggested matches** with a score and reasons. The server allows for the frequency error of each SDR. Nothing is put together until somebody confirms it.
+- **Transmitters** with short IDs such as TX-7F3A, which can be named, merged and corrected.
+- **Marks** "Known OK" and "Possible interference", and a label for test radios, for several recordings at once. They apply only to the ticked recordings.
+- **Heard again:** a notice on the page when something new looks like a transmitter with marked interference.
+- **Export** for an analysis elsewhere, **a skill for Claude** in the folder `skill/`, and **upload of its results**, which people accept or reject group by group.
+- **Archive:** the oldest recordings wait 7 days for a last download.
+
+### New: other
+
+- **Authenticator app: no code for 30 days** in a browser that you trust. Tick the box when you enter the code. The password is still needed. `[access] trust_days`, 0 = never.
+- **Sites on mobile data:** a daily limit for uploads, 5 GB unless you change it. Beyond it only reports, key-ups and fingerprints are sent. The installer asks for it.
+- `sudo rino-receiver --benchmark` also says how much signal this computer can analyze.
+
+### Corrected
+
+- Since 2.5.0 the GUIDs of recordings were also in the data of the map that read only users get. They no longer are.
+
+### Not tested
+
+- With real SDRs and real radios. How often the matching is right is known only for pretend radios.
+- On a Raspberry Pi. Please run the benchmark.
+
 ## 2.5.0 - 2026-12-29
 
 ### Read this before you update

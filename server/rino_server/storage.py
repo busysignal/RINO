@@ -2,18 +2,22 @@
 
 import contextlib
 import hashlib
+import io
+import json
 import logging
 import os
 import re
 import shutil
 import tarfile
 import threading
+import time
 
 from . import db as store
 
 log = logging.getLogger("storage")
 ID_RE = re.compile(r"([A-Z0-9][A-Z0-9-]{1,31})_sdr\d+_\d+_\d{8}T\d{9}Z")
-DATA, META = ".sigmf-data", ".sigmf-meta"
+DATA, META, KEYUP = ".sigmf-data", ".sigmf-meta", ".keyup"
+BYTES = "(r.iq_bytes+r.keyup_bytes)"  # what a recording uses on the disk
 
 
 class Full(Exception):
@@ -33,8 +37,10 @@ class Storage:
         self.site_budget = (cfg.site_max_gb or cfg.max_gb / 2) * 1e9
         self.min_free = cfg.min_free_gb * 1e9
         self.keep_s = cfg.keep_days * 86400
+        self.archive_budget = cfg.archive_gb * 1e9
+        self.archive_s = cfg.archive_days * 86400
         self.reserved, self.lock = {}, threading.Lock()
-        self.counts = {"refused": 0, "deleted_for_space": 0, "deleted_by_age": 0}
+        self.counts = {"refused": 0, "archived": 0, "deleted_from_archive": 0, "deleted_by_age": 0}
 
     def path(self, rx_id):
         """Recordings are filed by site id, then by day. None for an impossible id."""
@@ -44,65 +50,122 @@ class Storage:
     # ---- room -------------------------------------------------------------
 
     def usage(self, db):
-        """Adds up the space that recordings use.
+        """Adds up the space that recordings use, without the archive.
 
         Args:
             db: Open database connection.
 
         Returns:
-            ({site: bytes}, bytes of flagged ones).
+            ({site: bytes}, bytes of protected ones, bytes of the archive). Protected are those that
+            are marked as possible interference.
         """
-        rows = db.execute("""SELECT r.site_id, SUM(r.iq_bytes) AS n, SUM(CASE WHEN t.flagged THEN r.iq_bytes
-            ELSE 0 END) AS f FROM receptions r JOIN transmissions t ON t.id=r.tx_id
-            WHERE r.iq_bytes>0 GROUP BY r.site_id""").fetchall()
-        return {r["site_id"]: r["n"] for r in rows}, sum(r["f"] for r in rows)
+        rows = db.execute(f"""SELECT r.site_id, r.archived IS NOT NULL AS old, SUM({BYTES}) AS n,
+            SUM(CASE WHEN r.mark='interference' THEN {BYTES} ELSE 0 END) AS m
+            FROM receptions r WHERE {BYTES}>0 GROUP BY 1, 2""").fetchall()
+        return (
+            {r["site_id"]: r["n"] for r in rows if not r["old"]},
+            sum(r["m"] for r in rows if not r["old"]),
+            sum(r["n"] for r in rows if r["old"]),
+        )
 
     def admit(self, db, site, size):
-        """Reserves room for an upload, deleting the oldest unflagged recordings if needed.
+        """Reserves room for an upload. If there is none, the oldest recordings go to the archive.
+
+        Recordings that are marked as possible interference go last. The archive is a second, smaller
+        space, where recordings wait some days for a last download before they are deleted.
 
         Runs on the single writer thread, so parallel uploads cannot share the same room.
         Returns the ids whose files must be removed once the transaction is committed.
         """
         with self.lock:
             waiting, mine = sum(self.reserved.values()), self.reserved.get(site, 0)
-        used, _ = self.usage(db)
-        free = shutil.disk_usage(self.dir).free - waiting - self.min_free
-        gone, freed, freed_site = [], 0, 0
+        used, _, archive = self.usage(db)
+        total, here = sum(used.values()), used.get(site, 0)
+        moved = []
 
         def over_site():
             """Returns whether the site would use more than its share."""
-            return used.get(site, 0) - freed_site + mine + size > self.site_budget
+            return here + mine + size > self.site_budget
 
         def over_all():
-            """Returns whether all sites together, or the disk, have no room."""
-            return sum(used.values()) - freed + waiting + size > self.budget or free + freed < size
+            """Returns whether all sites together have no room."""
+            return total + waiting + size > self.budget
 
         for only, over in ((site, over_site), (None, over_all)):
             if not over():
                 continue
-            for r in db.execute(
-                """SELECT r.id, r.site_id, r.iq_bytes FROM receptions r JOIN transmissions t
-                    ON t.id=r.tx_id WHERE t.flagged=0 AND r.iq_state='stored' AND (? IS NULL OR r.site_id=?)
-                    ORDER BY r.received, r.start""",
-                (only, only),
-            ).fetchall():
+            for r in self._oldest(db, "archived IS NULL AND (:s IS NULL OR r.site_id=:s)", only):
                 if not over():
                     break
-                if r["id"] in gone:
+                if r["id"] in moved:
                     continue
-                gone.append(r["id"])
-                freed += r["iq_bytes"]
-                freed_site += r["iq_bytes"] if r["site_id"] == site else 0
+                moved.append(r["id"])
+                total -= r["n"]
+                here -= r["n"] if r["site_id"] == site else 0
+                archive += r["n"]
             if over():
                 self.counts["refused"] += 1
-                raise Full(
-                    "this site's share of the storage is used up by flagged recordings"
-                    if only
-                    else "the server's storage is used up by flagged recordings or other files"
-                )
-        self._mark_deleted(db, gone, "deleted_for_space")
+                raise Full("this recording is larger than the space for recordings")
+        now = time.time()
+        db.executemany("UPDATE receptions SET archived=? WHERE id=?", [(now, i) for i in moved])
+        if moved:
+            self.counts["archived"] += len(moved)
+            store.audit(
+                db, "retention", "archived", f"{len(moved)} recordings", ", ".join(moved[:5])
+            )
+        # The archive has a limit, too, and the disk must keep its reserve.
+        free = shutil.disk_usage(self.dir).free - waiting - self.min_free
+        gone = self._shrink(db, archive - self.archive_budget, size - free)
         with self.lock:
             self.reserved[site] = self.reserved.get(site, 0) + size
+        return gone
+
+    @staticmethod
+    def _oldest(db, where, site=None):
+        """Lists recordings in the order in which they may go: protected ones last, then by age.
+
+        Args:
+            db: Open database connection.
+            where: Condition in SQL, never made of text from outside.
+            site: Value of :s in it.
+        """
+        return db.execute(
+            f"""SELECT r.id, r.site_id, {BYTES} AS n FROM receptions r
+            WHERE {where} AND {BYTES}>0 AND r.iq_state<>'committing'
+            ORDER BY r.mark='interference', r.received, r.start""",
+            {"s": site},
+        ).fetchall()
+
+    def _shrink(self, db, over, short):
+        """Deletes from the archive, and if the disk itself is full, then also elsewhere.
+
+        Args:
+            db: Open database connection.
+            over: Bytes by which the archive is over its limit.
+            short: Bytes that are missing on the disk.
+
+        Returns:
+            IDs of the recordings whose files can go.
+
+        Raises:
+            Full: If the disk is filled up by something else.
+        """
+        gone = []
+        for r in self._oldest(db, "archived IS NOT NULL"):
+            if over <= 0 and short <= 0:
+                break
+            gone.append(r["id"])
+            over, short = over - r["n"], short - r["n"]
+        if short > 0:
+            for r in self._oldest(db, "archived IS NULL"):
+                if short <= 0:
+                    break
+                gone.append(r["id"])
+                short -= r["n"]
+        if short > 0:
+            self.counts["refused"] += 1
+            raise Full("the server's disk is full of other files")
+        self._mark_deleted(db, gone, "deleted_from_archive")
         return gone
 
     def release(self, site, size):
@@ -124,7 +187,11 @@ class Storage:
             why: Key in self.counts that says why.
         """
         db.executemany(
-            "UPDATE receptions SET iq_bytes=0, iq_state='deleted' WHERE id=?", [(i,) for i in ids]
+            """UPDATE receptions SET iq_bytes=0, keyup_bytes=0, archived=NULL,
+            iq_state=CASE WHEN iq_state='stored' THEN 'deleted' ELSE iq_state END,
+            keyup_state=CASE WHEN keyup_state='stored' THEN 'deleted' ELSE keyup_state END
+            WHERE id=?""",
+            [(i,) for i in ids],
         )
         if ids:
             self.counts[why] += len(ids)
@@ -137,23 +204,35 @@ class Storage:
             )
 
     def expire(self, db, now):
-        """Applies keep_days, counted from when a report arrived. Flagged ones are always kept."""
+        """Every hour: deletes what waited in the archive for long enough, and shrinks to the limits.
+
+        2.6: recordings with a GUID have no limit in days, only in gigabytes, and what is known about
+        them stays for good. keep_days counts only for those from before 2.5, which have none.
+        """
+        late = [
+            r["id"]
+            for r in db.execute(
+                f"SELECT r.id FROM receptions r WHERE r.archived<? AND {BYTES}>0",
+                (now - self.archive_s,),
+            )
+        ]
+        self._mark_deleted(db, late, "deleted_from_archive")
         old = "t.flagged=0 AND r.active=0 AND COALESCE(r.received, r.updated)<?"
         gone = [
             r["id"]
             for r in db.execute(
                 f"""SELECT r.id FROM receptions r JOIN transmissions t ON t.id=r.tx_id
-            WHERE {old} AND r.iq_bytes>0""",
+            WHERE {old} AND r.guid IS NULL AND r.iq_bytes>0""",
                 (now - self.keep_s,),
             )
         ]
         self._mark_deleted(db, gone, "deleted_by_age")
         db.execute(
-            """DELETE FROM transmissions WHERE flagged=0 AND active=0 AND id NOT IN (
-            SELECT tx_id FROM receptions WHERE COALESCE(received, updated)>=?)""",
-            (now - self.keep_s,),
+            """DELETE FROM transmissions WHERE flagged=0 AND active=0 AND start<? AND id NOT IN (
+            SELECT tx_id FROM receptions WHERE COALESCE(received, updated)>=? OR guid IS NOT NULL)""",
+            (now, now - self.keep_s),
         )
-        return gone
+        return late + gone
 
     def remove_files(self, ids):
         """Deletes the files of recordings.
@@ -162,7 +241,7 @@ class Storage:
             ids: IDs of the receptions.
         """
         for i in ids:
-            for ext in (DATA, META):
+            for ext in (DATA, META, KEYUP):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(self.path(i) + ext)
 
@@ -209,6 +288,20 @@ class Storage:
                 self.remove_files([r["id"]])
                 found["leftovers"] += 1
             known.add(r["id"])
+        # 2.6: the same for the key-ups. They are small, so what is in doubt is sent once more.
+        for r in db.execute(
+            "SELECT id, keyup_state, keyup_sha256 FROM receptions WHERE keyup_state IN ('stored', 'committing')"
+        ).fetchall():
+            path = (self.path(r["id"]) or "") + KEYUP
+            good = os.path.exists(path) and (
+                r["keyup_state"] == "stored" or file_sha256(path) == r["keyup_sha256"]
+            )
+            if not good or r["keyup_state"] == "committing":
+                db.execute(
+                    "UPDATE receptions SET keyup_state=?, keyup_bytes=? WHERE id=?",
+                    ("stored" if good else "", os.path.getsize(path) if good else 0, r["id"]),
+                )
+                found["finished" if good else "undone"] += 1
         for _, _, files in os.walk(self.dir):
             found["unknown_files"] += sum(
                 f.endswith(DATA) and f[: -len(DATA)] not in known for f in files
@@ -235,29 +328,64 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def tar_parts(rx_id, path):
-    """A .sigmf archive (a plain tar), piece by piece and without a temporary copy.
+def keyup_meta(row):
+    """Describes a key-up in the SigMF format.
 
-    Returns (size, generator).
+    Args:
+        row: The reception, from the database.
+
+    Returns:
+        A dictionary.
     """
-    files, size = [], 1024  # a tar ends with two empty blocks
-    for ext in (META, DATA):
-        if os.path.exists(path + ext):
-            info = tarfile.TarInfo(f"{rx_id}/{rx_id}{ext}")
-            info.size, info.mtime, info.mode = (
-                os.path.getsize(path + ext),
-                int(os.path.getmtime(path + ext)),
-                0o644,
-            )
-            head = info.tobuf(tarfile.PAX_FORMAT)
-            files.append((path + ext, info.size, head))
-            size += len(head) + (info.size + 511) // 512 * 512
+    k = json.loads(row["keyup"])
+    begin = row["start"] - k["before_s"]
+    return {
+        "global": {
+            "core:datatype": "ci8",
+            "core:sample_rate": k["rate"],
+            "core:version": "1.0.0",
+            "core:description": f"key-up, {row['site_id']}, {row['sdr']}",
+            "core:extensions": [{"name": "rino", "version": "1.0.0", "optional": True}],
+            "rino:guid": row["guid"],
+            "rino:scale": k["scale"],
+        },
+        "captures": [
+            {
+                "core:sample_start": 0,
+                "core:frequency": row["frequency"],
+                "core:datetime": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(begin))
+                + f".{int(begin * 1000) % 1000:03d}Z",
+            }
+        ],
+        "annotations": [],
+    }
+
+
+def tar_stream(files):
+    """Makes a tar archive piece by piece, without a temporary copy.
+
+    Args:
+        files: [(name in the archive, path of the file or its content as bytes), ...].
+
+    Returns:
+        (size, generator).
+    """
+    plan, size = [], 1024  # a tar ends with two empty blocks
+    for name, source in files:
+        info = tarfile.TarInfo(name)
+        fixed = isinstance(source, bytes)
+        info.size = len(source) if fixed else os.path.getsize(source)
+        info.mtime = int(time.time() if fixed else os.path.getmtime(source))
+        info.mode = 0o644
+        head = info.tobuf(tarfile.PAX_FORMAT)
+        plan.append((source, info.size, head))
+        size += len(head) + (info.size + 511) // 512 * 512
 
     def parts():
         """Yields headers, contents and padding of the archive."""
-        for name, length, head in files:
+        for source, length, head in plan:
             yield head
-            with open(name, "rb") as fh:
+            with io.BytesIO(source) if isinstance(source, bytes) else open(source, "rb") as fh:
                 left = length
                 while left:
                     chunk = fh.read(min(left, 1 << 18))
@@ -269,3 +397,22 @@ def tar_parts(rx_id, path):
         yield b"\0" * 1024
 
     return size, parts()
+
+
+def tar_parts(rx_id, path):
+    """A .sigmf archive (a plain tar) of one recording.
+
+    Args:
+        rx_id: ID of the reception.
+        path: Path of the recording without its ending.
+
+    Returns:
+        (size, generator).
+    """
+    return tar_stream(
+        [
+            (f"{rx_id}/{rx_id}{ext}", path + ext)
+            for ext in (META, DATA)
+            if os.path.exists(path + ext)
+        ]
+    )

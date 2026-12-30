@@ -67,7 +67,7 @@ sleep 2
 # Adds a site to the server and starts its receiver, with two simulated radios. Every 40 s: 70 cm for 12 s,
 # and 2 m for 12 s starting 3 s later, so they overlap.
 # Globals: DIR, PORT, STATUS_PORT, ROOT, PY
-# Arguments: number, latitude, longitude, SNR on 70 cm, SNR on 2 m. An SNR of -40 means that it does not hear
+# Arguments: number, latitude, longitude, SNR on 70 cm, SNR on 2 m, frequency error of its SDRs in ppm. An SNR of -40 means that it does not hear
 #     it
 site() {
     local id=SAMPLE-$1 token
@@ -95,6 +95,8 @@ sim_period = 40
 sim_delay = 5
 sim_length = 12
 sim_snr = $4
+sim_radios = 4
+sim_error = $6
 [sdr2]
 driver = sim
 frequency = 144.610
@@ -103,16 +105,18 @@ sim_period = 40
 sim_delay = 8
 sim_length = 12
 sim_snr = $5
+sim_radios = 4
+sim_error = $6
 EOF
     (PYTHONPATH=$ROOT/receiver exec $PY -m rino_receiver -c "$DIR/$id.conf" >"$DIR/$id.log" 2>&1) &
 }
 # The levels are those of two imaginary transmitters, by the usual rule for distance plus
 # random terrain: 70 cm at 40.828, -73.062 and 2 m at 40.893, -73.075.
-site 1 40.949 -73.094 -40 19
-site 2 40.877 -72.946 13 -40
-site 3 40.851 -73.010 22 13
-site 4 40.856 -73.089 14 -40
-site 5 40.808 -73.049 37 24
+site 1 40.949 -73.094 -40 19 0.4
+site 2 40.877 -72.946 13 -40 -1.2
+site 3 40.851 -73.010 22 13 0.9
+site 4 40.856 -73.089 14 -40 2.1
+site 5 40.808 -73.049 37 24 -0.6
 # An invented past, so that the Devices page has something to show: 30 days of heartbeats, with two
 # outages and a reboot.
 $PY - "$DIR/rino.db" <<'PYTHON'

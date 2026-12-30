@@ -66,6 +66,10 @@ The order in the answer: `revision`, `settings`, `sha256`, `by`, `role`, `reason
 
 Answer: `{"ok": true, "iq": "wanted"}`. `stored` and `deleted` mean that the file is not needed.
 
+## PUT /api/v1/reception/ID/keyup and /print
+
+Since 2.6. `keyup` is the key-up at the full width: 8-bit I and Q, with `X-SHA256`, after the final report. The report describes it in `keyup`: `rate`, `samples`, `before_s` and `scale`. The answer to the report says `"keyup": "wanted"`. `print` is the fingerprint, JSON with `guid` and `print`. A later one replaces it. `"iq_held": true` in a report says that the IQ stays at the site, because its daily limit is reached.
+
 ## PUT /api/v1/reception/ID/iq and /meta
 
 `iq` is the recording: 16-bit little-endian I and Q. It needs `Content-Length` and `X-SHA256`, and can be sent only after the final report. `meta` is its SigMF description, at most 64 kB. If it has a `rino:guid`, this must be the one of the report.

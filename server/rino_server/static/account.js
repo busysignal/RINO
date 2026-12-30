@@ -3,6 +3,7 @@
 async function load() {
   const a = await api("/api/account");
   setTitle(a.brand, "Account");
+  addPages(a.pages);
   $("me").textContent =
     `You are logged in as ${a.user} (${{admin: "Super Admin", superuser: "Super User"}[a.role] || "Read only"}).`;
   $("enroll").hidden = a.stage !== "enroll";
@@ -14,6 +15,9 @@ async function load() {
   $("mfastart").hidden = a.mfa;
   $("mfaconfirm").hidden = true;
   $("mfacodes").hidden = !a.mfa;
+  $("trusted").hidden = !a.trusted;
+  $("trustedtext").textContent =
+    `${a.trusted} ${a.trusted === 1 ? "browser needs" : "browsers need"} no code when you log in, because you chose that there.`;
   $("mfaoff").hidden = !a.mfa || a.mfa_required;
   // With the app turned on, changes need a new code as well as the password.
   for (const box of document.querySelectorAll(".needcode")) {
@@ -85,6 +89,10 @@ onSubmit($("mfacodes"), async (f) => {
   const r = await api("/api/account/mfa-codes", {current: f.current.value, code: f.code.value});
   f.reset();
   await showCodes(r.codes);
+});
+onSubmit($("trusted"), async () => {
+  await api("/api/account/trust-end", {});
+  await load();
 });
 onSubmit($("mfaoff"), async (f) => {
   await api("/api/account/mfa-off", {current: f.current.value, code: f.code.value});

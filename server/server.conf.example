@@ -77,6 +77,10 @@ mfa = admins
 # address. With a domain name the app is always required.
 lab_without_app = no
 
+# After a valid code, people can choose that this browser asks for no further
+# code for this many days: 0 (never) to 365. The password is always needed.
+trust_days = 30
+
 # The shared password gives read only access without a user name. A Super Admin
 # makes it on the Admin page. It ends after this many days: 1 to 30.
 shared_password_days = 30
@@ -192,12 +196,21 @@ directory = /var/lib/rino
 # Largest IQ file accepted, in MB. (5 minutes is about 29 MB.)
 max_upload_mb = 100
 
-# Delete transmissions after this many days, and the oldest IQ files when they
-# exceed this many GB in total. Transmissions flagged as possible
-# interference are kept.
+# Space for recordings in GB. There is no limit in days: when the space is used
+# up, the oldest recordings go to the archive. Those that are marked as possible
+# interference on the Signal Analysis page go last. What is known about each
+# recording (GUID, fingerprint, marks) is kept for good.
+# 12 for a 25 GB disk, 25 for 50 GB, 50 for 80 GB.
+max_gb = 25
+
+# The archive: here recordings wait for a last download, and are then deleted.
+# It needs its own space, in GB, on top of max_gb.
+archive_gb = 5
+archive_days = 7
+
+# Only for recordings from before version 2.5, which have no GUID: they are
+# deleted after this many days, unless they are flagged on the map.
 keep_days = 90
-# 12 for a 25 GB disk, 35 for 50 GB, 60 for 80 GB.
-max_gb = 20
 
 # One site may use at most this many GB, so that it cannot push out the
 # recordings of the others. 0 = half of max_gb.

@@ -45,6 +45,7 @@ FIRST = (
     "docs/LAB.md",
     "docs/GITHUB.md",
     "docs/DEVICES.md",
+    "docs/ANALYSIS.md",
     "docs/LOGGING.md",
     "docs/OPERATIONS.md",
     "docs/DEPENDENCIES.md",

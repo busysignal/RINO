@@ -118,6 +118,22 @@ log_format = text
 
 
 # ---------------------------------------------------------------------
+#  UPLOAD - for sites on mobile data
+# ---------------------------------------------------------------------
+[upload]
+
+# yes = this site is connected through a mobile network (LTE, 5G). Then the
+# limit below counts. no = everything is uploaded.
+cellular = no
+
+# Most that is uploaded in one day, in GB. 0 = no limit. Above it, only the
+# key-up of each signal (about 1 MB), its report and its fingerprint are sent.
+# The recording itself stays here, as long as local_keep_days says. Signals
+# are on the map at once in any case.
+daily_limit_gb = 5
+
+
+# ---------------------------------------------------------------------
 #  SDR 1 - 70 cm repeater input
 #
 #  To LOCATE a jammer, listen on the repeater's INPUT frequency (where

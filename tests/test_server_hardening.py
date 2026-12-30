@@ -245,41 +245,30 @@ def test_cr002_limits_hold_with_parallel_uploads(tmp_path, monkeypatch):
                 await asyncio.sleep(0.05)
 
         assert set(await asyncio.gather(*map(put, ids))) == {200}
-        used = dict(
-            srv.db.execute(
-                "SELECT site_id, SUM(iq_bytes) FROM receptions GROUP BY site_id"
-            ).fetchall()
+        # A busy site makes room among its own recordings only: its oldest ones go to the archive.
+        used, _, archive = srv.storage.usage(srv.db)
+        assert used == {"A-1": 5000, "B-1": 1000} and archive == 7000
+        files = lambda: sum(
+            f.endswith(".sigmf-data") for _, _, fs in os.walk(srv.storage.dir) for f in fs
         )
-        # a busy site makes room among its own recordings only
-        assert used == {"A-1": 5000, "B-1": 1000}
-        files = sum(f.endswith(".sigmf-data") for _, _, fs in os.walk(srv.storage.dir) for f in fs)
-        assert files == 6 and srv.storage.reserved == {"A-1": 0, "B-1": 0}
+        assert files() == 13 and srv.storage.reserved == {"A-1": 0, "B-1": 0}
+        # 2.6: the archive is limited as well. What leaves it is deleted, and not taken again.
+        srv.storage.archive_budget = 3000
+        new = rid(n=99)
+        assert (await a.send(report(new)))[0] == 200 and (await a.iq(new, body))[0] == 200
+        used, _, archive = srv.storage.usage(srv.db)
+        assert used == {"A-1": 5000, "B-1": 1000} and archive == 3000 and files() == 9
         gone = [
             i
             for i in ids
             if one(srv, "SELECT iq_state FROM receptions WHERE id=?", i)[0] == "deleted"
         ]
-        # not taken again
-        assert len(gone) == 7 and (await a.iq(gone[0], body))[1] == '{"ok": true, "iq": "deleted"}'
-        # Flagged recordings are never deleted: a full share refuses new ones, and nothing is lost.
-        srv.db.execute("UPDATE transmissions SET flagged=1")
-        new = rid(n=99)
-        await a.send(report(new))
-        status, text = await a.iq(new, body)
-        assert status == 507 and "flagged" in text
-        assert (
-            dict(
-                srv.db.execute(
-                    "SELECT site_id, SUM(iq_bytes) FROM receptions GROUP BY site_id"
-                ).fetchall()
-            )
-            == used
-        )
-        # A disk without room refuses as well, whatever the budget says.
-        srv.db.execute("UPDATE transmissions SET flagged=0")
+        assert len(gone) == 5 and (await a.iq(gone[0], body))[1] == '{"ok": true, "iq": "deleted"}'
+        # A disk without room refuses, whatever the budget says.
         srv.storage.min_free = 1e18
-        assert (await a.iq(new, body))[0] == 507
-        assert srv.storage.counts["refused"] >= 2
+        await a.send(report(rid(n=98)))
+        assert (await a.iq(rid(n=98), body))[0] == 507
+        assert srv.storage.counts["refused"] == 1
 
     scenario(tmp_path, t)
 
@@ -478,7 +467,7 @@ def test_cr005_backup_and_restore(tmp_path):
     f, m = backup.create(cfg, str(live / "server.conf"), str(tmp_path / "b"), str(key))
     assert (
         os.path.basename(f).startswith("RINO_20")
-        and "_v2.5.0_backup_" in f
+        and "_v2.6.0_backup_" in f
         and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     )
     raw = open(f, "rb").read()
@@ -930,7 +919,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
             name, data = support.bundle(srv.cfg, str(tmp_path / "server.conf"))
         finally:
             monkey.undo()
-        assert name.startswith("RINO_20") and name.endswith("_v2.5.0_support_server.tar.gz")
+        assert name.startswith("RINO_20") and name.endswith("_v2.6.0_support_server.tar.gz")
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             text = "".join(tar.extractfile(m).read().decode() for m in tar)
         for private in (
@@ -947,7 +936,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
         ):
             assert private not in text, private
         assert text.count("ordinary line kept") == 2 and "2001:db8" not in text
-        assert '"iq_states"' in text and "[storage] max_gb = 20" in text
+        assert '"iq_states"' in text and "[storage] max_gb = 25" in text
 
     scenario(tmp_path, t)
 

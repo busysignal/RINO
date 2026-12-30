@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import __version__, clock
-from .dsp import Channel, ToneMeter, noise_density
+from .dsp import Channel, Decimator, ToneMeter, lowpass, noise_density
 from .sources import BufferedSource, SourceError
 
 log = logging.getLogger("monitor")
@@ -23,6 +23,9 @@ UPDATE_S = 2.0  # how often an ongoing reception is refreshed on the map
 NO_TONE_AFTER_S = 1.5  # with report_without_tone: wait this long for a tone first
 MIN_PURITY = 0.45  # share of sub-audible energy that must be in one tone
 MIN_TONE_DEV = 120.0  # Hz; real transmitters send CTCSS at about 500 to 800 Hz
+# 2.6: the key-up is also recorded at the full width, for the fingerprint.
+KEYUP_RATE = 240000  # samples per second. An SDR that is faster is brought down to about this
+KEYUP_BEFORE, KEYUP_AFTER = 10, 30  # blocks: half a second before, and one and a half after
 
 
 def iso(t):
@@ -91,6 +94,81 @@ class Sampled:
         return round(float(np.median(self.values)), 2) if self.values else None
 
 
+class KeyUp:
+    """The moment in which a transmitter comes on the air, at the full width.
+
+    Only a few numbers for each sample are kept: 8 bits, like those of an RTL-SDR. It is about 1 MB.
+    """
+
+    def __init__(self, chan, before):
+        """Starts with the blocks from just before the signal.
+
+        Args:
+            chan: The Channel that finds the frequency in the SDR's band.
+            before: Blocks of the SDR's samples, the oldest first.
+        """
+        rate, n = chan.rate, len(chan.osc)
+        self.decim = max(
+            (d for d in range(1, max(rate // KEYUP_RATE, 1) + 1) if not (rate % d or n % d)),
+            default=1,
+        )
+        self.rate, self.chan = rate // self.decim, chan
+        self.fir = (
+            Decimator(lowpass(self.rate * 0.35, self.rate * 0.25, rate), self.decim, np.complex64)
+            if self.decim > 1
+            else None
+        )
+        self.phase, self.parts = 1.0 + 0j, []
+        self.left = len(before) + KEYUP_AFTER
+        self.before = len(before)
+        for x in before:
+            self.add(x)
+
+    def add(self, x):
+        """Takes in one block, until there are enough.
+
+        Args:
+            x: The SDR's samples.
+        """
+        if self.left <= 0:
+            return
+        self.left -= 1
+        y = x * self.chan.osc * np.complex64(self.phase)
+        self.phase *= self.chan.step
+        self.phase /= abs(self.phase)
+        self.parts.append(self.fir.process(y) if self.fir else y)
+
+    def save(self, path):
+        """Writes the file.
+
+        Args:
+            path: Its path.
+
+        Returns:
+            Its description for the report, or None if it could not be written.
+        """
+        iq = np.concatenate(self.parts).astype(np.complex64) if self.parts else np.zeros(0)
+        self.parts = []
+        if not len(iq):
+            return None
+        flat = iq.view(np.float32)
+        scale = float(np.abs(flat).max()) or 1.0
+        try:
+            with open(path, "wb") as fh:
+                fh.write(np.round(flat / scale * 127).astype(np.int8).tobytes())
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError as e:
+            log.error("cannot write the key-up: %s", e)
+            return None
+        return {
+            "rate": self.rate,
+            "samples": len(iq),
+            "before_s": round(self.before * BLOCK_S, 3),
+            "scale": round(scale, 6),
+        }
+
+
 class Reception:
     """One transmission heard on one frequency by one SDR."""
 
@@ -118,6 +196,7 @@ class Reception:
         self.path = os.path.join(mon.cfg.rec_dir, "recordings", self.id)
         # 2.5: names this recording for good, also when it is copied, exported or renamed.
         self.guid = str(uuid.uuid4())
+        self.keyup = None  # a KeyUp while it is taken in, then its description
 
     def add(self, iq):
         """Takes in the IQ of one block: into the file, or into memory until the tone is known.
@@ -220,6 +299,7 @@ class Reception:
         return {
             "id": self.id,
             "guid": self.guid,
+            **({"keyup": self.keyup} if isinstance(self.keyup, dict) else {}),
             "state": state,
             "sdr": self.mon.sdr.name,
             "frequency": self.mon.freq,
@@ -253,6 +333,7 @@ class ChannelMonitor:
         self.meter = ToneMeter(sdr.iq_rate)
         self.emit, self.finished = emit, finished
         self.preroll = deque(maxlen=max(int(cfg.pre_s / BLOCK_S), 1))
+        self.wide = deque(maxlen=KEYUP_BEFORE)  # the SDR's own samples from just now
         self.rx = None
         self.cfg_error = None
 
@@ -265,6 +346,9 @@ class ChannelMonitor:
             n0: Noise density of the SDR at the moment.
             lost: Blocks that were lost just before this one.
         """
+        if lost:
+            self.wide.clear()  # a key-up with a gap in it would mislead
+        self.wide.append(x)
         iq, fm, power = self.chan.process(x)
         snr = 10 * np.log10(power / (n0 * self.chan.noise_bw) + 1e-12)
         start = t_end - BLOCK_S
@@ -273,6 +357,9 @@ class ChannelMonitor:
             if snr >= self.sdr.squelch_db:
                 self.meter.reset()
                 self.rx = Reception(self, start, self.preroll)
+                # Not right after another signal: then the beginning cannot be seen.
+                if len(self.wide) == KEYUP_BEFORE:
+                    self.rx.keyup = KeyUp(self.chan, list(self.wide)[:-1])
                 self.cfg_error = None
             else:
                 self.preroll.append(iq)
@@ -282,7 +369,11 @@ class ChannelMonitor:
         if lost:
             rx.lost(lost, t_end)
             self.meter.reset()  # its phase does not go on across a gap
+            if isinstance(rx.keyup, KeyUp) and rx.keyup.left > 0:
+                rx.keyup = None
         rx.add(iq)
+        if isinstance(rx.keyup, KeyUp):
+            rx.keyup.add(x)
         # 2 dB of hysteresis, so a signal near the threshold does not chatter.
         if snr >= self.sdr.squelch_db - 2:
             rx.last_heard = t_end
@@ -340,9 +431,12 @@ class ChannelMonitor:
         """Ends the reception under way: finishes its file, and sends the final report."""
         rx, self.rx = self.rx, None
         self.preroll.clear()
+        self.wide.clear()
         if rx is None or not rx.active:
             return
         rx.finish_file()
+        # A signal shorter than the key-up's one and a half seconds ends within it: that is fine.
+        rx.keyup = rx.keyup.save(rx.path + ".keyup") if isinstance(rx.keyup, KeyUp) else None
         final = rx.record("end", rx.last_heard)
         write_sidecars(self.cfg, rx.path, final, rx.gaps)
         log.info(
@@ -380,6 +474,7 @@ def write_sidecars(cfg, path, rec, gaps=()):
             f"CTCSS {rec['ctcss_measured']} Hz",
             "core:geolocation": {"type": "Point", "coordinates": [cfg.lon, cfg.lat]},
             **own,
+            **({"rino:keyup": rec["keyup"]} if rec.get("keyup") else {}),
         },
         "captures": [
             {
@@ -399,6 +494,9 @@ def write_sidecars(cfg, path, rec, gaps=()):
     ]
     try:
         write_json(path + ".sigmf-meta", meta)
+        # 2.6: the queue of the analysis. It comes first, so that no recording is forgotten.
+        if rec.get("guid") and rec.get("ctcss_expected") and rec["iq_samples"]:
+            write_json(path + ".analyze", rec)
         write_json(path + ".pending", rec)
         if os.path.exists(path + ".recording"):
             os.remove(path + ".recording")
@@ -471,6 +569,7 @@ class SdrWorker(threading.Thread):
         super().__init__(name=sdr.name, daemon=True)
         self.cfg, self.sdr, self.emit, self.finished = cfg, sdr, emit, finished
         self.stopping = threading.Event()
+        self.on_air = False  # whether a signal is being received now
         self.status = {
             "name": sdr.name,
             "driver": sdr.driver,
@@ -530,6 +629,7 @@ class SdrWorker(threading.Thread):
                     shift = clock.offset()  # never during a reception: see clock.py
                 for c in chans:
                     c.process(x, t_end + shift, n0, source.lost)
+                self.on_air = any(c.rx is not None for c in chans)
                 count += 1
                 # About twice a second, refresh what the status page and the server see.
                 if count % 20 == 0:
@@ -547,6 +647,7 @@ class SdrWorker(threading.Thread):
                         noise_dbfs=round(10 * np.log10(n0 * chans[0].chan.noise_bw), 1),
                     )
         finally:
+            self.on_air = False
             for c in chans:
                 c.close()
             source.close()

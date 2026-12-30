@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Signal Analysis - RINO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page">
+<header>
+  <h1><span id="mark">RINO</span> <span id="title">Repeater Input Network Observatory</span> <span id="server"></span> <span id="page">Signal Analysis</span></h1>
+  <span class="spacer"></span>
+  <span id="who"></span>
+  <button id="menu" aria-controls="nav" aria-expanded="false">Menu</button>
+  <nav id="nav">
+    <a class="button" href="/map">Map</a>
+    <a class="button" href="/devices">Devices</a>
+    <a class="button" href="/admin" id="admin" hidden>Admin</a>
+    <a class="button" href="/account">Account</a>
+    <button id="logout">Log out</button>
+  </nav>
+</header>
+<div class="content wide">
+  <section id="noticebox" hidden>
+    <h2>Heard again</h2>
+    <p>These new transmissions look like transmitters with recordings that are marked as possible interference. A match is not proof.</p>
+    <ul id="noticelist"></ul>
+  </section>
+
+  <section>
+    <div class="row"><h2>Suggested matches</h2><button type="button" id="refresh">Look again</button></div>
+    <p>RINO compares the fingerprints of all new transmissions. Nothing is put together until you confirm it. <b>A match is not proof:</b> two radios of the same model can look alike, and the scores have not been checked with known radios yet.</p>
+    <p class="result" id="groupresult" role="alert"></p>
+    <div id="groups"></div>
+  </section>
+
+  <section>
+    <h2>Possible transmitters</h2>
+    <p class="result" id="txresult" role="alert"></p>
+    <div class="scroll"><table id="transmitters"></table></div>
+  </section>
+
+  <section id="recordingbox">
+    <h2>Recordings</h2>
+    <form id="filters" class="grid">
+      <div><label for="ffrom">From</label><input id="ffrom" type="date"></div>
+      <div><label for="fto">To, this day included</label><input id="fto" type="date"></div>
+      <div><label for="ffrequency">Frequency</label><select id="ffrequency"></select></div>
+      <div><label for="fsite">Site</label><select id="fsite"></select></div>
+      <div><label for="fmark">Mark</label><select id="fmark">
+        <option value="">All recordings</option>
+        <option value="none">Not marked</option>
+        <option value="ok">Known OK</option>
+        <option value="interference">Possible interference</option>
+        <option value="test">Test radio</option>
+        <option value="archived">In the archive</option>
+        <option value="held">Not uploaded: daily limit</option>
+      </select></div>
+      <div><label for="ftransmitter">Transmitter</label><select id="ftransmitter"></select></div>
+    </form>
+    <p id="count"></p>
+    <div id="bar">
+      <b id="ticked"></b>
+      <button type="button" id="markok">Known OK</button>
+      <button type="button" id="markbad">Possible interference</button>
+      <button type="button" id="marknone">No mark</button>
+      <button type="button" id="same">Same transmitter</button>
+      <button type="button" id="notsame">Not the same</button>
+      <button type="button" id="test">Test radio</button>
+      <button type="button" id="compare">Compare</button>
+      <button type="button" id="untick">Untick all</button>
+    </div>
+    <p class="result" id="recresult" role="alert"></p>
+    <div id="comparison"></div>
+    <div class="scroll"><table id="recordings"></table></div>
+    <button type="button" id="more" hidden>Show older ones</button>
+  </section>
+
+  <section>
+    <h2>Export for the analysis in Claude</h2>
+    <p>The files hold GUIDs, site names, measured values, marks, fingerprints and key-ups, and the IQ of the recordings you choose. They hold no positions, users, addresses or passwords.</p>
+    <form id="export" class="grid">
+      <div><label for="ewhat">Which recordings</label><select id="ewhat">
+        <option value="filter">All that fit the filters above</option>
+        <option value="ticked">Only the ticked ones</option>
+      </select></div>
+      <div><label for="eiq">IQ of the whole signal</label><select id="eiq">
+        <option value="ticked">Of the ticked ones</option>
+        <option value="none">None</option>
+        <option value="all">Of all of them (large)</option>
+      </select></div>
+      <div><label for="esize">Largest file</label><select id="esize">
+        <option value="30">30 MB</option>
+        <option value="100" selected>100 MB</option>
+        <option value="400">400 MB</option>
+      </select></div>
+      <p class="result" role="alert"></p>
+      <button>Prepare the export</button>
+    </form>
+    <ul id="exportfiles"></ul>
+  </section>
+
+  <section>
+    <h2>Results from the analysis</h2>
+    <form id="import">
+      <label for="ifile">Results file (.json)</label>
+      <input id="ifile" type="file" accept=".json,application/json" required>
+      <p class="result" role="alert"></p>
+      <button>Upload</button>
+    </form>
+    <p class="result" id="importresult" role="alert"></p>
+    <div id="imports"></div>
+  </section>
+
+  <section>
+    <h2>Space and measuring</h2>
+    <p id="space"></p>
+    <p id="sdrs"></p>
+  </section>
+</div>
+<footer id="copyright">Copyright 2026-2027 Suffolk County Radio Club - <a href="https://www.SuffolkCountyRadioClub.org" target="_blank" rel="noopener noreferrer">www.SuffolkCountyRadioClub.org</a> | <a href="https://scrc.io" target="_blank" rel="noopener noreferrer">SCRC.IO</a> | <a href="/about">About RINO</a> | <a href="https://github.com/busysignal/RINO" target="_blank" rel="noopener noreferrer">Source code</a></footer>
+<script src="/static/common.js"></script>
+<script src="/static/session.js"></script>
+<script src="/static/analysis.js"></script>
+</body>
+</html>

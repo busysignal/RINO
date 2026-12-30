@@ -25,6 +25,7 @@ from . import db as store
 log = logging.getLogger("accounts")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "rino_session"
+TRUSTED = "rino_trusted"  # 2.6: this browser needs no code from the authenticator app
 # ---- 2.0: three levels ----
 # admin     "Super Admin": everything, and the only one who can change settings of remote devices
 # superuser "Super User":  sees devices, reports and alerts; flags transmissions and writes notes
@@ -105,6 +106,17 @@ def recovery_codes():
 
 
 # ---- settings that administrators can change on the web page ----
+
+
+def extra_pages(role):
+    """2.6: pages that others must not even know of. The menu gets them from here.
+
+    Args:
+        role: Role of the user.
+    """
+    if role in ("admin", "superuser"):
+        return [{"path": "/analysis", "name": "Signal Analysis"}]
+    return []
 
 
 def _number(lo, hi):
@@ -331,6 +343,25 @@ def end_sessions(db, user, keep=None):
         keep: Hash of a session that stays, or None.
     """
     db.execute("DELETE FROM sessions WHERE user=? AND token IS NOT ?", (user, keep))
+    # 2.6: whatever ends all sessions, such as a new password or phone, ends the trust as well.
+    db.execute("DELETE FROM trusted_browsers WHERE user=?", (user,))
+
+
+def trusted(db, user, plain):
+    """2.6: did this browser show a valid code within the last trust_days?
+
+    Args:
+        db: Open database connection.
+        user: Name of the user.
+        plain: Its key, from the cookie.
+    """
+    return bool(
+        plain
+        and db.execute(
+            "SELECT 1 FROM trusted_browsers WHERE token=? AND user=? AND expires>?",
+            (store.hash_token(plain[:100]), user, time.time()),
+        ).fetchone()
+    )
 
 
 def use_code(db, user, code):
@@ -650,6 +681,11 @@ class Accounts:
             if api:
                 raise web.HTTPUnauthorized(text="please log in")
             raise web.HTTPFound("/")
+        # 2.6: for all others, the Signal Analysis page does not exist.
+        if path.startswith(("/analysis", "/api/analysis", "/static/analysis")) and (
+            s["role"] not in ("admin", "superuser") or s["shared"]
+        ):
+            raise web.HTTPNotFound()
         if s["stage"] == "enroll" and not own:
             if api:
                 raise web.HTTPForbidden(text="set up your authenticator app first")
@@ -674,7 +710,23 @@ class Accounts:
             and path.startswith("/api/admin/")
             and time.time() - s["verified"] > RECENT_S
         ):
-            raise Problem("Confirm that it is you.", 403, verify=True, app=bool(s["mfa_secret"]))
+            known = await self.trusts(request, s)
+            raise Problem(
+                "Confirm that it is you.",
+                403,
+                verify=True,
+                app=bool(s["mfa_secret"]) and not known,
+            )
+
+    async def trusts(self, request, s):
+        """2.6: returns whether this browser needs no code from the authenticator app.
+
+        Args:
+            request: The HTTP request.
+            s: The session, or the row of the user.
+        """
+        plain = request.cookies.get(TRUSTED, "")
+        return bool(plain and self.cfg.trust_days and await self.read(trusted, s["name"], plain))
 
     @staticmethod
     def allowed(role, method, path):
@@ -691,7 +743,9 @@ class Accounts:
             return False
         devices = path == "/devices" or path.startswith("/api/device")
         if role == "superuser":
-            return method in ("GET", "HEAD") or path.startswith("/api/transmission/")
+            return method in ("GET", "HEAD") or path.startswith(
+                ("/api/transmission/", "/api/analysis/")
+            )
         return method in ("GET", "HEAD") and not devices
 
     def full_address(self, request):
@@ -797,6 +851,7 @@ class Accounts:
                 "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "email": self.cfg.mail_enabled,
+                "trust_days": self.cfg.trust_days,
                 "about": self.cfg.about or about.summary(self.cfg.club),
             }
         )
@@ -854,7 +909,8 @@ class Accounts:
             )
             return fail("Wrong user name or password.", 401)
         # Users with an app get a short session, which is good only for the code.
-        stage = "mfa" if row["mfa_secret"] else "full"
+        known = bool(row["mfa_secret"]) and await self.trusts(request, row)
+        stage = "mfa" if row["mfa_secret"] and not known else "full"
 
         def finish(db):
             """Opens the session.
@@ -869,6 +925,10 @@ class Accounts:
             forgive_attempt(db, keys)
             if stage == "full":
                 self.remember(db, row["name"], addr)
+            if known:
+                store.audit(
+                    db, row["name"], "trusted browser", row["name"], "logged in without a new code"
+                )
             return token
 
         token = await self.write(finish)
@@ -896,7 +956,10 @@ class Accounts:
         s, addr = request["session"], self.client_address(request)
         if not s or s["stage"] != "mfa":
             return fail("Log in again: this took too long.", 401)
-        code, key = (await self.json_body(request)).get("code"), "mfa " + s["name"].lower()
+        b = await self.json_body(request)
+        code, key = b.get("code"), "mfa " + s["name"].lower()
+        days = self.cfg.trust_days if b.get("trust") is True else 0
+        secret = secrets.token_urlsafe(32)
         await self.limit((key, 8, 900), text="Too many codes. Try again in 15 minutes.")
 
         def work(db):
@@ -913,7 +976,23 @@ class Accounts:
             forgive_attempt(db, [key])
             db.execute("DELETE FROM sessions WHERE token=?", (s["token"],))
             self.remember(db, s["name"], addr)
-            return open_session(db, s["name"], s["password"], "full", self.life("full"))
+            token = open_session(db, s["name"], s["password"], "full", self.life("full"))
+            if token and days:
+                now = time.time()
+                db.execute(
+                    "INSERT INTO trusted_browsers VALUES(?,?,?,?,?)",
+                    (
+                        store.hash_token(secret),
+                        s["name"],
+                        now,
+                        now + days * 86400,
+                        store.ADDRESS.get(),
+                    ),
+                )
+                store.audit(
+                    db, s["name"], "browser trusted", s["name"], f"no code for {days:g} days"
+                )
+            return token
 
         token = await self.write(work)
         if not token:
@@ -923,7 +1002,18 @@ class Accounts:
             )
             return fail("That code is not right. Use the newest one in your app.", 401)
         log.info("%s logged in from %s", s["name"], addr)
-        return self.with_cookie(token, "full", {"next": "/map"})
+        response = self.with_cookie(token, "full", {"next": "/map"})
+        if days:
+            response.set_cookie(
+                TRUSTED,
+                secret,
+                max_age=int(days * 86400),
+                httponly=True,
+                secure=True,
+                samesite="Strict",
+                path="/",
+            )
+        return response
 
     async def login_shared(self, request):
         """The shared password, without a user name. Whoever has it gets the read only view."""
@@ -1226,10 +1316,16 @@ class Accounts:
             request: The HTTP request.
         """
         s = request["session"]
-        left = await self.read(
-            lambda db: db.execute(
-                "SELECT COUNT(*) FROM recovery WHERE user=?", (s["name"],)
-            ).fetchone()[0]
+        left, browsers = await self.read(
+            lambda db: (
+                db.execute("SELECT COUNT(*) FROM recovery WHERE user=?", (s["name"],)).fetchone()[
+                    0
+                ],
+                db.execute(
+                    "SELECT COUNT(*) FROM trusted_browsers WHERE user=? AND expires>?",
+                    (s["name"], time.time()),
+                ).fetchone()[0],
+            )
         )
         return web.json_response(
             {
@@ -1241,6 +1337,8 @@ class Accounts:
                 "stage": s["stage"],
                 "mfa": bool(s["mfa_secret"]),
                 "codes_left": left,
+                "trusted": browsers,
+                "pages": extra_pages(s["role"]) if s["stage"] == "full" else [],
                 "mfa_required": self.mfa_required(s["role"]),
                 "mail": self.cfg.mail_enabled,
                 "min_password": MIN_PASSWORD,
@@ -1261,6 +1359,19 @@ class Accounts:
         me, key = s["name"], "own " + s["name"].lower()
         if action == "mfa-confirm":
             return await self.confirm_mfa(s, str(b.get("code", "")), key)
+        if action == "trust-end":  # 2.6: this only makes the account safer
+
+            def forget(db):
+                """Ends the trust in all browsers of this user.
+
+                Args:
+                    db: Open database connection.
+                """
+                db.execute("DELETE FROM trusted_browsers WHERE user=?", (me,))
+                store.audit(db, me, "own account: trust-end", me)
+
+            await self.write(forget)
+            return web.json_response({"ok": True})
         # Is the request possible at all? This needs no password yet.
         if action not in ("verify", "password", "email", "mfa-start", "mfa-off", "mfa-codes"):
             raise web.HTTPNotFound()
@@ -1291,6 +1402,9 @@ class Accounts:
         if action == "password":
             hashed = await self.hashing(store.hash_password, new)
         secret = base64.b32encode(secrets.token_bytes(20)).decode()
+        # 2.6: a trusted browser confirms with the password alone. Changes to the own login always
+        # need a code.
+        known = action == "verify" and await self.trusts(request, s)
 
         def work(db):
             """Checks the code, and makes the change, in one transaction.
@@ -1301,7 +1415,7 @@ class Accounts:
             Returns:
                 New recovery codes, or None.
             """
-            if s["mfa_secret"] and not use_code(db, me, b.get("code")):
+            if s["mfa_secret"] and not known and not use_code(db, me, b.get("code")):
                 raise Problem(
                     "That code is not right. Each code works once, so wait for the next one "
                     "if you have just used it.",
@@ -1453,6 +1567,7 @@ class Accounts:
         )
         return web.json_response(
             {
+                "pages": extra_pages("admin"),
                 "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "me": request["user"],

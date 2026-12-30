@@ -42,6 +42,10 @@ Receivers before 1.8 do not report their clock, lost samples or queue. Their rep
 
 - Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
 - The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 2.6.0 adds tables and columns, which earlier versions ignore. `--rollback` works, but **going back and then forward again loses information:**
+  - Signals that a server before 2.6 receives have no key-up on the server. Their fingerprints wait at the clients for up to 30 days, and arrive after the server is at 2.6 again.
+  - Signals that a server before 2.5 receives get no GUID there. They are never listed on the Signal Analysis page, also not after an update.
+  - A server before 2.6 knows neither the archive nor the marks: it deletes the oldest recordings that are not flagged on the map, and **transmissions older than `keep_days` (90 days) with their GUIDs, fingerprints and marks**. Make a backup before you go back.
 - 2.5.0 adds one column (`receptions.guid`), which earlier versions ignore. Going back with `--rollback` works; recordings that arrive meanwhile get no GUID on the server, but it stays in their SigMF file. Clients before 2.5 work with a server 2.5, without GUIDs. **Update the server first:** a server before 2.5 does not store the GUID of a client 2.5.
 - 2.4.1 changes only the pages of the server. Going back with `--rollback` works.
 - 2.4.0 changes only the pages of the map. Going back with `--rollback` works.

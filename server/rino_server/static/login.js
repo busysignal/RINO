@@ -26,6 +26,9 @@ api("/login/info")
   .then((i) => {
     setTitle(i.brand);
     $("forgotlink").hidden = !i.email;
+    $("trustbox").hidden = !i.trust_days;
+    $("trusttext").textContent =
+      `Ask for no code in this browser for ${i.trust_days} days. Only on your own device.`;
     if (i.about)
       $("abouttext").replaceChildren(...i.about.split("\n").map((p) => el("p", {textContent: p})));
   })
@@ -61,7 +64,7 @@ onSubmit($("mfa"), async (f) => {
   const code = f.code.value;
   f.code.value = "";
   f.code.focus();
-  location.href = (await api("/login/mfa", {code})).next;
+  location.href = (await api("/login/mfa", {code, trust: $("trust").checked})).next;
 });
 // Links by email: asking for one, and choosing a new password with it.
 onSubmit($("forgot"), async (f) => {

@@ -127,6 +127,10 @@ HEALTH = {
     "clock_error_ms": 1e12,
     "disk_free": 1e16,
     "temperature_c": 200,
+    # 2.6
+    "analysis_waiting": 1e9,
+    "upload_today": 1e15,
+    "upload_limit": 1e16,
 }
 
 
@@ -170,6 +174,7 @@ def heartbeat(b, site, now):
     health = {k: number(h.get(k), k, 0, top) for k, top in HEALTH.items()} if h else {}
     if h:
         health["clock_synced"] = boolean(h.get("clock_synced"), "clock_synced")
+        health["cellular"] = boolean(h.get("cellular"), "cellular") or False
     return {
         "name": text(b.get("name"), "name", 80) or site,
         "lat": number(b.get("lat"), "lat", -90, 90, True),
@@ -275,6 +280,91 @@ def guid(value):
     return value or None
 
 
+def keyup(v):
+    """2.6: checks the description of a key-up.
+
+    Args:
+        v: What the client sent, or None.
+
+    Returns:
+        Only the known fields, or None.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong.
+    """
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise bad("keyup must be an object")
+    return {
+        "rate": number(v.get("rate"), "keyup rate", 20000, 5e6, True, whole=True),
+        "samples": number(v.get("samples"), "keyup samples", 1, 5e6, True, whole=True),
+        "before_s": number(v.get("before_s"), "keyup before_s", 0, 10, True),
+        "scale": number(v.get("scale"), "keyup scale", 0, 1e6, True),
+    }
+
+
+def fingerprint(v):
+    """2.6: checks a fingerprint. See fingerprint.py of the client for what the values mean.
+
+    Args:
+        v: What the client or a results file has sent.
+
+    Returns:
+        Only the known fields.
+
+    Raises:
+        HTTPBadRequest: If a field is wrong.
+    """
+    if not isinstance(v, dict):
+        raise bad("print must be an object")
+
+    def pairs(x):
+        """Checks the list of steady oscillations.
+
+        Args:
+            x: [[frequency, deviation], ...] or None.
+        """
+        if x is None:
+            return []
+        if (
+            not isinstance(x, list)
+            or len(x) > 20
+            or any(not isinstance(p, list) or len(p) != 2 for p in x)
+        ):
+            raise bad("lines must be a list of pairs")
+        return [[number(n, "lines", 0, 1e6, True) for n in p] for p in x]
+
+    out = {"v": number(v.get("v"), "v", 1, 1000, True, whole=True)}
+    for k, lo, hi in (
+        ("seconds", 0, 1e6),
+        ("offset_hz", -1e6, 1e6),
+        ("drift_hz", -1e6, 1e6),
+        ("noise", 0, 1e3),
+        ("voice_dev_hz", 0, 1e6),
+        ("tone_hz", 1, 1000),
+        ("tone_error_hz", 0, 100),
+        ("tone_dev_hz", 0.1, 1e5),
+    ):
+        if v.get(k) is not None:
+            out[k] = number(v[k], k, lo, hi)
+    out["lines"] = pairs(v.get("lines"))
+    k = v.get("keyup")
+    if k is not None:
+        if not isinstance(k, dict) or not isinstance(k.get("curve"), list):
+            raise bad("keyup must be an object with a curve")
+        if len(k["curve"]) != 100:
+            raise bad("the curve must have 100 values")
+        out["keyup"] = {
+            "snr_db": number(k.get("snr_db"), "snr_db", -100, 200, True),
+            "rise_ms": number(k.get("rise_ms"), "rise_ms", 0, 1000),
+            "peak_hz": number(k.get("peak_hz"), "peak_hz", -1e6, 1e6, True),
+            "settle_ms": number(k.get("settle_ms"), "settle_ms", 0, 1000, True),
+            "curve": [number(n, "curve", -1e6, 1e6, True) for n in k["curve"]],
+        }
+    return out
+
+
 def reception(b, site, id_re):
     """Checks a report of a signal.
 
@@ -299,6 +389,8 @@ def reception(b, site, id_re):
     r = {
         "id": b["id"],
         "guid": guid(b.get("guid")),
+        "keyup": keyup(b.get("keyup")),
+        "iq_held": boolean(b.get("iq_held"), "iq_held") or False,
         "state": b["state"],
         "incomplete": incomplete,
         "sdr": text(b.get("sdr"), "sdr", 20, True),

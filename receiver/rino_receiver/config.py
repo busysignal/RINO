@@ -87,6 +87,8 @@ class Config:
     status_page: bool = True  # 2.0.2: see status.py
     status_port: int = 8443
     status_allow: list = field(default_factory=list)  # networks; empty = all private ones
+    cellular: bool = False  # 2.6: on mobile data. Then daily_limit_gb counts; 0 = no limit
+    daily_limit_gb: float = 5
 
 
 def coordinate(text, what, limit, letters):
@@ -193,6 +195,7 @@ def load(path, settings=None):
 KNOWN = {
     "site": "id name latitude longitude clock status_page status_port status_allow",
     "server": "url token ca_file",
+    "upload": "cellular daily_limit_gb",
     "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
     "remote": "allow",
     "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
@@ -250,7 +253,7 @@ def _build(cp):
     sdrs = []
     for section in cp.sections():
         if not re.fullmatch(r"sdr\d+", section):
-            if section not in ("site", "server", "recording", "remote"):
+            if section not in ("site", "server", "recording", "remote", "upload"):
                 raise ConfigError(f"unknown section [{section}]")
             continue
         s = cp[section]
@@ -388,7 +391,13 @@ def _build(cp):
         raise ConfigError(
             "[site] status_allow: the status page has no login, so only private networks are possible"
         )
+    # 2.6: a site on mobile data can have a daily limit.
+    limit = cp.getfloat("upload", "daily_limit_gb", fallback=5)
+    if limit != 0 and not 0.05 <= limit <= 10000:
+        raise ConfigError("[upload] daily_limit_gb must be 0 (no limit) or at least 0.05")
     return Config(
+        cellular=cp.getboolean("upload", "cellular", fallback=False),
+        daily_limit_gb=limit,
         status_page=cp.getboolean("site", "status_page", fallback=True),
         status_port=port,
         status_allow=networks,
