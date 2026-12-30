@@ -1,4 +1,4 @@
-# RINO 2.6.0 - Repeater Input Network Observatory
+# RINO 2.6.1 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -334,7 +334,9 @@ Unplug it, plug in the next, and:
 sudo rtl_eeprom -s 2M000001      # the dongle on the 2 m antenna
 ```
 
-Unplug and reconnect them all, label them, and list them with `rtl_test -t`.
+Unplug and reconnect them all, label them, and list them with `sudo rino-receiver --list-sdrs`. **Then enter the new numbers in the settings:** run `sudo rino-update client --setup`, or change `device =` in `receiver.conf` and restart with `sudo systemctl restart rino-receiver`.
+
+**Any name works, but it must be short.** Maker, product and serial number share a memory of 32 characters in the dongle. With "Realtek RTL2838UHIDIR", 12 are left for the serial number. **A GUID has 36 characters and does not fit:** `rtl_eeprom` then says "string too long, truncated!", and the dongle keeps its old number. `--list-sdrs` shows how many characters fit. A short part of a GUID, such as `3F2504E0`, works.
 
 **HackRF.** Run `hackrf_info` and copy the "Serial number". With a single HackRF, `device` can stay empty.
 
@@ -677,7 +679,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | A recording folder on another disk is refused | Set `directory`, then run `sudo rino-update client`: it gives the service access. |
 | "does not accept this site id and token" | `id` and `token` must match what the server printed. Make a new one with `receiver new-token ID`. |
 | "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
-| "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Run the installer with `--setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
+| "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Often the serial number was changed after the installation, or the new one was too long for the dongle: section 4.2. Run `sudo rino-update client --setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
 | "in use by another program" | Stop the service before `--check` or `--calibrate`: `sudo systemctl stop rino-receiver`. |
 | Nothing is reported | Calibrate the SDR. Then set `report_without_tone = yes` for a while: if the signal appears, look at its tone. |
 | Too many or false reports | Raise `squelch_db` to 10 or 12. |

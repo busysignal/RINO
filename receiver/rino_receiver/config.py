@@ -40,6 +40,7 @@ class SDR:
     tolerance: float
     report_without_tone: bool
     options: dict = field(default_factory=dict)
+    alone: bool = False  # 2.6.1: the only RTL-SDR in the settings
 
     @property
     def tune_hz(self):
@@ -337,6 +338,14 @@ def _build(cp):
                     "there with enabled = no"
                 )
             seen.add((s.driver, s.device))
+    # One that is turned off counts too: what is connected could be that one, on another antenna.
+    drivers = [
+        cp[x].get("driver", "rtlsdr").strip().lower()
+        for x in cp.sections()
+        if re.fullmatch(r"sdr\d+", x)
+    ]
+    for s in sdrs:
+        s.alone = s.driver == "rtlsdr" and drivers.count("rtlsdr") == 1
 
     def rec(key, default, lo, hi):
         """Reads a number from [recording].

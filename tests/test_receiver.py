@@ -519,6 +519,8 @@ while True:
         ["NESDR 7", "NESDR 77", "7"],
         ["0", "00000000"],
         ["A-b_c.9", "00000001"],
+        ["3f2504e0", "9b2d1f0a"],
+        ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3f2504e0-4f89-41d3-9a0c-0305e82c3302"],
     ],
 )
 def test_every_serial_number_opens_its_own_dongle(tmp_path, monkeypatch, serials):
@@ -550,3 +552,36 @@ def test_every_serial_number_opens_its_own_dongle(tmp_path, monkeypatch, serials
     (tmp_path / "list").write_text("\n".join([*serials, serials[0]]))
     with pytest.raises(SourceError, match="2 RTL-SDRs have the serial number"):
         opened(serials[0])
+
+
+def test_261_a_single_dongle_is_used_whatever_its_name(tmp_path, monkeypatch, caplog):
+    """The settings still have the old serial number, or one that the dongle never stored."""
+    from rino_receiver.sources import RtlSdr, SourceError
+
+    here = [(0, "3f2504e0")]
+    monkeypatch.setattr(RtlSdr, "connected", classmethod(lambda cls: here))
+    guid = "9b2d1f0a-5a3c-4c55-8f2e-3f1f3c0d9a11"
+    for old in ("70CM0001", guid, "00000001"):
+        assert RtlSdr.find(old, True) == "0"
+    assert "serial number 3f2504e0" in caplog.text and "--setup" in caplog.text
+    # With several in the settings or connected, nothing is guessed: it could be the wrong antenna.
+    with pytest.raises(SourceError, match="never stored"):
+        RtlSdr.find(guid, False)
+    here.append((1, "2M"))
+    with pytest.raises(SourceError, match="3f2504e0, 2M"):
+        RtlSdr.find("70CM0001", True)
+    # The settings know whether there is one or more. One that is turned off counts too.
+    from rino_receiver.config import load
+
+    site = "[site]\nid = S-1\nlatitude = 1\nlongitude = 1\n[server]\nurl = https://x.example\ntoken = "
+    site += "t" * 43 + f"\n[recording]\ndirectory = {tmp_path}\n"
+    one = "[sdr{}]\ndriver = {}\ndevice = {}\nenabled = {}\nfrequency = 441.625\nctcss = 162.2\n"
+    for more, alone in (
+        ("", True),
+        (one.format(2, "hackrf", "b", "yes"), True),
+        (one.format(2, "rtlsdr", "b", "yes"), False),
+        (one.format(2, "rtlsdr", "b", "no"), False),
+    ):
+        (tmp_path / "c.conf").write_text(site + one.format(1, "rtlsdr", guid, "yes") + more)
+        first = load(str(tmp_path / "c.conf")).sdrs[0]
+        assert (first.device, first.alone) == (guid, alone)

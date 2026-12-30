@@ -2,6 +2,18 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.6.1 - 2026-12-30
+
+Only the client changed. The server works as in 2.6.0.
+
+### Corrected
+
+- **A dongle whose serial number was changed after the installation was not found,** because the settings still named the old one, or a new one that the dongle never stored. A site with a single RTL-SDR now uses it all the same, and says so in the log. With several dongles, RINO does not guess: the message says what to do.
+- **A GUID does not fit into an RTL-SDR.** It has room for about 11 to 15 characters. `rtl_eeprom` refuses more, and the dongle keeps its old number. RINO's guide did not say so, and its installer accepted up to 30 characters. It now asks for no more than fit, and checks that the number was really written.
+- `sudo rino-receiver --list-sdrs` compares the connected SDRs with the settings, and shows how long a serial number can be.
+
+There are no fixed serial numbers in the program. `70CM0001` and `2M000001` are only examples in the guide. Names that begin with 70CM or 2M are offered their band during the installation; any other name works in the same way.
+
 ## 2.6.0 - 2026-12-30
 
 ### Read this before you update

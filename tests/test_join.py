@@ -203,12 +203,13 @@ def test_twins_get_serial_numbers(tmp_path, monkeypatch):
     """Two dongles with the factory's serial number. rtl_eeprom is replaced by one that notes its calls."""
     a, b = ("1-1", "0bda", "2838", "00000001", "x"), ("1-2", "0bda", "2838", "00000001", "x")
     root, calls = tmp_path / "sys", []
+    said = "Configuration successfully written.\nPlease replug the device"
     usb(root, a, b)
 
     def fake(cmd, **kw):
         if cmd[0] == "rtl_eeprom":
             calls.append((cmd[-1], kw["input"]))
-        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": said})()
 
     monkeypatch.setattr(wizard.subprocess, "run", fake)
     monkeypatch.setattr(wizard.shutil, "which", lambda _: "/usr/bin/rtl_eeprom")
@@ -226,6 +227,7 @@ def test_twins_get_serial_numbers(tmp_path, monkeypatch):
             "y",
             lambda: None,
             lambda: usb(root, a),
+            "3f2504e0-4f89-41d3-9a0c-0305e82c3301",  # 2.6.1: does not fit, so it asks again
             "70CM0009",
             lambda: usb(root, b),
             "",
@@ -508,7 +510,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 2.6.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 2.6.1" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private
@@ -531,3 +533,35 @@ def test_temperature_is_read_alike(tmp_path):
     (d / "type").write_text("cpu-thermal\n")
     (d / "temp").write_text("51230\n")
     assert temperature(str(tmp_path)) == server_status.temperature(str(tmp_path)) == 51.2
+
+
+def test_261_a_number_that_was_not_written_is_noticed(tmp_path, monkeypatch, capsys):
+    """rtl_eeprom refuses what is too long, but its exit status can be 0 all the same."""
+    a, b = ("1-1", "0bda", "2838", "00000001", "x"), ("1-2", "0bda", "2838", "00000001", "x")
+    root = tmp_path / "sys"
+    usb(root, a, b)
+    said = "Error: string too long, truncated!"
+    answer = type("R", (), {"returncode": 0, "stdout": "", "stderr": said})()
+    monkeypatch.setattr(wizard.subprocess, "run", lambda *x, **kw: answer)
+    monkeypatch.setattr(wizard.shutil, "which", lambda _: "/usr/bin/rtl_eeprom")
+    answers = ["", "", "", "", "y", lambda: usb(root, a), "NORTH70"]
+    r = run(monkeypatch, tmp_path, "--id", "S-1", "--position=1,1", answers=answers)
+    assert r == 1 and "too long" in capsys.readouterr().err
+
+
+def test_261_room_for_a_serial_number(tmp_path):
+    """The limit of the real rtl_eeprom: maker, product and serial number have 32 characters together."""
+    usb(tmp_path / "sys", ONE)
+    folder = next((tmp_path / "sys" / "bus" / "usb" / "devices").iterdir())
+    for maker, product, room in (
+        ("Realtek", "RTL2838UHIDIR", 12),
+        ("RTLSDRBlog", "Blog V4", 15),
+        ("Nooelec", "NESDR SMArt v5", 11),
+        ("x" * 20, "y" * 20, 1),
+    ):
+        (folder / "manufacturer").write_text(maker + "\n")
+        (folder / "product").write_text(product + "\n")
+        assert wizard.detect(str(tmp_path / "sys"))[0]["room"] == room
+        assert wizard.serial_text(room)("A" * room)
+        with pytest.raises(ValueError):
+            wizard.serial_text(room)("A" * (room + 1))

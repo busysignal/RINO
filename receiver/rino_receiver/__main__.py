@@ -43,6 +43,36 @@ class JsonLines(logging.Formatter):
         return json.dumps(out)
 
 
+def list_sdrs(path):
+    """Shows the SDRs that are connected, and compares them with the settings.
+
+    Args:
+        path: Path of receiver.conf.
+    """
+    found = detect()
+    for s in found:
+        print(describe(s))
+        if s["driver"] == "rtlsdr":
+            print(f"    Room for a serial number of up to {s['room']} characters")
+    if not found:
+        print("No SDR is connected.")
+    try:
+        wanted = Remote(path).cfg.sdrs
+    except (ConfigError, OSError):
+        return
+    print(f"\nIn {path}:")
+    here = {(s["driver"], s["serial"]) for s in found}
+    single = sum(s["driver"] == "rtlsdr" for s in found) == 1
+    for s in wanted:
+        if s.driver not in ("rtlsdr", "hackrf") or not s.device or (s.driver, s.device) in here:
+            state = "OK"
+        elif s.alone and single:
+            state = "not connected under this number. The only RTL-SDR here is used instead"
+        else:
+            state = "NOT CONNECTED. To choose again: sudo rino-update client --setup"
+        print(f"  {s.name}: {s.driver}, device = {s.device or '(empty)'}: {state}")
+
+
 def main():
     """Runs the command line: the service itself, or one of its tools."""
     ap = argparse.ArgumentParser(prog="rino-receiver", description="Remote SDR receiver")
@@ -105,7 +135,7 @@ def main():
     if args.benchmark:
         return benchmark()
     if args.list_sdrs:
-        return print("\n".join(describe(s) for s in detect()) or "No SDR is connected.")
+        return list_sdrs(args.config)
     try:
         # 2.0: receiver.conf, with the settings from the dashboard over it
         # Everything else needs them.

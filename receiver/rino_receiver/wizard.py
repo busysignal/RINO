@@ -97,6 +97,8 @@ def detect(root="/sys"):
             kind, driver = OTHERS.get(usb, "SDRplay"), None  # needs SoapySDR and settings by hand
         else:
             continue
+        # 2.6.1: maker, product and serial number share a small memory in an RTL-SDR: 32 characters.
+        room = 32 - len(word("manufacturer")) - len(word("product"))
         name = " ".join(dict.fromkeys(f"{word('manufacturer')} {word('product')}".split()))
         found.append(
             {
@@ -105,6 +107,7 @@ def detect(root="/sys"):
                 "serial": word("serial"),
                 "name": name,
                 "port": os.path.basename(path),
+                "room": max(min(room, 30), 1),
             }
         )
     return found
@@ -359,7 +362,9 @@ def give_serials(sdrs, root):
                 break
             print(f"  I see {len(now)} RTL-SDR dongles now, not 1.")
         serial = ask(
-            "  Its new serial number. Write it on the dongle, too", f"RINO{i:04d}", serial_text
+            "  Its new serial number. Write it on the dongle, too",
+            f"RINO{i:04d}",
+            serial_text(now[0]["room"]),
         )
         r = subprocess.run(
             ["rtl_eeprom", "-d", "0", "-s", serial],
@@ -369,7 +374,8 @@ def give_serials(sdrs, root):
             timeout=60,
             check=False,
         )
-        if r.returncode and "written" not in (r.stdout + r.stderr).lower():
+        # Its exit status says nothing: it is 0 or 1 whether the number was written or not.
+        if "successfully written" not in (r.stdout + r.stderr).lower():
             reason = (r.stderr.strip().splitlines() or ["no reason given"])[-1]
             raise Stop("the serial number could not be written: " + reason)
         print("  Written.")
@@ -385,21 +391,36 @@ def give_serials(sdrs, root):
             raise Stop("the dongles still cannot be told apart")
 
 
-def serial_text(a):
-    """Checks a new serial number.
+def serial_text(room):
+    """Makes a check for a new serial number.
 
     Args:
-        a: The answer as typed.
+        room: How many characters this dongle can store.
 
     Returns:
-        The serial number.
-
-    Raises:
-        ValueError: If the dongle could not store it.
+        A function that returns the serial number, or raises ValueError.
     """
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", a):
-        raise ValueError("1 to 30 letters, digits, dashes, please.")
-    return a
+
+    def check(a):
+        """Checks one serial number.
+
+        Args:
+            a: The answer as typed.
+
+        Returns:
+            The serial number.
+
+        Raises:
+            ValueError: If the dongle could not store it.
+        """
+        if not re.fullmatch(rf"[A-Za-z0-9_-]{{1,{room}}}", a):
+            raise ValueError(
+                f"1 to {room} letters, digits and dashes, please. This dongle has no room for more, so a "
+                "whole GUID does not fit."
+            )
+        return a
+
+    return check
 
 
 # ---- choosing SDRs ----

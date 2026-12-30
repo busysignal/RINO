@@ -1,5 +1,6 @@
 """IQ sources. Each one yields complex64 blocks of a fixed length."""
 
+import logging
 import queue
 import re
 import subprocess
@@ -7,6 +8,8 @@ import threading
 import time
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 class SourceError(Exception):
@@ -107,11 +110,23 @@ class RtlSdr(ProgramSource):
         ]
 
     @classmethod
-    def find(cls, device):
+    def find(cls, device, alone=False):
         """2.1.1: finds what to give to rtl_sdr -d for the dongle with this serial number.
 
         Left alone, rtl_sdr takes a serial number of digits, such as the usual 00000001, for a
         place in its list.
+
+        2.6.1: a serial number that was changed later no longer stops a site with a single dongle.
+
+        Args:
+            device: The serial number in the settings.
+            alone: Whether this is the only RTL-SDR in the settings.
+
+        Returns:
+            Its place in the list, as text.
+
+        Raises:
+            SourceError: If it is not clear which dongle is meant.
         """
         found = cls.connected()
         if not found:
@@ -127,10 +142,24 @@ class RtlSdr(ProgramSource):
             return str((same or begins)[0])
         if re.fullmatch(r"\d", device) and int(device) < len(found):
             return device  # a place in the list, as earlier versions allowed
+        # One in the settings and one connected: there is nothing to mix up.
+        if alone and len(found) == 1:
+            log.warning(
+                "the settings name the RTL-SDR %s, but the connected one has the serial number %s. It is "
+                "the only one, so it is used. To correct the settings: sudo rino-update client --setup",
+                device,
+                found[0][1] or "(none)",
+            )
+            return str(found[0][0])
         raise SourceError(
             f"no RTL-SDR with the serial number {device} is connected. Connected: "
             + ", ".join(s or "one without a number" for _, s in found)
-            + ". To choose again, run the installer with --setup"
+            + ". To choose again: sudo rino-update client --setup"
+            + (
+                ". A dongle holds only about 11 to 15 characters: a longer number was never stored"
+                if len(device) > 15
+                else ""
+            )
         )
 
     @staticmethod
@@ -153,7 +182,7 @@ class RtlSdr(ProgramSource):
             "-b",
             "16384",
         ]
-        return args + (["-d", RtlSdr.find(cfg.device)] if cfg.device else []) + ["-"]
+        return args + (["-d", RtlSdr.find(cfg.device, cfg.alone)] if cfg.device else []) + ["-"]
 
     @staticmethod
     def convert(raw):

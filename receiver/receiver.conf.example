@@ -154,7 +154,9 @@ driver = rtlsdr
 #   rtlsdr: its serial number, whatever it is, exactly as shown by
 #               sudo rino-receiver --list-sdrs
 #           Each dongle needs a different one. The installer finds them, enters
-#           them here, and can change them if two are the same.
+#           them here, and can change them if two are the same. If you change
+#           one later, enter it here as well. A dongle has room for only about
+#           11 to 15 characters, so a whole GUID does not fit.
 #   hackrf: its serial number, from "hackrf_info"
 #   soapy:  for example  driver=airspy   (run "SoapySDRUtil --find")
 # Leave it empty only if there is a single device of that kind.
