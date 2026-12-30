@@ -16,6 +16,7 @@
 #
 #   --name W2DQ     name of this deployment: it is shown as "RINO W2DQ" on the website and in authenticator apps.
 #                   Without it, the installer asks, or takes the name of this computer
+#   --club "Example Radio Club"     2.3: whose server this is, for the About page that everybody can read
 #   --with-app      with --lab: authenticator apps are required, as in normal use
 #   --without-app   with --lab: nobody has to use one. This is how lab mode starts
 #   --dry-run   only check this computer and show what would be done
@@ -49,7 +50,7 @@ STAMP=$(date +%Y%m%dT%H%M%S)
 RELEASES=/opt/rino/releases
 FQDN="" EMAIL="" CERT="" KEY="" DRY="" YES="" ROLLBACK=""
 # 2.0.1: lab mode. Its certificate authority, certificate and list of addresses are kept here.
-LAB="" ADDRS="" APP="" NAME="" LABDIR=/etc/rino/lab
+LAB="" ADDRS="" APP="" NAME="" CLUB="" LABDIR=/etc/rino/lab
 for f in rino_server/__init__.py server.conf.example nginx-rino.conf.template rino-server.service; do
     [ -r "$f" ] || fail "$f is missing next to install.sh. Install with:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash"
 done
@@ -116,6 +117,10 @@ while [ $# -gt 0 ]; do
         --lab) LAB=1 ;;
         --name)
             NAME="${2:-}"
+            shift
+            ;;
+        --club)
+            CLUB="${2:-}"
             shift
             ;;
         --with-app) APP=no ;;
@@ -208,6 +213,19 @@ if [ -z "$NAME$OLD_NAME$DRY" ]; then
     fi
 fi
 SHOWN_NAME=${NAME:-$OLD_NAME}
+
+# 2.3: checks the name of the club for the About page, as club_name() in config.py does.
+# Arguments: the name
+# Returns: 0 if it can be used
+good_club() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ .,\'\(\)-]{0,59}$ ]]; }
+[ -z "$CLUB" ] || good_club "$CLUB" || fail "the name of a club has 1 to 60 letters, digits, spaces and . , ' ( ) -"
+# A new installation asks. Later, only --club changes it.
+if [ -z "$CLUB$YES$DRY" ] && [ ! -e $CONF ] && [ -t 0 ]; then
+    echo "Name of your club, for the About page, which everybody can read. Enter = name no club."
+    while read -r -p "Club: " CLUB && [ -n "$CLUB" ] && ! good_club "$CLUB"; do
+        echo "1 to 60 letters, digits, spaces and . , ' ( ) - please."
+    done
+fi
 
 # ---- 2.0.1: lab mode. An update without a name stays in it.
 if [ -z "$FQDN$LAB$ADDRS" ] && [ -r "$LABDIR/addresses" ] && grep -q "$LABDIR/server.pem" "$SITE" 2>/dev/null; then
@@ -307,7 +325,8 @@ cat <<EOF
 
 This will $WHAT for https://$FQDN$([ -z "$LAB" ] || echo " (LAB MODE, for testing only)"):
   - Ubuntu packages: python3, numpy, aiohttp, nginx, openssl, gnupg, curl${CERT:+ (your own certificate is used)}$([ -n "$CERT$LAB" ] || echo ", certbot")
-  - name of this deployment: RINO ${SHOWN_NAME:-(asked for when installing)}
+  - name of this deployment: RINO ${SHOWN_NAME:-(asked for when installing)}${CLUB:+
+  - club named on the About page: $CLUB}
   - system user rino, program in $RELEASES, settings in /etc/rino, commands rino-ctl and rino-backup
   - services rino-server and nginx, started now and at each boot; automatic time turned on
   - nginx: the site for $FQDN$([ ! -L /etc/nginx/sites-enabled/default ] || echo "; Ubuntu's welcome page is turned off")
@@ -413,6 +432,10 @@ if [ -n "$NAME" ]; then
     sed -i -e '/^\[website\]/,/^\[[^w]/{/^name *=/d}' $CONF
     sed -i "s/^\[website\] *$/&\nname = $NAME/" $CONF
     grep -q "^name = $NAME$" $CONF || printf '\n[website]\nname = %s\n' "$NAME" >>$CONF
+fi
+if [ -n "$CLUB" ]; then
+    sed -i -e '/^\[website\]/,/^\[[^w]/{/^club *=/d}' $CONF
+    sed -i "s/^\[website\] *$/&\nclub = $CLUB/" $CONF
 fi
 # Outside a lab the app is required again. The program also checks this by itself.
 sed -i '/^lab_without_app *=/d' $CONF

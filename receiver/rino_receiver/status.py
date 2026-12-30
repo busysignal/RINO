@@ -222,6 +222,7 @@ def ago(then, now):
     )
 
 
+NEW_TAB = 'target="_blank" rel="noopener noreferrer"'
 STYLE = """:root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;background:#0a3557;color:#fff;font:16px/1.5 "Chakra Petch",system-ui,sans-serif}
 header{background:#0b4672;border-bottom:2px solid #f56a00;padding:0 16px 0 0;
@@ -241,7 +242,7 @@ dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .big{font-size:30px;font-weight:700;margin:0 0 6px}.good{color:#7cc7f5}.bad{color:#ff9a3d}
 table{border-collapse:collapse;width:100%;margin-top:10px}
 td,th{text-align:left;padding:5px 12px 5px 0;border-top:1px solid #3f8fc4}
-footer{max-width:980px;margin:0 auto;padding:0 16px 24px}a{color:#7cc7f5}"""
+footer{max-width:980px;margin:0 auto;padding:0 16px 14px;font-size:14px}a{color:#7cc7f5}"""
 
 
 def page(f):
@@ -390,6 +391,12 @@ def page(f):
     out.append(
         f"</main><footer>{time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(now))}. "
         "Loads itself again every 10 seconds. <a href='/status.json'>The same as JSON</a></footer>"
+        # 2.3: the same footer as on the server's pages, see about.py there.
+        '<footer id="copyright">Copyright 2026-2027 Suffolk County Radio Club - '
+        f'<a href="https://www.SuffolkCountyRadioClub.org" {NEW_TAB}>www.SuffolkCountyRadioClub.org</a> | '
+        f'<a href="https://scrc.io" {NEW_TAB}>SCRC.IO</a> | '
+        f'<a href="{e(c["server"])}/about">About RINO</a> | '
+        f'<a href="https://github.com/busysignal/RINO" {NEW_TAB}>Source code</a></footer>'
         "</body></html>"
     )
     return "".join(out)

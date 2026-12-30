@@ -7,7 +7,7 @@
 # It asks for everything it needs. Answers in advance go after "-s --":
 #   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --server rino.example.org
 #
-#   --release v2.2.0    this release instead of the newest one
+#   --release v2.3.0    this release instead of the newest one
 # All other options go to receiver/install.sh, which explains them. To update:  sudo rino-update
 #
 # install-server.sh and install-client.sh are the same program for two purposes. Change both together.
@@ -35,7 +35,7 @@ main() {
         case "$1" in
             --release)
                 WANT="${2:-}"
-                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.2.0."
+                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.3.0."
                 shift 2
                 ;;
             *)

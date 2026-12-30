@@ -93,6 +93,8 @@ def test_shows_settings_and_nothing_secret(site):
     for part in (
         "Connected",
         "<i>W2DQ</i>",
+        "Copyright 2026-2027 Suffolk County Radio Club",
+        '/about">About RINO</a>',
         "1 of 2 working",
         "441.6250 MHz",
         "441.7000 MHz",

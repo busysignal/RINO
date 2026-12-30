@@ -33,6 +33,7 @@ class Config:
 
     title: str
     about: str
+    club: str  # 2.3: whose server this is, for the About page
     listen: str
     port: int
     tls_cert: str
@@ -89,7 +90,7 @@ class Config:
 
 
 KNOWN = {
-    "website": "name status_page title about session_hours group_window_seconds",
+    "website": "name club status_page title about session_hours group_window_seconds",
     "network": "listen port tls_cert tls_key log_format",
     "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb",
     "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes",
@@ -137,6 +138,20 @@ def named(title, name):
         )
     mark, dash, rest = title.partition(" - ")
     return f"{mark} {name}{dash}{rest}"
+
+
+def club_name(text):
+    """2.3: checks the name of the club on the About page.
+
+    Args:
+        text: The name from server.conf, or nothing.
+
+    Raises:
+        ValueError: If it has other characters than the installer accepts.
+    """
+    if text and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,'()-]{0,59}", text):
+        raise ValueError("[website] club may have 1 to 60 letters, digits, spaces and . , ' ( ) -")
+    return text
 
 
 def brand(title, name):
@@ -249,6 +264,7 @@ def _load(path):
             get("website", "title", "RINO - Repeater Input Network Observatory"),
             get("website", "name", ""),
         ),
+        club=club_name(get("website", "club", "")),
         about="\n".join(p.strip() for p in get("website", "about", "").splitlines() if p.strip())[
             :5000
         ],

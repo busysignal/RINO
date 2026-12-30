@@ -502,7 +502,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 2.2.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 2.3.0" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private

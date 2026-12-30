@@ -187,6 +187,15 @@ def main():
                 out.write(f"{hashlib.sha256(fh.read()).hexdigest()}  {os.path.basename(name)}\n")
     print("\n".join([*names, sums]), "\ncommit", git("rev-parse", "HEAD").strip())
 
+    # Asked for on 2026-12-29: remind of this at every build until it is done.
+    if "github.com/busysignal/" in read("server/rino_server/about.py"):
+        places = git("grep", "-lI", "busysignal/RINO").split()
+        print(
+            "\nREMINDER: the links still lead to github.com/busysignal/RINO. Change them to the "
+            f"Suffolk County Radio Club GitHub once the repository is there. {len(places)} files: "
+            + ", ".join(places)
+        )
+
 
 if __name__ == "__main__":
     main()

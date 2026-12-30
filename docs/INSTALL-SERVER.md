@@ -42,7 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--lab [ADDRESS ...]` | Test network without a domain name: [LAB.md](LAB.md) |
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
-| `--release v2.2.0` | This release, not the newest |
+| `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
+| `--release v2.3.0` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 

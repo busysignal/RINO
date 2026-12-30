@@ -1457,3 +1457,31 @@ pre.lines {
 .statuspage .dot {
   display: inline-block;
 }
+
+/* ---- 2.3: the footer of all pages, and the About page ---- */
+#copyright {
+  flex: none;
+  padding: 3px 14px 4px;
+  text-align: center;
+  font-size: 13px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.page #copyright {
+  margin-top: auto;
+  padding: 10px 16px;
+}
+.login #copyright {
+  margin-top: 18px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+}
+.login #copyright a {
+  margin: 0;
+}
+.prose p {
+  max-width: 72ch;
+  margin: 8px 0;
+  font-size: 17px;
+  line-height: 1.6;
+}

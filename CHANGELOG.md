@@ -2,6 +2,19 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.3.0 - 2026-12-29
+
+### New
+
+- **About page** at `/about`, which everybody can read: whose server this is, what RINO does, where the idea came from, and how other clubs can use it. It shows nothing about receivers, places or signals. The main page has a short version and a link to it.
+- **The club's name** in its first sentence is a setting: `sudo rino-update server --club "Example Radio Club"`, or `[website] club` in server.conf. A new installation asks for it. Without it, no club is named.
+- **Footer on all pages**, also on the status pages: copyright of the Suffolk County Radio Club, links to the club, to the About page and to the source code.
+
+### Changed
+
+- The licence stays MIT. It now names the Suffolk County Radio Club as the holder of the copyright.
+- Every build reminds that the links to GitHub still lead to `busysignal/RINO`, until they are changed to the club's own GitHub.
+
 ## 2.2.0 - 2026-12-29
 
 ### Read this before you update

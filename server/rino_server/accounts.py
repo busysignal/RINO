@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
+from . import about
 from . import db as store
 
 log = logging.getLogger("accounts")
@@ -39,6 +40,7 @@ RECENT_S = 15 * 60  # changes to users and sites need a login or check this fres
 # Everything that visitors may fetch: the main page with its login, and nothing that was received.
 OPEN = (
     "/",
+    "/about",
     "/login",
     "/login/mfa",
     "/login/info",
@@ -492,6 +494,7 @@ class Accounts:
             web.post("/forgot", self.forgot),
             web.get("/reset", page("login.html")),
             web.post("/reset", self.reset),
+            web.get("/about", self.about_page),
             web.get("/login/info", self.login_info),
             web.get("/account", page("account.html")),
             web.get("/api/account", self.account),
@@ -773,6 +776,16 @@ class Accounts:
 
     # ---- logging in -------------------------------------------------------
 
+    async def about_page(self, request):
+        """2.3: sends the About page, which everybody can read.
+
+        Args:
+            request: The HTTP request.
+        """
+        return web.Response(
+            text=about.page(self.cfg.brand, self.cfg.club), content_type="text/html"
+        )
+
     async def login_info(self, request):
         """Answers what the main page shows to everybody: title, text, and whether email works.
 
@@ -784,7 +797,7 @@ class Accounts:
                 "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "email": self.cfg.mail_enabled,
-                "about": self.cfg.about,
+                "about": self.cfg.about or about.summary(self.cfg.club),
             }
         )
 

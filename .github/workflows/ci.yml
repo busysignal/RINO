@@ -49,12 +49,13 @@ jobs:
           sudo openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=rino.example.test \
             -addext "subjectAltName=DNS:rino.example.test" -keyout /etc/ssl/rino/k.pem -out /etc/ssl/rino/c.pem
           sudo systemctl stop apache2 2>/dev/null || true
-      - run: sudo bash install-server.sh rino.example.test --name CI-TEST --cert /etc/ssl/rino/c.pem --key /etc/ssl/rino/k.pem --yes
+      - run: sudo bash install-server.sh rino.example.test --name CI-TEST --club "St. John's Radio Club (Test)" --cert /etc/ssl/rino/c.pem --key /etc/ssl/rino/k.pem --yes
       - run: curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/healthz
       - name: Before the login, nginx gives only the files of the main page
         run: |
           code() { curl -s -o /dev/null -w '%{http_code}' --cacert /etc/ssl/rino/c.pem "https://rino.example.test$1"; }
           test "$(code /static/login.js)" = 200
+          curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/about | grep -q "St. John&#x27;s Radio Club (Test) deployment"
           for path in /map /admin /static/app.js /static/none.js /static/ /nothing; do test "$(code $path)" = 302; done
       - run: sudo server/install.sh --yes
       - name: a version that does not start must give way to the one before

@@ -3,7 +3,7 @@
 #
 #   sudo rino-update                 update what is installed here to the newest release
 #   sudo rino-update --check         only say whether there is a newer release
-#   sudo rino-update --release v2.2.0     exactly this release
+#   sudo rino-update --release v2.3.0     exactly this release
 #   sudo rino-update --setup         connect this computer with GitHub (again)
 #   sudo rino-update --yes           do not ask
 #   sudo rino-update client --setup  give options to the installer of the client, or of the server: ask again,
@@ -45,7 +45,7 @@ main() {
             --yes) YES=1 ;;
             --release)
                 WANT="${2:-}"
-                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.2.0."
+                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.3.0."
                 shift
                 ;;
             --repository)
@@ -156,7 +156,7 @@ EOF
     # ---- 2. Which release?
     WHY=$(git -C $SRC fetch -q --tags origin 2>&1) || fail "$(reason). To connect again: sudo rino-update --setup"
     NEWEST=$(git -C $SRC tag -l 'v*' --sort=-v:refname | sed -n 's/^\(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | awk 'NR == 1')
-    [ -n "$NEWEST" ] || fail "the repository has no release yet, that is, no tag such as v2.2.0."
+    [ -n "$NEWEST" ] || fail "the repository has no release yet, that is, no tag such as v2.3.0."
     [ -z "$WANT" ] || git -C $SRC rev-parse -q --verify "refs/tags/$WANT" >/dev/null || fail "there is no release $WANT. The newest is $NEWEST."
 
     # Finds out what is installed.

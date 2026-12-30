@@ -23,11 +23,16 @@
 # apart. Set it BEFORE the first login: an app keeps the name it was given.
 name =
 
+# Name of your club, for the first sentence of the About page, which EVERYBODY
+# on the internet can read: "This is the Example Radio Club deployment of RINO".
+# Empty = no club is named.
+club =
+
 # Shown at the top of the page. The name above is put after the first word.
 title = RINO - Repeater Input Network Observatory
 
 # "About this page" on the main page, next to the login. EVERYBODY on the internet
-# can read this text. Empty = a general text about RINO. For your own text, start
+# can read this text. Empty = a short text about RINO, which names the club above. For your own text, start
 # each further paragraph on a new line with some spaces in front:
 #    about = This is the monitoring network of the Example Radio Club.
 #        For access, write to repeater@example.org.

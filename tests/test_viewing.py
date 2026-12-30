@@ -1,8 +1,10 @@
 """Tests of version 2.2: the map link, files before the login, automatic logout, the list and its filter."""
 
-import asyncio, csv, io, json, time
+import asyncio, csv, dataclasses, glob, io, json, os, time
 
-from rino_server import accounts, db as store, maplink
+import pytest
+
+from rino_server import about, accounts, config, db as store, maplink
 from test_accounts import F0, scenario
 
 DAY = 86400
@@ -267,3 +269,36 @@ def test_filter_by_days_and_times(tmp_path):
             assert await got(wrong) == 400, wrong
 
     scenario(tmp_path, t)
+
+
+def test_about_page_and_footer(tmp_path):
+    async def t(srv, person):
+        anon = person()
+        status, text = await anon("/about")
+        assert status == 200 and about.footer() in text and "<script" not in text
+        for link in (
+            about.REPOSITORY,
+            "https://www.qrz.com/db/NY2H",
+            "https://limarc.org",
+            "https://scrc.io",
+        ):
+            assert f'href="{link}"' in text, link
+        assert "Suffolk County Radio Club deployment" not in text  # nobody else's server says so
+        for private in ("A-1", "Secret Hill", "40.8123", "441.6"):
+            assert private not in text
+        info = (await anon("/login/info"))[1]
+        assert info["about"] == about.summary("")
+        srv.cfg = dataclasses.replace(srv.cfg, club="St. John's Radio Club")
+        assert "This is the St. John&#x27;s Radio Club deployment" in (await anon("/about"))[1]
+        assert (
+            "This is the St. John's Radio Club deployment"
+            in (await anon("/login/info"))[1]["about"]
+        )
+
+    scenario(tmp_path, t)
+    for name in glob.glob(os.path.join(accounts.STATIC, "*.html")):
+        with open(name) as fh:
+            assert about.footer() in fh.read(), name
+    for wrong in ("<b>", "a\nb", "x" * 61, " a", "A & B"):
+        with pytest.raises(ValueError):
+            config.club_name(wrong)

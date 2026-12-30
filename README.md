@@ -1,4 +1,4 @@
-# RINO 2.2.0 - Repeater Input Network Observatory
+# RINO 2.3.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -35,6 +35,7 @@ These are the values the software is set up with.
 | SDRs per receiver | 2 enabled, up to 3 | `[sdr1]` to `[sdr3]` |
 | Circle around every receiver | 10 miles, the same for all | Admin page, or `server.conf [map]` |
 | Main page | "About this page" and the login. Your own text is possible | `server.conf [website] about` |
+| About page | `/about`, for everybody: whose server this is, what RINO does, where the idea came from | `server.conf [website] club` |
 | Login needed for the map and all data | Always | Cannot be turned off |
 | Authenticator app codes (MFA) | Required for Super Admins and Super Users, optional for read only. In lab mode not required | Admin page, or `server.conf [access]` |
 | Shared password without a user name | None, until a Super Admin makes one. Read only, ends after 30 days | Admin page |
@@ -514,7 +515,9 @@ There are three roles, a shared password, and a link that shows only the map:
 
 ![A confirmed change, shown beside the map](demo/demo-8-change-confirmed.png)
 
-**The main page** shows "About this page" and the login box. It is all that people without a login can see: no map, no sites, no frequencies, no signals, no recordings. After the login you go to the map, at `/map`. This cannot be turned off. Whoever asks for any other page or file without a login is sent back to the main page, and gets the same answer for pages that exist and for those that do not.
+**The main page** shows "About this page" and the login box. Together with the About page, it is all that people without a login can see: no map, no sites, no frequencies, no signals, no recordings. After the login you go to the map, at `/map`. This cannot be turned off. Whoever asks for any other page or file without a login is sent back to the main page, and gets the same answer for pages that exist and for those that do not.
+
+**The About page**, at `/about`, is the second page that needs no login. Its first sentence names your club, once you have run `sudo rino-update server --club "Example Radio Club"`. The rest is about RINO itself, and the same on every server. The footer of all pages leads to it.
 
 Write your own text for "About this page" in `server.conf`, under `[website] about`, and restart the server. Everybody on the internet can read it, so do not put anything private in it.
 
@@ -621,6 +624,7 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | Clients that ask to join, without the website | `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver refuse SITE CODE` |
 | State and release of the server | `https://YOUR-SERVER/status`, with a login; in a lab without |
 | State of a client, on its local network | `https://IP-OF-THE-CLIENT:8443` |
+| Club named on the About page | `sudo rino-update server --club "Example Radio Club"`, or `club` under `[website]` in `server.conf` |
 | Name of the deployment | `sudo rino-update server --name W2DQ`, or `name` under `[website]` in `server.conf` |
 | Certificate status and renewal | `sudo certbot certificates`, `sudo certbot renew --dry-run` |
 | Change the server's name | Point the new name at the server, run `sudo rino-update server NEW-FQDN`, then at every client `sudo rino-update client --server NEW-FQDN` |
@@ -680,7 +684,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Receivers fetch their settings over the connection they open themselves. No port is open at a site. Only the radio settings can be changed, never the software, the server address or the token. **Whoever takes over a Super Admin's account can still make sites deaf,** so keep these accounts few. The change would be in the log, beside the map, and at the site.
 - Each site has its own token, and can only report as itself. A site cannot move itself on the map: a Super Admin approves positions.
 - A finished report and its recording never change. The SHA-256 of each recording is stored.
-- Without a login nothing can be seen but the main page and its description. The pages, scripts and page names behind it are not served either. The only exception is the link to the map, if a Super Admin made one: it has its own small page, gets rounded positions, and hears of a change only that there was one. Its key is a random number of 192 bits after the `#`, which browsers never send by themselves, so it is in no log of a web server. Only its hash is stored.
+- Without a login nothing can be seen but the main page and the About page. The pages, scripts and page names behind it are not served either. The only exception is the link to the map, if a Super Admin made one: it has its own small page, gets rounded positions, and hears of a change only that there was one. Its key is a random number of 192 bits after the `#`, which browsers never send by themselves, so it is in no log of a web server. Only its hash is stored.
 - After 60 minutes without activity a session ends on the server, not only in the browser. Everyone who is logged in sees the exact receiver positions.
 - The operator of the server can change everything. The records show what the system received; they are not sealed against its own administrators.
 
@@ -735,4 +739,4 @@ tests/     run with: pytest tests (see CONTRIBUTING.md)
 tools/     bill of materials, building a release
 ```
 
-This code is under the MIT licence. It uses Python, NumPy, Requests, aiohttp, SQLite, GnuPG, curl, rtl-sdr, hackrf, SoapySDR, nginx, Certbot, Leaflet, qrcode-generator, the Chakra Petch font and OpenStreetMap, all open source.
+Copyright 2026-2027 [Suffolk County Radio Club](https://www.SuffolkCountyRadioClub.org) ([SCRC.IO](https://scrc.io)). This code is under the MIT licence: other clubs may use and change it, as long as the copyright notice stays with it. The project is inspired by the work of [Louis Giudice, NY2H](https://www.qrz.com/db/NY2H), and other members of [LIMARC](https://limarc.org). It uses Python, NumPy, Requests, aiohttp, SQLite, GnuPG, curl, rtl-sdr, hackrf, SoapySDR, nginx, Certbot, Leaflet, qrcode-generator, the Chakra Petch font and OpenStreetMap, all open source.

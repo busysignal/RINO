@@ -16,7 +16,7 @@ import time
 
 from aiohttp import web
 
-from . import __version__, build
+from . import __version__, about, build
 from . import db as store
 from .config import private_address
 
@@ -259,4 +259,6 @@ def page(f):
 <th>Site</th><th>State</th><th>Last contact</th><th>SDRs working</th><th>Release</th></tr></thead>
 <tbody>{clients}</tbody></table></div></section>
 <p class="small">{time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(now))}. Loads itself
-again every 10 seconds. <a href="/status.json">The same as JSON</a></p></div></body></html>"""
+again every 10 seconds. <a href="/status.json">The same as JSON</a></p></div>{
+        about.footer()
+    }</body></html>"""
