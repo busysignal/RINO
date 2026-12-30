@@ -1,4 +1,4 @@
-# RINO 2.3.0 - Repeater Input Network Observatory
+# RINO 2.3.1 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 

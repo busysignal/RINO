@@ -9,6 +9,7 @@
 5. No secrets, real tokens or real receiver positions in code, tests, pictures or issues.
 6. A change to the messages between receiver and server goes into [docs/API.md](docs/API.md). New fields are optional, so that older receivers keep working.
 7. Changes to the database only add tables and columns: see [VERSIONING.md](VERSIONING.md).
+8. Every change gets a new version and an entry in [CHANGELOG.md](CHANGELOG.md), also when it concerns only documents or checks.
 
 ## Run the checks
 

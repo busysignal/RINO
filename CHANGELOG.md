@@ -2,6 +2,16 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.3.1 - 2026-12-29
+
+Server and client work as in 2.3.0. This release records changes to how RINO is checked and released.
+
+### Changed
+
+- **The installation is tested in an Ubuntu system of its own.** GitHub's machine sometimes has another program on port 443. The installer then rightly refused, and the check failed although nothing was wrong with RINO.
+- **Publishing a release no longer repeats the checks.** The same commit was checked on its branch already.
+- **Every change gets a version of its own**, also when it concerns only documents or checks: see VERSIONING.md.
+
 ## 2.3.0 - 2026-12-29
 
 ### New

@@ -6,7 +6,9 @@ RINO uses numbers of three parts, **X.Y.Z**. The server and the receivers of one
 |---|---|
 | X | Older receivers or databases can no longer be used without a conversion |
 | Y | Functions are added or behavior changes. The notes in CHANGELOG.md say what to do |
-| Z | Only corrections |
+| Z | Corrections, and changes to documents, installers or checks |
+
+**Every change gets a new version**, however small, with an entry in CHANGELOG.md and a change report. Version numbers cost nothing. What is released is never changed, and nothing stays on `main` without a version of its own.
 
 ## Files of a release
 
@@ -40,6 +42,7 @@ Receivers before 1.8 do not report their clock, lost samples or queue. Their rep
 
 - Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
 - The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 2.3.1 changes nothing in the programs.
 - 2.3.0 changes no data. The new setting `[website] club` is reported as unknown and ignored by earlier versions.
 - 2.2.0 adds one table (`map_links`) and two columns, which earlier versions ignore. Going back with `--rollback` works: cleared transmissions are then listed again, the link to the map and the automatic logout do not work, and the new settings are reported as unknown and ignored. Clients 2.0 to 2.1.3 work with a server 2.2.0 and the other way round; in a client, only the heading of its status page changed.
 - 2.1.3 changes only the installers. The programs work as in 2.1.2.
