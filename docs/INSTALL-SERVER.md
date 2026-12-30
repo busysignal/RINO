@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v2.7.0` | This release, not the newest |
+| `--release v2.7.1` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -53,9 +53,11 @@ sudo rino-ctl user add YOURNAME --admin        # your login, as Super Admin
 
 Log in at the server's address. Then install each client: [INSTALL-CLIENT.md](INSTALL-CLIENT.md). It asks to join, and you accept it on the **Admin** page, under **Clients that ask to join**, after comparing the code.
 
-**Tokens on the website.** A Super Admin can also make a token by hand on the Admin page: **Make a token for a new client**, or **New token** in the row of a known one. For a known client, the present token can go on working for 24 hours or 7 days, so that nothing is lost while you change it. A token is shown only once. On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver add SITE`, `receiver new-token SITE`.
+**No token has to be sent to an operator.** Each client makes its own, and the server gets only a hash of it. Tell the operator the server's address and a site ID, nothing more. On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`.
 
-To allow only tokens made by hand, set `join = no` under `[receivers]` in `/etc/rino/server.conf`. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
+**Only for special cases,** such as many computers that are set up by a script, a Super Admin can make a token by hand on the Admin page: **Make a token for a new client**, or **New token** in the row of a known one. For a known client, the present token can go on working for 24 hours or 7 days, so that nothing is lost while you change it. A token is shown only once. Never send it by email or chat. On the command line: `receiver add SITE`, `receiver new-token SITE`.
+
+To refuse all requests to join, set `join = no` under `[receivers]` in `/etc/rino/server.conf`. Then every client needs a token made by hand, so better leave it on: a request changes nothing until you accept it. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
 
 ## 4. The status page
 

@@ -2,12 +2,21 @@
 
 A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC or a Raspberry Pi with Ubuntu 22.04, 24.04 or 26.04. Repeat this at each site. **The server comes first, and is installed separately: [INSTALL-SERVER.md](INSTALL-SERVER.md).**
 
+**In short:** the operator runs one line and answers the questions. The client makes its own token and registers at the server, where it **waits for approval.** A Super Admin compares a short code and clicks **Accept**. **Nobody sends a token to anybody.**
+
+| | Operator, at the site | Super Admin, on the website |
+|---|---|---|
+| 1 | Gets the server's address, and agrees on a site ID | Tells the operator both. Neither is a secret |
+| 2 | Runs the line in section 2, and answers the questions | |
+| 3 | Reads out the code that the installer shows, such as `K7J5-XRBC` | Sees the client on the **Admin** page, under **Clients that ask to join** |
+| 4 | Is done. The client connects by itself | Compares the code, looks at the position on the map, and clicks **Accept** |
+
 ## 1. Before you begin
 
 - The **server** is installed and runs 2.1.0 or later. You know its address: a domain name on the internet, or an IP address in a lab.
 - The **SDRs** are plugged in, each with its antenna. The installer finds RTL-SDR, Nooelec and HackRF by itself.
 - You know the **position** of the antenna.
-- A **Super Admin** is at hand to accept the client on the website. That takes one click.
+- A **Super Admin** can be reached, to compare the code and accept the client. That takes one click. It need not be at once: a request waits for 7 days.
 - Nothing needs to be opened toward the client from the internet. It connects to the server on 443/TCP.
 
 ## 2. Install
@@ -32,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--setup` | Ask everything again |
 | `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.7.0` | This release, not the newest |
+| `--release v2.7.1` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -45,14 +54,16 @@ It asks before it changes anything, checks each answer, and shows everything onc
 | **Site ID and name** | Short and unique, such as `NORTH-01`, and a name for the map |
 | **Position** | Of the antenna: `40.94900` or `40 56.940 N` |
 | **Which SDRs?** | It lists what it found, with serial numbers and USB ports. For each: use it or not, frequency, tone. It proposes 441.625 and 144.610 MHz with 162.2 Hz. Answer `?` to find out which dongle is which: unplug one, and it tells you |
-| **Token** | Press Enter: the client makes its token itself. Or paste one that was made on the Admin page |
+| **Token** | Just press Enter: the client makes its token itself. You need none from anybody |
 | **In a lab: the fingerprint** | Compare it with the one that the server's installer showed |
 
 It then writes `/etc/rino/receiver.conf` with the serial numbers, the token and the server, starts the client, and **asks the server to let it join.** It shows a code such as `K7J5-XRBC`:
 
 ![Clients that ask to join](../demo/demo-11-join.png)
 
-A Super Admin opens the **Admin** page, compares the code, and clicks **Accept**. The installer sees that and finishes. You can also press Ctrl+C: the client connects by itself as soon as it is accepted. A request waits for 7 days. To ask again: `sudo rino-receiver --join`
+A Super Admin opens the **Admin** page, compares the code, and clicks **Accept**. The installer sees that and finishes. You can also press Ctrl+C: the client connects by itself as soon as it is accepted. A request waits for 7 days.
+
+**Ask again.** If the server could not be reached: `sudo rino-receiver --join`. If the request was refused, or nobody answered it for 7 days, the same token is not listed a second time. Then make a new one: `sudo rino-update client --setup`, press Enter at each question, and answer `n` to "Keep the present token?".
 
 **Accept only what you are installing yourself.** Anybody who reaches the server can send a request, but its code is then another one. The token itself is never sent or shown; the server gets only its hash.
 
@@ -79,7 +90,7 @@ For scripts. All connected SDRs are used: serial numbers that begin with 70CM an
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094
 ```
 
-Then accept the client on the Admin page. With `--token TOKEN` it uses a token from the Admin page, and nobody has to accept it. `--sim` sets up pretend radios.
+Then accept the client on the Admin page. `--sim` sets up pretend radios. Only for many computers that are set up by a script, without anybody to accept them: `--token TOKEN` uses a token that was made on the Admin page. It can then be read in the command line and its history.
 
 ## 4. The status page
 

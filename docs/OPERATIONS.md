@@ -74,13 +74,18 @@ On a new server: install RINO, put the passphrase in `/etc/rino/backup.passphras
 
 ## 5. Tokens of the receivers
 
-| Situation | Command on the server |
-|---|---|
-| Change a token without a gap | `sudo rino-ctl receiver new-token SITE --overlap 72`. The old one works for another 72 hours |
-| A computer was stolen or a token became known | `sudo rino-ctl receiver revoke SITE`, later `new-token SITE` |
-| A guest site for a month | `sudo rino-ctl receiver new-token SITE --expires 30` |
+A token is the password of one client. The client makes it itself; the server keeps only a hash. **No token has to be sent to anybody,** also not when it is changed.
 
-Then put the new token in `/etc/rino/receiver.conf` and run `sudo systemctl restart rino-receiver`. A receiver with a wrong token keeps its recordings and sends them when the token is right. Change tokens once a year, and when an operator leaves.
+| Situation | What to do |
+|---|---|
+| Give a client a new token | **At the site:** `sudo rino-update client --setup`, press Enter at each question, and answer `n` to "Keep the present token?". Then accept it on the Admin page after comparing the code. Until then its recordings wait at the site |
+| A computer was stolen, or a token became known | **On the Admin page:** **Revoke token**, or `sudo rino-ctl receiver revoke SITE`. It cannot report from that moment. If the computer is still yours, give it a new token as above |
+| An operator leaves | The same: revoke, and a new token if the site goes on |
+| A guest site for a month | Accept it as always, and revoke its token at the end |
+
+Change tokens once a year. A receiver that is not accepted keeps its recordings, and sends them when it is.
+
+**Without a gap, or with an end date,** a token can still be made on the server, but then somebody has to carry it to the site: `sudo rino-ctl receiver new-token SITE --overlap 72` (the old one works for another 72 hours) or `--expires 30` (days). Enter it at the site as `token` in `/etc/rino/receiver.conf`, and run `sudo systemctl restart rino-receiver`. Do not send it by email or chat.
 
 **Client certificates instead of tokens** were considered. They would tie a site to a key on its computer, but somebody has to run a certificate authority and renew each certificate, and a stolen computer still holds its key. For 6 to 10 sites, tokens over TLS that can be revoked in seconds are the simpler choice. Look at this again if strangers run sites.
 

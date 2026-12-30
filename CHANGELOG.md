@@ -2,6 +2,14 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.7.1 - 2026-12-30
+
+Only documents and the explanations in `receiver.conf` changed. The programs work as in 2.7.0.
+
+- **No token has to be sent to an operator.** Clients have made their own since 2.1, and wait for approval on the Admin page, but several guides still described the old way. The guides now show who does what, step by step. Setting up by hand, changing a token, a revoked token and moving to another server also work without sending one.
+- What to do when a request to join was refused, or nobody answered it for 7 days.
+- The Raspberry Pi Zero is no longer listed. The smallest board is a Raspberry Pi 3B.
+
 ## 2.7.0 - 2026-12-30
 
 ### Read this before you update

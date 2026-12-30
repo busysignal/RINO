@@ -1,4 +1,4 @@
-# RINO 2.7.0 - Repeater Input Network Observatory
+# RINO 2.7.1 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -55,7 +55,7 @@ These are the values the software is set up with.
 
 Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server settings are in `/etc/rino/server.conf`. **Every setting is in the file, with its explanation.** Those that you do not use are commented out. Updates add new ones and never change yours: [docs/OPERATIONS.md](docs/OPERATIONS.md), section 7.
 
-**You must set for each site:** `id`, `name`, `latitude`, `longitude`, `url`, `token`, and the `device` serial number of each SDR.
+**Each site needs:** `id`, `name`, `latitude`, `longitude`, `url`, and the `device` serial number of each SDR. The client's installer asks for them and enters them. It also makes the `token` itself: nobody has to send one.
 
 ### Supported SDRs
 
@@ -153,7 +153,6 @@ Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; on
 
 | Board | 1 RTL-SDR | 2 RTL-SDR | 3 RTL-SDR | HackRF |
 |---|---|---|---|---|
-| Raspberry Pi Zero 2 W (512 MB) | Probably | Not advised | No | No |
 | Raspberry Pi 3B or 3B+ (1 GB) | Yes | **Yes, expected** | Marginal: test it | Not advised |
 | Raspberry Pi 4 or 400 (2 GB) | Yes | Yes | Yes | Yes, one |
 | Raspberry Pi 5 (2 GB) | Yes | Yes | Yes | Yes, with 2 RTL-SDR |
@@ -298,7 +297,7 @@ sudo rino-ctl user add alice --admin --email alice@example.org
 
 Log in at `https://rino.example.org`, scan the QR code, enter the code, and save the recovery codes. Then click **Admin**, and add everybody else there. See section 6, "Users and access".
 
-Then install the clients (section 4). Each asks to join. On the **Admin** page, under **Clients that ask to join**, compare the code with the one that the client's installer shows, look at the position on the map, and click **Accept**. A Super Admin can also make tokens by hand there. Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
+Then install the clients (section 4). Each asks to join. On the **Admin** page, under **Clients that ask to join**, compare the code with the one that the client's installer shows, look at the position on the map, and click **Accept**. **You never have to send a token to an operator.** Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
 
 **Set up backups now:** see [docs/OPERATIONS.md](docs/OPERATIONS.md), section 3.
 
@@ -346,6 +345,8 @@ Unplug and reconnect them all, label them, and list them with `sudo rino-receive
 sudo nano /etc/rino/receiver.conf
 ```
 
+**First make a token, on this computer:** `openssl rand -hex 32`. It is this client's password at the server. Nobody else needs it, so do not send it to anybody.
+
 Set at least these. The rest of the file can stay as it is. **After `device =`, enter the serial numbers of your own SDRs,** as `sudo rino-receiver --list-sdrs` shows them:
 
 ```
@@ -357,7 +358,7 @@ longitude = 72 40.827 W
 
 [server]
 url = https://rino.example.org
-token = THE-TOKEN-FROM-THE-SERVER
+token = THE-TOKEN-THAT-YOU-JUST-MADE
 
 [sdr1]
 driver = rtlsdr
@@ -408,6 +409,8 @@ It should show the position with a link to confirm it on a map, `radio OK` for e
 sudo systemctl start rino-receiver
 journalctl -fu rino-receiver
 ```
+
+**Settings entered by hand?** Then ask the server to let the client join: `sudo rino-receiver --join`. It shows a code, and waits until a Super Admin has accepted the client. The installer does this by itself.
 
 It also starts by itself whenever the PC starts. On the website, the site moves up among the online ones in the receiver list within 15 seconds, its dot there is filled, and it appears on the map with its circle.
 
@@ -622,7 +625,8 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | Settings made on the Admin page | `sudo rino-ctl settings list`, `settings reset` |
 | Test email | `sudo rino-ctl email-test ADDRESS` |
 | Sites | `sudo rino-ctl receiver list`, `receiver approve ID`, `receiver quarantine ID --reason TEXT`, `receiver remove ID` |
-| Tokens of sites | `sudo rino-ctl receiver new-token ID --overlap HOURS`, `receiver revoke ID` |
+| Clients that ask to join | `sudo rino-ctl receiver waiting`, `receiver accept ID CODE` |
+| Lock a site out | `sudo rino-ctl receiver revoke ID`. A new token: docs/OPERATIONS.md, section 5 |
 | The log: who did what, from where | `sudo rino-ctl audit`, `audit --verify`, `audit --json` |
 | Uptime, events and settings of receivers | `sudo rino-ctl device list`, `device events ID`, `device settings ID` |
 | Shared password | `sudo rino-ctl shared-password new`, `status`, `end` |
@@ -677,7 +681,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | Files named `.rejected` at a site | The server refused them. See docs/OPERATIONS.md, section 2. |
 | The service does not start after a change of the settings | `sudo rino-ctl check-config` or `sudo rino-receiver --check-config` names the line. |
 | A recording folder on another disk is refused | Set `directory`, then run `sudo rino-update client`: it gives the service access. |
-| "does not accept this site id and token" | `id` and `token` must match what the server printed. Make a new one with `receiver new-token ID`. |
+| "does not accept this site id and token" | The client is not accepted yet, or its token was revoked. At the site: `sudo rino-receiver --join`, and a Super Admin accepts it. If the request does not appear on the Admin page, it was refused or waited for more than 7 days: see docs/INSTALL-CLIENT.md, section 3, "Ask again". |
 | "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
 | "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Often the serial number was changed after the installation, or the new one was too long for the dongle: section 4.2. Run `sudo rino-update client --setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
 | "in use by another program" | Stop the service before `--check` or `--calibrate`: `sudo systemctl stop rino-receiver`. |

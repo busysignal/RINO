@@ -42,6 +42,7 @@ Receivers before 1.8 do not report their clock, lost samples or queue. Their rep
 
 - Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
 - The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 2.7.1 changes only documents and explanations.
 - 2.7.0 changes no data. The settings files get all options, new ones commented out. Clients up to 2.5 refuse sections that they do not know: `--rollback` then brings back the settings file from before the update, from `/etc/rino/old`, so changes made to it since must be entered again. Any mix of server and client 2.6 and 2.7 works. A changed `heartbeat_seconds`, and more than 3 SDRs, need 2.7 on both sides.
 - 2.6.1 changes only the client. Going back with `--rollback` works.
 - 2.6.0 adds tables and columns, which earlier versions ignore. `--rollback` works, but **going back and then forward again loses information:**

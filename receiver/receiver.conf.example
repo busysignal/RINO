@@ -76,8 +76,10 @@ status_allow = local
 # Must be https:// so that everything is encrypted with TLS.
 url = https://rino.example.org
 
-# Secret token for this site. On the server, run:
-#    sudo rino-ctl receiver add SITE-01
+# This client's password at the server. The installer makes it, and asks the
+# server to let this client join. A Super Admin accepts it on the website.
+# Nobody has to send a token, and nobody else needs to know this one. By hand:
+# make one with  openssl rand -hex 32  and then run  sudo rino-receiver --join
 token = PASTE-TOKEN-HERE
 
 # Only if the server uses a private (self-signed) certificate:

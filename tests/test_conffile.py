@@ -176,7 +176,8 @@ def test_files_of_all_earlier_versions(side, module, tmp_path):
                 assert have[key] == (False, value), (tag, key)
         assert new.count("# Bob: do not touch") == old.count("# Bob: do not touch"), tag
         # RINO's own explanations of earlier versions do not pile up.
-        assert len(new.splitlines()) < len(text_of(side).splitlines()) + 3 * len(news) + 25, tag
+        own = [line for line in new.splitlines() if not line.startswith(conffile.NOTE)]
+        assert len(own) < len(text_of(side).splitlines()) + 25, tag
         # What is new was not there before, and is turned off.
         for n in news:
             key = n["section"], n["name"]

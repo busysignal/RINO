@@ -26,7 +26,7 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
    curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
    ```
 
-2. It finds the SDRs, asks for the server, site ID, position and frequencies, makes the token, and asks to join.
+2. It finds the SDRs, asks for the server, site ID, position and frequencies. It makes its own token, asks to join, and shows a code. The client now waits for approval.
 3. On the Admin page, compare the code and click **Accept**. From now on its settings can be changed from the dashboard.
 
 [INSTALL-CLIENT.md](INSTALL-CLIENT.md) explains each question. README.md, section 4, has the details, also for the serial numbers of the SDRs.
@@ -35,7 +35,7 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 
 RINO does not install software on devices from the dashboard, and cannot restart the computer there. That is on purpose: somebody who takes over the server must not be able to run programs at every site. Use SSH for it.
 
-**Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The new server must know its site ID and token.
+**Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. Then run `sudo rino-receiver --join`, and accept the client on the new server's Admin page.
 
 **Length of recordings since 2.5:** 5 minutes instead of 3. The update changes `max_seconds = 180` in `receiver.conf` to 300; any other value stays. **If the settings of a client were ever changed from the dashboard, those count, still with 180 seconds.** Then open the client on the Devices page, set **Longest recording in seconds** to 300, and send it.
 
