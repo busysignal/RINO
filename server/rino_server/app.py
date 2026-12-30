@@ -530,6 +530,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             ):
                 raise Busy("send a heartbeat first")
             what, tx = store.save_reception(db, site, rec, self.cfg.group_window_s)
+            if what == "guid":
+                return what, tx, None
             row = db.execute("SELECT iq_state FROM receptions WHERE id=?", (rec["id"],)).fetchone()
             return (
                 what,
@@ -538,6 +540,10 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             )
 
         what, tx, iq = await self.write(work)
+        if what == "guid":
+            self.metrics["conflicts"] += 1
+            log.warning("%s: its GUID belongs to another recording", rec["id"])
+            raise web.HTTPConflict(text="this GUID belongs to another recording")
         if what == "conflict":
             self.metrics["conflicts"] += 1
             log.warning(
@@ -573,7 +579,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
             raise web.HTTPNotFound(text="unknown reception")
         path = self.storage.path(rx_id)
         if kind == "meta":
-            return await self.upload_meta(request, path)
+            return await self.upload_meta(request, path, row["guid"])
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise web.HTTPBadRequest(text="X-SHA256 is needed")
         # It must fit the final report.
@@ -682,18 +688,23 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink):
         await self.publish_tx(tx)
         return web.json_response({"ok": True, "iq": "stored"})
 
-    async def upload_meta(self, request, path):
+    async def upload_meta(self, request, path, guid):
         """Takes the SigMF description of a recording.
 
         Args:
             request: The HTTP request.
             path: Path of the recording without its ending.
+            guid: GUID in the report, or None.
         """
         body = await request.content.read(65537)
         try:
-            json.loads(body)
+            meta = json.loads(body)
         except ValueError:
             raise web.HTTPBadRequest(text="the description is not JSON") from None
+        # File, report and database must name the recording alike.
+        about = meta.get("global") if isinstance(meta, dict) else None
+        if guid and isinstance(about, dict) and about.get("rino:guid") not in (None, guid):
+            raise web.HTTPBadRequest(text="the GUID in the description is not that of the report")
 
         def save():
             """Writes it, unless there is one.

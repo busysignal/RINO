@@ -40,7 +40,7 @@ The order in the answer: `revision`, `settings`, `sha256`, `by`, `role`, `reason
 ```
 {"sdrs": {"sdr1": {"channels": [[441625000, 162.2]], "squelch_db": 8.0, "gain": null,
                    "ppm": 0.0, "report_without_tone": false}},
- "recording": {"pre_s": 0.5, "max_s": 180.0}}
+ "recording": {"pre_s": 0.5, "max_s": 300.0}}
 ```
 
 `sha256` is that of this JSON with sorted keys, without spaces, whole Hz as integers and the other numbers as floating point. `canonical()` and `digest()` are the same in `remote.py` and `devices.py`; a test compares them.
@@ -52,6 +52,7 @@ The order in the answer: `revision`, `settings`, `sha256`, `by`, `role`, `reason
 | Field | Meaning |
 |---|---|
 | `id`* | `SITE_sdrN_FREQUENCY_YYYYMMDDTHHMMSSmmmZ`, unique for each signal |
+| `guid` | Since 2.5: a UUID in small letters that the client makes for each recording. It is also in the SigMF file, as `rino:guid`. A GUID that another recording has is refused with 409 |
 | `state`*, `sdr`*, `frequency`* (Hz) | |
 | `start`* | When the signal began. See "Time" below |
 | `end` | Needed with `state: end`, unless `incomplete` |
@@ -67,7 +68,7 @@ Answer: `{"ok": true, "iq": "wanted"}`. `stored` and `deleted` mean that the fil
 
 ## PUT /api/v1/reception/ID/iq and /meta
 
-`iq` is the recording: 16-bit little-endian I and Q. It needs `Content-Length` and `X-SHA256`, and can be sent only after the final report. `meta` is its SigMF description, at most 64 kB.
+`iq` is the recording: 16-bit little-endian I and Q. It needs `Content-Length` and `X-SHA256`, and can be sent only after the final report. `meta` is its SigMF description, at most 64 kB. If it has a `rino:guid`, this must be the one of the report.
 
 ## Answers and what a receiver does
 

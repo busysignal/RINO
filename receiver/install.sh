@@ -283,6 +283,14 @@ This will $WHAT on this receiver:
     can then no longer be used for watching TV. To undo: delete /etc/modprobe.d/rino-rtlsdr.conf
 EOF
 [ -z "$OLD_VERSION" ] || echo "  - if the new version does not run, the old one returns"
+# 2.5: recordings are 5 minutes long by default, no longer 3. Only the old default is changed, and only
+# in the first update from an earlier version, so that somebody can still choose 180 later.
+LONGER=
+if [ -n "$OLD_VERSION" ] && [ "$(printf '%s\n' "$OLD_VERSION" 2.5.0 | sort -V | head -n 1)" != 2.5.0 ] \
+    && grep -Eq '^max_seconds *= *180 *$' $CONF 2>/dev/null; then
+    LONGER=1
+    echo "  - the longest recording in $CONF goes from 180 to 300 seconds, the new default"
+fi
 [ -z "$SERVER" ] || echo "  - this receiver reports to https://$SERVER"
 if [ -n "$LAB" ]; then
     echo "  - LAB MODE, for testing only: this receiver reports to https://$LAB, and trusts the certificate authority with"
@@ -369,7 +377,7 @@ if [ ! -e /etc/rino/receiver.conf ]; then
     install -m 640 -g rino receiver.conf.example /etc/rino/receiver.conf
 fi
 # Where to report to. The settings file as it was is kept beside it.
-if [ -n "$LAB$SERVER$DRAFT" ]; then cp -p $CONF $CONF.before; fi
+if [ -n "$LAB$SERVER$DRAFT$LONGER" ]; then cp -p $CONF $CONF.before; fi
 if [ -n "$LAB" ]; then
     install -m 644 "$NEW_CA" $CA_FILE
     TRUST=" $CA_FILE"
@@ -387,6 +395,7 @@ elif [ -n "$LAB$SERVER" ]; then
     sed -i -e "/^\[server\]/,/^\[/ { s#^url *=.*#url = https://$LAB$SERVER#; /^ca_file *=/d }" $CONF
     sed -i -e "/^\[server\]/,/^\[/ s#^url = .*#&\nca_file =$TRUST#" $CONF
 fi
+if [ -n "$LONGER" ]; then sed -i -E 's/^max_seconds *= *180 *$/max_seconds = 300/' $CONF; fi
 
 # Runs Python with the new program as the service's own user.
 # Globals: NEW

@@ -189,7 +189,7 @@ log_format = text
 # IQ files are stored as  iq/SITE-ID/DATE/  below this folder.
 directory = /var/lib/rino
 
-# Largest IQ file accepted, in MB. (3 minutes is about 17 MB.)
+# Largest IQ file accepted, in MB. (5 minutes is about 29 MB.)
 max_upload_mb = 100
 
 # Delete transmissions after this many days, and the oldest IQ files when they

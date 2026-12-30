@@ -599,9 +599,9 @@ def test_receiver_applies_keeps_and_goes_back(tmp_path):
     r = rremote.Remote(p)
     radios = Radios(bad=[F3])
     r.begin(radios)
-    assert r.report()["source"] == "receiver.conf" and r.report()["settings"] == rremote.canonical(
-        settings()
-    )
+    # The file names no limit, so it is the default of 5 minutes.
+    own = rremote.canonical({**settings(), "recording": {"pre_s": 0.5, "max_s": 300.0}})
+    assert r.report()["source"] == "receiver.conf" and r.report()["settings"] == own
     new = settings(
         (F2, 162.2), (F2 + 25000, 88.5), squelch=11, ppm=1.5, gain=20.7, report_without_tone=True
     )
@@ -666,11 +666,7 @@ def test_receiver_applies_keeps_and_goes_back(tmp_path):
     # Whoever is at the site can take receiver.conf back; or refuse everything.
     assert r.reset() and not rremote.Remote(p).reset()
     rep = rremote.Remote(p).report()
-    assert (
-        rep["source"] == "receiver.conf"
-        and rep["revision"] == 1
-        and rep["settings"] == rremote.canonical(settings())
-    )
+    assert rep["source"] == "receiver.conf" and rep["revision"] == 1 and rep["settings"] == own
     p = site_conf(tmp_path, "[remote]\nallow = no\n")
     r = rremote.Remote(p)
     r.begin(radios)

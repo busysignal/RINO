@@ -355,7 +355,13 @@ function settingsForm(d, site, done) {
       );
     });
     // The settings that all SDRs share, and the reason.
-    const longest = num(s.recording.max_s, "Longest recording in seconds", "1", 1, 36000);
+    const longest = num(
+      s.recording.max_s,
+      "Longest recording in seconds (normally 300)",
+      "1",
+      1,
+      36000,
+    );
     const pre = num(s.recording.pre_s, "Seconds before a signal", "0.1", 0, 5);
     const reason = el("input", {
       maxLength: 300,

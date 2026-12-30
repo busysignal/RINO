@@ -5,6 +5,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 from collections import deque
 from datetime import datetime, timezone
 
@@ -115,6 +116,8 @@ class Reception:
         stamp = datetime.fromtimestamp(start, timezone.utc).strftime("%Y%m%dT%H%M%S%f")[:-3]
         self.id = f"{mon.cfg.site_id}_{mon.sdr.name}_{mon.freq}_{stamp}Z"
         self.path = os.path.join(mon.cfg.rec_dir, "recordings", self.id)
+        # 2.5: names this recording for good, also when it is copied, exported or renamed.
+        self.guid = str(uuid.uuid4())
 
     def add(self, iq):
         """Takes in the IQ of one block: into the file, or into memory until the tone is known.
@@ -216,6 +219,7 @@ class Reception:
         last = end or self.last_heard
         return {
             "id": self.id,
+            "guid": self.guid,
             "state": state,
             "sdr": self.mon.sdr.name,
             "frequency": self.mon.freq,
@@ -359,6 +363,13 @@ def write_json(path, obj):
 
 def write_sidecars(cfg, path, rec, gaps=()):
     """Writes the SigMF description, and the .pending file that queues the upload."""
+    # A report that an earlier version left behind has no GUID. It gets none later: see VERSIONING.md.
+    own = {}
+    if rec.get("guid"):
+        own = {
+            "core:extensions": [{"name": "rino", "version": "1.0.0", "optional": True}],
+            "rino:guid": rec["guid"],
+        }
     meta = {
         "global": {
             "core:datatype": "ci16_le",
@@ -368,6 +379,7 @@ def write_sidecars(cfg, path, rec, gaps=()):
             "core:description": f"{cfg.site_id} {cfg.site_name}, {rec['sdr']}, "
             f"CTCSS {rec['ctcss_measured']} Hz",
             "core:geolocation": {"type": "Point", "coordinates": [cfg.lon, cfg.lat]},
+            **own,
         },
         "captures": [
             {

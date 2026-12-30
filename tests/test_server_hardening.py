@@ -20,6 +20,9 @@ def rid(site="A-1", n=0):
     return f"{site}_sdr1_{F0}_20260101T{n:09d}Z"
 
 
+G1, G2 = "0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+
 def report(i, **kw):
     now = time.time()
     r = dict(
@@ -475,7 +478,7 @@ def test_cr005_backup_and_restore(tmp_path):
     f, m = backup.create(cfg, str(live / "server.conf"), str(tmp_path / "b"), str(key))
     assert (
         os.path.basename(f).startswith("RINO_20")
-        and "_v2.4.1_backup_" in f
+        and "_v2.5.0_backup_" in f
         and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     )
     raw = open(f, "rb").read()
@@ -763,6 +766,7 @@ def test_cr009_malformed_input_changes_nothing(tmp_path):
         before, good = snap(), report(rid())
         for k, vals in {
             "id": (None, 5, "x", rid("B-1")),
+            "guid": (5, "x", "0F8FAD5B-D9CB-469F-A165-70867728950E", G1 + "0", G1[:-1], [G1]),
             "state": (None, "gone", []),
             "frequency": ("4", None, True, 0, 1e300, 1.5),
             "start": (None, "now", -1),
@@ -926,7 +930,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
             name, data = support.bundle(srv.cfg, str(tmp_path / "server.conf"))
         finally:
             monkey.undo()
-        assert name.startswith("RINO_20") and name.endswith("_v2.4.1_support_server.tar.gz")
+        assert name.startswith("RINO_20") and name.endswith("_v2.5.0_support_server.tar.gz")
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             text = "".join(tar.extractfile(m).read().decode() for m in tar)
         for private in (
@@ -944,5 +948,65 @@ def test_cr022_health_and_support_bundle(tmp_path):
             assert private not in text, private
         assert text.count("ordinary line kept") == 2 and "2001:db8" not in text
         assert '"iq_states"' in text and "[storage] max_gb = 20" in text
+
+    scenario(tmp_path, t)
+
+
+# ---- 2.5: the GUID of a recording
+
+
+def test_25_each_recording_keeps_its_own_guid(tmp_path):
+    """Three sites that hear one transmission make three recordings, each with a GUID of its own."""
+
+    async def t(srv, person):
+        sites = [Site(srv), Site(srv, "B-1", (40.9, -73.1)), Site(srv, "C-1", (40.85, -73.0))]
+        guids = [G1, G2, "9b2d1f0a-5a3c-4c55-8f2e-3f1f3c0d9a11"]
+        when = time.time()
+        for site, guid in zip(sites, guids):
+            await site.beat()
+            r = report(rid(site.name), guid=guid, start=when - 9, end=when - 5)
+            assert (await site.send({**r, "state": "start", "end": None}))[0] == 200
+            assert (await site.send(r))[0] == 200
+            assert (await site.send(r))[0] == 200  # sent again after a lost answer
+        rows = srv.db.execute(
+            "SELECT guid, tx_id FROM receptions WHERE guid IS NOT NULL ORDER BY site_id"
+        ).fetchall()
+        assert [r["guid"] for r in rows] == guids and len({r["tx_id"] for r in rows}) == 1
+
+    scenario(tmp_path, t)
+
+
+def test_25_a_guid_cannot_move_to_another_recording(tmp_path):
+    async def t(srv, person):
+        a = Site(srv)
+        await a.beat()
+        first, second = report(rid(n=1), guid=G1), report(rid(n=2), guid=G1)
+        assert (await a.send(first))[0] == 200
+        status, text = (await a.send(second))[:2]
+        assert status == 409 and "GUID" in str(text)
+        # Neither can a recording change its own.
+        assert (await a.send({**first, "guid": G2}))[0] == 409
+        rows = srv.db.execute("SELECT id, guid FROM receptions WHERE guid IS NOT NULL").fetchall()
+        assert [tuple(r) for r in rows] == [(first["id"], G1)]
+        assert one(srv, "SELECT COUNT(*) FROM conflicts WHERE kind='guid'")[0] == 2
+        # Clients before 2.5 send none, and any number of recordings can be without.
+        assert (await a.send(report(rid(n=3))))[0] == (await a.send(report(rid(n=4))))[0] == 200
+
+    scenario(tmp_path, t)
+
+
+def test_25_the_file_must_have_the_guid_of_the_report(tmp_path):
+    async def t(srv, person):
+        a = Site(srv)
+        await a.beat()
+        r = report(rid(), guid=G1)
+        assert (await a.send(r))[0] == 200
+
+        async def meta(guid):
+            body = json.dumps({"global": {"rino:guid": guid}} if guid else {}).encode()
+            return (await a("PUT", f"reception/{r['id']}/meta", body))[0]
+
+        assert await meta(G2) == 400
+        assert await meta(G1) == 200
 
     scenario(tmp_path, t)

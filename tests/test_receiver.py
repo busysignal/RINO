@@ -1,6 +1,6 @@
 """Tests with simulated radio signals. Run with: pytest tests"""
 
-import json, os, re, sys, time
+import json, os, re, sys, time, uuid
 import numpy as np
 import pytest
 
@@ -51,6 +51,9 @@ def test_detects_tone(tmp_path, snr):
     assert len(data) == 2 * end["iq_samples"] > 2 * 24000 * 3
     meta = json.load(open(tmp_path / "recordings" / (end["id"] + ".sigmf-meta")))
     assert meta["captures"][0]["core:frequency"] == F0
+    # 2.5: one GUID, the same in all reports and in the file.
+    assert {m["guid"] for _, m in out} == {meta["global"]["rino:guid"]}
+    assert str(uuid.UUID(end["guid"])) == end["guid"]
 
 
 @pytest.mark.parametrize("tone", [0, 156.7, 159.8, 165.5, 167.9, 100.0])

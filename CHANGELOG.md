@@ -2,6 +2,24 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.5.0 - 2026-12-29
+
+### Read this before you update
+
+- **Recordings are up to 5 minutes long, no longer 3.** The update of a client changes `max_seconds = 180` in `receiver.conf` to 300. Any other value stays. The former file is kept as `receiver.conf.before`.
+- **Clients whose settings were ever changed from the dashboard keep their 180 seconds.** Open them on the Devices page, set **Longest recording in seconds** to 300, and send it.
+- Update the server first, then the clients.
+
+### New
+
+- **Each recording has a GUID**, a unique identifier that the client makes when the signal begins. It is in the SigMF file, in the report and in the server's database, and never changes. It is the first step towards comparing recordings.
+- The server refuses a GUID that another recording has, and a description whose GUID is not that of the report.
+
+### Not changed
+
+- Recordings from before this version stay as they are, without a GUID.
+- When a signal lasts longer than the limit, the map goes on showing it, and its whole duration is reported.
+
 ## 2.4.1 - 2026-12-29
 
 Only the server's pages changed. Clients work as in 2.4.0.

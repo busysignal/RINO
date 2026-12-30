@@ -37,6 +37,8 @@ RINO does not install software on devices from the dashboard, and cannot restart
 
 **Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The new server must know its site ID and token.
 
+**Length of recordings since 2.5:** 5 minutes instead of 3. The update changes `max_seconds = 180` in `receiver.conf` to 300; any other value stays. **If the settings of a client were ever changed from the dashboard, those count, still with 180 seconds.** Then open the client on the Devices page, set **Longest recording in seconds** to 300, and send it.
+
 **Remove a device:** `sudo rino-ctl receiver remove NORTH-01`. Its recordings and the record of its settings stay. A new device that later gets the same ID does not receive the old settings.
 
 **Look at a device on site:** its status page, `https://IP-OF-THE-CLIENT:8443`, shows temperature, connection, SDRs and settings, without a login, on the local network only: [INSTALL-CLIENT.md](INSTALL-CLIENT.md), section 4.
@@ -73,7 +75,7 @@ This takes 15 to 40 seconds. The radios stop for a few seconds, and a recording 
 
 ### At the site
 
-`receiver.conf` is never rewritten. Settings from the dashboard are kept in `remote/` inside the recordings folder, and are used instead of the values in the file.
+The dashboard never rewrites `receiver.conf`. Settings from the dashboard are kept in `remote/` inside the recordings folder, and are used instead of the values in the file.
 
 | Command | |
 |---|---|

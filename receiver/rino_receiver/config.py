@@ -405,7 +405,7 @@ def _build(cp):
         ca_file=cp.get("server", "ca_file", fallback="").strip(),
         rec_dir=cp.get("recording", "directory", fallback="/var/lib/rino-receiver").strip(),
         pre_s=rec("pre_seconds", 0.5, 0, 5),
-        max_s=rec("max_seconds", 180, 1, 36000),
+        max_s=rec("max_seconds", 300, 1, 36000),
         local_keep_days=rec("local_keep_days", 7, 0, 3650),
         local_max_gb=rec("local_max_gb", 10, 0.05, 100000),
         sdrs=sdrs,

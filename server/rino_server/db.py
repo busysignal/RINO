@@ -184,6 +184,8 @@ COLUMNS = (
     ("sessions", "active", "REAL NOT NULL DEFAULT 0"),
     # cleared: no longer in the list. The observation itself stays.
     ("transmissions", "cleared", "INTEGER NOT NULL DEFAULT 0"),
+    # 2.5. guid: made by the client for each recording. NULL = recorded before 2.5.
+    ("receptions", "guid", "TEXT"),
 )
 
 
@@ -252,6 +254,8 @@ def _migrate(db):
         if column not in [c["name"] for c in db.execute(f"PRAGMA table_info({table})")]:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             added.add((table, column))
+    # 2.5: a GUID names one recording only. Recordings without one do not count here.
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS rx_guid ON receptions(guid)")
     # The log gets its chain, and the triggers that forbid changes.
     seal_log(db)
     for statement in LOG_TRIGGERS.split("END;"):
@@ -749,7 +753,8 @@ def save_reception(db, site_id, r, window):
 
     Returns (what happened, tx id). What happened is 'saved', 'same' for a repeated final
     report, 'late' for a live message about a finished reception, or 'conflict' for a report
-    that contradicts a finished one: that is kept in `conflicts`, and changes nothing.
+    that contradicts a finished one: that is kept in `conflicts`, and changes nothing. 'guid'
+    means that the GUID is wrong: another recording has it, or this one has a different one.
     """
     now = time.time()
     r = {
@@ -759,6 +764,7 @@ def save_reception(db, site_id, r, window):
         "clock_synced": None,
         "clock_error_ms": None,
         "clock_jump": False,
+        "guid": None,
         **r,
     }
     old = db.execute(
@@ -767,6 +773,14 @@ def save_reception(db, site_id, r, window):
         (r["id"],),
     ).fetchone()
     ended = r["state"] == "end"
+    # A GUID stays with its recording for good.
+    if r["guid"]:
+        other = db.execute(
+            "SELECT id FROM receptions WHERE guid=? AND id<>?", (r["guid"], r["id"])
+        ).fetchone()
+        if other or old and old["guid"] not in (None, r["guid"]):
+            add_conflict(db, r["id"], site_id, "guid", r)
+            return "guid", old["tx_id"] if old else None
     if old and (old["end"] is not None or old["incomplete"]):
         if not ended:
             return "late", old["tx_id"]
@@ -806,6 +820,7 @@ def save_reception(db, site_id, r, window):
                 "lost_ms",
             )
         },
+        "guid": r["guid"] or (old["guid"] if old else None),
         "ctcss_ok": int(bool(r["ctcss_ok"])),
         "incomplete": int(bool(r["incomplete"])),
         "clock_synced": None if r["clock_synced"] is None else int(r["clock_synced"]),

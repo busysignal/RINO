@@ -1,4 +1,4 @@
-# RINO 2.4.1 - Repeater Input Network Observatory
+# RINO 2.5.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -44,7 +44,7 @@ These are the values the software is set up with.
 | Log with network addresses | Kept for 400 days | `server.conf [logging]` |
 | Glow of a dot that receives or was clicked | On | `server.conf [map] bloom` |
 | Password resets by email | Off, until you enter a mail account | `server.conf [email]` |
-| IQ recording | 24 kHz, 0.5 s before the signal, at most 180 s | `[recording]`, `iq_rate` |
+| IQ recording | 24 kHz, 0.5 s before the signal, at most 300 s (5 minutes) | `[recording]`, `iq_rate` |
 | Local copies | 7 days or 10 GB | `[recording]` |
 | Estimated areas (phase 2) | On, from 3 sites that heard the signal | `server.conf [location]` |
 | Map | Standard street map | `server.conf [map] style` |
@@ -605,6 +605,10 @@ The map's own colors are those of the standard OpenStreetMap street map. `style 
 ## 7. IQ files
 
 Recordings are in [SigMF](https://sigmf.org), an open format: 16-bit complex samples at 24 kHz, plus a text file with frequency, time and position. The **IQ** link downloads both in one `.sigmf` file, which is a plain tar archive (`tar xf FILE.sigmf`). Inspectrum and GNU Radio can read the data.
+
+**GUID.** Since 2.5, the client gives each recording an identifier of its own, such as `0f8fad5b-d9cb-469f-a165-70867728950e`. It is in the text file (`rino:guid`), in the report and in the server's database, and never changes. If three sites hear one transmission, there are three recordings with three GUIDs. Recordings from before 2.5 have none. GUIDs are the basis for comparing recordings in later versions.
+
+**Length.** A recording ends after 5 minutes, about 29 MB, even if the signal goes on. The map still shows the signal, and its whole duration is reported. A Super Admin changes the limit for each client on the Devices page.
 
 They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file name holds the site ID, SDR, frequency and UTC time. If the internet is down, a receiver keeps recording and uploads when it returns.
 

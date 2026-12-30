@@ -1,8 +1,11 @@
 """Strict checks of what receivers and browsers send. Every problem becomes a clear 400."""
 
 import math
+import re
 
 from aiohttp import web
+
+GUID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def bad(what):
@@ -254,6 +257,24 @@ def remote(b):
     }
 
 
+def guid(value):
+    """Checks the GUID of a recording. Clients before 2.5 send none.
+
+    Args:
+        value: What the client sent.
+
+    Returns:
+        The GUID, or None.
+
+    Raises:
+        HTTPBadRequest: If it is not a GUID in small letters, such as uuid.uuid4() makes.
+    """
+    value = text(value, "guid", 64)
+    if value and not GUID_RE.fullmatch(value):
+        raise bad("guid must look like 0f8fad5b-d9cb-469f-a165-70867728950e")
+    return value or None
+
+
 def reception(b, site, id_re):
     """Checks a report of a signal.
 
@@ -277,6 +298,7 @@ def reception(b, site, id_re):
     final = b["state"] == "end"
     r = {
         "id": b["id"],
+        "guid": guid(b.get("guid")),
         "state": b["state"],
         "incomplete": incomplete,
         "sdr": text(b.get("sdr"), "sdr", 20, True),

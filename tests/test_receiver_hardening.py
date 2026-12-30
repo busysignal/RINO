@@ -247,6 +247,9 @@ def test_cr013_power_cut(tmp_path):
     store.add_receiver(db, "T-1", "t", (1, 1))
     db.execute("UPDATE receivers SET lat=1, lon=1")
     r = checks.reception(rec, "T-1", storage.ID_RE)
+    # 2.5: the GUID survives a power cut, too.
+    meta = json.load(open(folder / (name + ".sigmf-meta")))
+    assert r["guid"] and r["guid"] == meta["global"]["rino:guid"]
     what, tx = store.save_reception(db, "T-1", r, 1.5)
     assert what == "saved" and "Recording cut short: T-1." in store.transmissions(db)[0]["doubts"]
     assert store.save_reception(db, "T-1", r, 1.5) == ("same", tx)
@@ -427,8 +430,8 @@ def test_cr009_receiver_settings(tmp_path):
     p.write_text(src.replace("pre_seconds = 0.5", "pre_secs = 0.5"))
     assert "pre_secs" in config.load(p).warnings[0]
     for a, b in (
-        ("max_seconds = 180", "max_seconds = nan"),
-        ("max_seconds = 180", "max_seconds = 0"),
+        ("max_seconds = 300", "max_seconds = nan"),
+        ("max_seconds = 300", "max_seconds = 0"),
         ("local_max_gb = 10", "local_max_gb = -1"),
         ("pre_seconds = 0.5", "pre_seconds = 99"),
         ("clock = auto", "clock = maybe"),
@@ -444,9 +447,32 @@ def test_cr022_support_bundle_has_no_secrets(tmp_path):
     cfg = conf(tmp_path, "https://rino.example.org")
     u = uplink.Uplink(cfg, lambda: [])
     name, data = tools.support_bundle(cfg, u.health())
-    assert name.startswith("RINO_20") and name.endswith("_v2.4.1_support_receiver.tar.gz")
+    assert name.startswith("RINO_20") and name.endswith("_v2.5.0_support_receiver.tar.gz")
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         text = "".join(tar.extractfile(m).read().decode() for m in tar)
     for private in (cfg.token, "40.812", "Secret Hill", "example.org", "T-1"):
         assert private not in text
     assert "queue_pending" in text
+
+
+def test_25_the_update_changes_only_the_old_default(tmp_path):
+    """Runs the lines of the installer that make recordings longer, with several settings files."""
+    here = os.path.join(os.path.dirname(__file__), "..", "receiver", "install.sh")
+    with open(here) as fh:
+        text = fh.read()
+    look = text[text.index("LONGER=\n") : text.index('[ -z "$SERVER" ] || echo')]
+    change = next(x for x in text.splitlines() if x.startswith('if [ -n "$LONGER" ]; then sed'))
+    for old, before, after in (
+        ("2.4.1", "max_seconds = 180", "max_seconds = 300"),
+        ("1.8.1", "max_seconds=180  ", "max_seconds = 300"),
+        ("2.4.1", "max_seconds = 600", "max_seconds = 600"),
+        ("2.4.1", "max_seconds = 1800", "max_seconds = 1800"),
+        ("2.5.0", "max_seconds = 180", "max_seconds = 180"),
+        ("2.10.0", "max_seconds = 180", "max_seconds = 180"),
+        ("", "max_seconds = 180", "max_seconds = 180"),
+    ):
+        conf_file = tmp_path / "receiver.conf"
+        conf_file.write_text(f"[recording]\n{before}\nlocal_keep_days = 7\n")
+        script = f"set -euo pipefail\nOLD_VERSION='{old}'\nCONF={conf_file}\n{look}\n{change}\n"
+        subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+        assert conf_file.read_text() == f"[recording]\n{after}\nlocal_keep_days = 7\n", old

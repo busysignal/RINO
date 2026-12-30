@@ -100,7 +100,8 @@ pre_seconds = 0.5
 
 # Longest recording, in seconds. If a transmitter is stuck on, the map still
 # shows it, but recording stops here. IQ uses about 5.8 MB per minute.
-max_seconds = 180
+# 300 is 5 minutes. A limit set on the Devices page counts before this one.
+max_seconds = 300
 
 # Keep a local copy for this many days after the upload (0 = delete at once).
 local_keep_days = 7
