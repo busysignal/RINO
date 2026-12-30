@@ -74,7 +74,7 @@ When the log is shortened, an entry says up to which number and with which last 
 | AC-8: notice before use | The login page says that logins are recorded | Adapt the "About" text |
 | IA-2: strong login | Authenticator app for Super Admins and Super Users. **Not in lab mode** | Do not use lab mode for real operation |
 | CM-3, CM-5, CM-6: changes of settings | Revisions with reason, double check, going back | Agree who may order changes |
-| SC-8, SC-28: encryption | TLS 1.2 or later; encrypted backups | Turn on disk encryption at Linode if you need it: the database itself is not encrypted |
+| SC-8, SC-28: encryption | TLS 1.2 or later; encrypted backups | Turn on disk encryption at your hosting provider, or on the computer, if you need it: the database itself is not encrypted |
 
 ### The shared password and the link to the map are exceptions
 

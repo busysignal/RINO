@@ -114,7 +114,7 @@ jobs:
           P=$(sudo openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
           sudo bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73
           ! dpkg -s libopenblas0-pthread >/dev/null 2>&1 # only with a HackRF
-          test -z "$(sudo rino-ctl receiver waiting)" # 3.0: nobody gets in line without an invitation
+          sudo rino-ctl receiver waiting | grep 'LAB-01 .*NOT INVITED' # 3.1: waits in the other list
           sudo rino-receiver --join --invite "$(sudo rino-ctl receiver invite LAB-01 | sed -n 's/^The invitation.*once:  //p')" & sleep 8
           CODE=$(sudo rino-ctl receiver waiting | sed -n 's/^LAB-01 .*code \([A-Z2-7-]*\) .*/\1/p')
           sudo rino-ctl receiver accept LAB-01 "$CODE"
@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [v2.2.0, v2.5.0, v2.6.1, v2.7.0, v2.8.0]
+        from: [v2.2.0, v2.5.0, v2.6.1, v2.7.0, v2.8.0, v3.0.0]
     defaults:
       run:
         # All steps run inside that system, unless they name another shell.
@@ -178,6 +178,7 @@ jobs:
           bash /old/server/install.sh --lab 127.0.0.1 --yes
           P=$(openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
           TOKEN=$(rino-ctl receiver add LAB-01 | grep -oE '[A-Za-z0-9_-]{40,}' | head -n 1)
+          while [ "${TOKEN#-}" != "$TOKEN" ]; do TOKEN=$(rino-ctl receiver new-token LAB-01 | sed -n "s/^token = //p"); done # versions before 3.0 cannot take a dash
           bash /old/receiver/install.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40.5,-73.5 --token "$TOKEN"
           sed -i 's/^squelch_db = 8/squelch_db = 9.5/' /etc/rino/receiver.conf
           systemctl restart rino-receiver

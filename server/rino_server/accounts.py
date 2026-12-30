@@ -211,8 +211,8 @@ def _join(v):
     Args:
         v: The value.
     """
-    if v not in ("no", "invited", "open"):
-        raise ValueError("must be no, invited or open")
+    if v not in ("no", "invited", "queue", "open"):
+        raise ValueError("must be no, invited, queue or open")
     return v
 
 
@@ -1178,8 +1178,9 @@ class Accounts:
 
         row, now, out = access_password(db), time.time(), []
         out += [
-            f"{w['site_id']} asks to join, with the code {w['code']}. "
-            "A Super Admin can accept it on the Admin page."
+            f"{w['site_id']} asks to join, with the code {w['code']}"
+            + (". " if w["invited"] else ", without an invitation. ")
+            + "A Super Admin can accept it on the Admin page."
             for w in enroll.waiting(db)
         ]
         if self.cfg.lab_without_app and self.setting("mfa") != "everyone":
@@ -1188,7 +1189,9 @@ class Accounts:
                 "that has none."
             )
         if self.setting("join") == "open":  # 3.0
-            out.append("Everybody can ask to join: see Access. Only invited receivers is safer.")
+            out.append(
+                "Everybody can ask to join: see Access. A separate list for those without an invitation is safer."
+            )
         if row and row["expires"] - now < 5 * 86400:
             out.append(
                 f"The shared password ends in {(row['expires'] - now) / 86400:.0f} days. "
@@ -1677,6 +1680,7 @@ class Accounts:
                 "waiting": await self.read(enroll.waiting),
                 "invitations": await self.read(enroll.invitations),  # 3.0
                 "invite_days": enroll.INVITE_DAYS,
+                "queue_days": enroll.QUEUE_DAYS,  # 3.1
                 "isolated": await self.read(
                     lambda db: {
                         r["site_id"]: r["isolated"]

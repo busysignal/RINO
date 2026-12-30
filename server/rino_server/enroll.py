@@ -11,6 +11,10 @@ has another code. The answer is the same for every site ID, so it does not tell 
 3.0: only invited clients may ask. The line for the operator holds an invitation: it works once, for one site
 ID, for some days. It is no token: whoever finds it can at most ask to join, and a person still compares the
 code. [receivers] join = open lets everybody ask, as before 3.0.
+
+3.1: with join = queue, clients without an invitation wait in a list of their own. They can do nothing but
+wait. The list is short, and has a limit for each address, so that strangers cannot fill it. Nobody without an
+invitation can take the place of a known receiver, whatever the setting.
 """
 
 import base64
@@ -31,6 +35,8 @@ from .config import INSTALLER, channels, private_address
 from .installer import INSTALLER_SHA256
 
 WAIT_DAYS, MOST_WAITING = 7, 50
+# 3.1: the same for clients without an invitation, and how many of them for one address, with join = queue
+QUEUE_DAYS, QUEUE_WAITING, QUEUE_ADDRESS = 7, 10, 2
 INVITE_DAYS = 7  # 3.0: how long an invitation works, unless the Super Admin chooses otherwise
 ADDRESS_ASKS, ALL_ASKS = 20, 200  # requests in an hour, from one address and from all
 MAILS = 5  # emails about clients that ask to join, in an hour
@@ -132,8 +138,9 @@ def waiting(db):
         for r in db.execute(
             """SELECT e.*, r.site_id AS known FROM enrollments e
                 LEFT JOIN receivers r ON r.site_id=e.site_id
-                WHERE e.state='waiting' AND e.created>? ORDER BY e.id""",
-            (time.time() - WAIT_DAYS * 86400,),
+                WHERE e.state='waiting'
+                AND e.created>CASE WHEN e.invitation IS NULL THEN ? ELSE ? END ORDER BY e.id""",
+            (time.time() - QUEUE_DAYS * 86400, time.time() - WAIT_DAYS * 86400),
         )
     ]
 
@@ -153,15 +160,17 @@ def state(db, site, token):
     if store.token_known(db, token):
         return "revoked"
     row = db.execute(
-        "SELECT state, created FROM enrollments WHERE token=? AND site_id=?", (token, site)
+        "SELECT state, created, invitation FROM enrollments WHERE token=? AND site_id=?",
+        (token, site),
     ).fetchone()
     if row and row["state"] == "refused":
         return "refused"
-    fresh = row and row["created"] > time.time() - WAIT_DAYS * 86400
+    days = WAIT_DAYS if row and row["invitation"] else QUEUE_DAYS
+    fresh = row and row["created"] > time.time() - days * 86400
     return "waiting" if fresh and row["state"] == "waiting" else "unknown"
 
 
-def ask(db, e, address, invitation=None):
+def ask(db, e, address, invitation=None, queue=False):
     """Notes a request.
 
     A new one of the same site from the same address takes the place of the one before. 2.8: one that was
@@ -171,7 +180,8 @@ def ask(db, e, address, invitation=None):
         db: Open database connection.
         e: The request.
         address: Where it comes from.
-        invitation: 3.0: number of its invitation, or None if everybody may ask.
+        invitation: 3.0: number of its invitation, or None if it has none.
+        queue: 3.1: whether the shorter list for clients without an invitation counts.
 
     Returns:
         Whether it is news for the Super Admins.
@@ -190,9 +200,22 @@ def ask(db, e, address, invitation=None):
         (e["site_id"], address, e["token"]),
     )
     if state(db, e["site_id"], e["token"]) == "waiting":
+        if invitation:  # 3.1: it waited without one, and has got one now
+            db.execute(
+                "UPDATE enrollments SET invitation=? WHERE token=? AND invitation IS NULL",
+                (invitation, e["token"]),
+            )
+            use_invitation(db, invitation, e["token"])
         return False  # the client asks again after a lost answer
     # 3.0: strangers cannot take the place of those who were invited.
-    if not invitation and sum(not w["invited"] for w in waiting(db)) >= MOST_WAITING:
+    others = [] if invitation else [w for w in waiting(db) if not w["invited"]]
+    if queue and sum(w["address"] == address for w in others) >= QUEUE_ADDRESS:
+        raise Problem(
+            "Other clients at your address are waiting already. A Super Admin must accept or refuse them "
+            "first, or invite this one.",
+            429,
+        )
+    if len(others) >= (QUEUE_WAITING if queue else MOST_WAITING):
         raise Problem(
             "Too many clients are waiting. A Super Admin must accept or refuse some first.", 429
         )
@@ -214,18 +237,30 @@ def ask(db, e, address, invitation=None):
         ),
     )
     if invitation:
-        db.execute(
-            "UPDATE invitations SET used=?, used_at=? WHERE id=?",
-            (e["token"], time.time(), invitation),
-        )
+        use_invitation(db, invitation, e["token"])
     store.audit(
         db,
         "unknown",
         "client asks to join",
         e["site_id"],
-        f"code {code(e['site_id'], e['token'])}",
+        f"code {code(e['site_id'], e['token'])}"
+        + ("" if invitation else ", without an invitation"),
     )
     return True
+
+
+def use_invitation(db, number, token):
+    """Notes who has used an invitation. From then on only that client can.
+
+    Args:
+        db: Open database connection.
+        number: Number of the invitation.
+        token: Hash of the client's token.
+    """
+    db.execute(
+        "UPDATE invitations SET used=?, used_at=COALESCE(used_at, ?) WHERE id=?",
+        (token, time.time(), number),
+    )
 
 
 def decide(db, number, accept, actor, position=None, shown=None, replace=True):
@@ -251,6 +286,12 @@ def decide(db, number, accept, actor, position=None, shown=None, replace=True):
         raise Problem("This request is no longer waiting. Look at the list again.", 404)
     if accept and shown is not None and shown != found["code"]:
         raise Problem("The code does not belong to this request. Look at the list again.", 409)
+    if accept and found["known"] and not found["invited"]:  # 3.1
+        raise Problem(
+            f"{found['site_id']} exists already. To put this client in its place, make an invitation for "
+            f"{found['site_id']} first. On the client: sudo rino-receiver --join --invite CODE",
+            409,
+        )
     if accept and found["known"] and not replace:
         raise Problem(
             f"{found['site_id']} exists already. Confirm that this client replaces it.", 409
@@ -346,7 +387,7 @@ class Enroll:
             lambda db: (invited(db, words, site, token) if words else None, state(db, site, token))
         )
         if not number and now_is not in ("waiting", "revoked"):
-            if mode != "open":
+            if mode not in ("open", "queue"):
                 self.watch.note("join_refused")
                 return fail(
                     "This invitation was used before, has ended, or is for another site ID. Ask a Super "
@@ -372,24 +413,27 @@ class Enroll:
             "version": checks.text(b.get("version"), "version", 20) or "",
             "sdrs": [checks.text(s, "sdr", 120, True) for s in sdrs],
         }
-        if await self.write(ask, e, address, number):
+        if await self.write(ask, e, address, number, mode == "queue"):
             self.settings_changed()
             if self.cfg.mail_enabled and self.cfg.join_email:
-                self.later(self.tell_admins(e))
+                self.later(self.tell_admins(e, bool(number)))
         return web.json_response(
-            {"ok": True, "code": code(site, token), "days": WAIT_DAYS}, status=202
+            {"ok": True, "code": code(site, token), "days": WAIT_DAYS if number else QUEUE_DAYS},
+            status=202,
         )
 
-    async def tell_admins(self, e):
+    async def tell_admins(self, e, invited):
         """2.8: tells all Super Admins by email that a client waits.
 
         Args:
             e: The request.
+            invited: 3.1: whether it has an invitation. The others have a limit of their own, so that
+                strangers cannot use up the messages about invited ones.
         """
 
         def who(db):
             """Returns the addresses, or none if there were too many emails already."""
-            if not count_attempts(db, [("join mail", MAILS, 3600)]):
+            if not count_attempts(db, [("join mail" if invited else "queue mail", MAILS, 3600)]):
                 return []
             return [
                 r["email"]
@@ -402,9 +446,10 @@ class Enroll:
             f"A client asks to join {self.mark()}:\n\n"
             f"  Site ID:   {e['site_id']}\n  Name:      {e['name']}\n"
             f"  Position:  {e['lat']:.5f}, {e['lon']:.5f}\n\n"
-            "Anybody can send such a request. Ask the operator which code the client shows, compare it with "
+            + ("" if invited else "IT HAS NO INVITATION. Do you know who is installing it?\n\n")
+            + "Anybody can send such a request. Ask the operator which code the client shows, compare it with "
             f"the one on the Admin page, and accept the client there:\n\n  {self.cfg.public_url}/admin\n\n"
-            f"The request waits for {WAIT_DAYS:g} days.\n"
+            f"The request waits for {WAIT_DAYS if invited else QUEUE_DAYS:g} days.\n"
         )
         for address in await self.write(who):
             await self.mail(address, f"{self.mark()}: {e['site_id']} asks to join", text)

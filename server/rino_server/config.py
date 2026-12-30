@@ -78,7 +78,7 @@ class Config:
     tile_attribution: str
     bloom: float
     heartbeat_keep_days: float
-    join: str  # 2.1: who may ask to join. 3.0: "invited", "open" (everybody) or "no"
+    join: str  # 2.1: who may ask to join. 3.0: "invited", "open" (everybody) or "no". 3.1: "queue"
     status_page: str  # 2.1: auto, login or local
     log_keep_days: float
     trust_days: float  # 2.6: browsers that need no code from the authenticator app
@@ -165,6 +165,9 @@ TUNED = {
         1,
     ),
     ("receivers", "join_wait_days"): ("enroll", "WAIT_DAYS", 7.0, 1, 90, 1),
+    ("receivers", "uninvited_wait_days"): ("enroll", "QUEUE_DAYS", 7.0, 0.04, 90, 1),
+    ("receivers", "uninvited_waiting"): ("enroll", "QUEUE_WAITING", 10, 1, 1000, 1),
+    ("receivers", "uninvited_per_address"): ("enroll", "QUEUE_ADDRESS", 2, 1, 1000, 1),
     ("receivers", "join_waiting"): ("enroll", "MOST_WAITING", 50, 1, 1000, 1),
     ("receivers", "join_per_hour"): ("enroll", "ADDRESS_ASKS", 20, 1, 1000, 1),
     ("receivers", "join_emails_per_hour"): ("enroll", "MAILS", 5, 1, 100, 1),
@@ -209,7 +212,12 @@ KNOWN = {
 for _section, _name in TUNED:
     KNOWN[_section] = f"{KNOWN[_section]} {_name}".strip()
 # What the server uses without the line, where server.conf.example shows something else.
-MISSING = {"email.host": "", "email.from": "", "access.public_url": ""}
+MISSING = {
+    "email.host": "",
+    "email.from": "",
+    "access.public_url": "",
+    "receivers.join": "invited",  # 3.1: only new installations begin with "queue"
+}
 # setting: (section, name in the file, lowest, highest)
 LIMITS = {
     "port": ("network", "port", 1, 65535),
@@ -484,8 +492,8 @@ def _load(path):
         )
     elif c.join in ("off", "false", "0"):
         c.join = "no"
-    if c.join not in ("no", "invited", "open"):
-        raise ValueError("[receivers] join must be invited, open or no")
+    if c.join not in ("no", "invited", "queue", "open"):
+        raise ValueError("[receivers] join must be invited, queue, open or no")
     c.alert_email = yes("logging", "alert_email", False)
     c.join_email = yes("receivers", "join_email", True)
     c.new_channels = get("receivers", "new_channels", "441.625:162.2, 144.61:162.2")

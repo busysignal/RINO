@@ -11,7 +11,7 @@ import time
 
 import pytest
 from test_accounts import scenario
-from test_join import HASH, ask, yes_to
+from test_join import HASH, ask, invite, yes_to
 from test_server_hardening import G1, Site, report, rid
 
 from rino_server import accounts, backup, config, enroll, maplink, watch
@@ -169,6 +169,7 @@ def test_only_invited_receivers_may_ask(tmp_path):
 
     async def t(srv, person):
         boss, x = person(), person()
+        srv.cfg.join = "invited"
         await boss.login("boss")
         r = await x("/api/v1/enroll", ask("N-1"))
         assert r[0] == 403 and enroll.waiting(srv.db) == []
@@ -217,11 +218,12 @@ def test_the_update_turns_open_joining_off(tmp_path):
         ("join = yes", "invited", True),
         ("join = invited", "invited", False),
         ("join = open", "open", False),
+        ("join = queue", "queue", False),
         ("join = no", "no", False),
         ("#join = no", "invited", False),
     ):
         p = tmp_path / "server.conf"
-        p.write_text(text.replace("\njoin = invited\n", f"\n{line}\n"))
+        p.write_text(text.replace("\njoin = queue\n", f"\n{line}\n"))
         c = config.load(str(p))
         assert c.join == mode and any("join = open" in w for w in c.warnings) == said
 
@@ -234,6 +236,7 @@ def test_the_server_compares_the_code_too(tmp_path):
         await boss.login("boss")
         srv.cfg.join = "open"
         await x("/api/v1/enroll", ask("A-1", HASH))
+        invite(srv, "A-1")
         w = enroll.waiting(srv.db)[0]
         for wrong, status in (
             ({"compared": False}, 400),
@@ -279,6 +282,87 @@ def test_an_invitation_reaches_the_settings(tmp_path):
         r = subprocess.run(["sh", "-c", script_, "x", *args], capture_output=True, text=True)
         assert ("ROOT invite /etc/rino/receiver.conf " + str(code) in r.stdout) == bool(code), r
         assert "runuser -u rino" in r.stdout
+
+
+def test_answers_may_begin_with_a_dash():
+    """One token in 64 does. The setup assistant took it for an option."""
+    text = open(os.path.join(ROOT, "receiver/install.sh")).read()
+    a = text.index("wizard ask --conf")
+    call = text[a : text.index("||", a)]
+    assert '--token="$TOKEN"' in call and '--name="$NAME"' in call and '--invite="$INVITE"' in call
+
+
+def test_uninvited_clients_wait_apart(tmp_path):
+    """3.1. They can knock, and nothing else."""
+
+    async def t(srv, person):
+        boss, x, s = person(), person(), Site(srv)
+        await boss.login("boss")
+        srv.cfg.join = "queue"
+        for i, status in ((1, 202), (2, 202), (3, 429)):  # 2 for one address
+            assert (await x("/api/v1/enroll", ask(f"N-{i}", f"{i}" * 64)))[0] == status, i
+        assert (await x("/api/v1/enroll", ask("N-1", "1" * 64)))[0] == 202  # asks again
+        w = (await boss("/api/admin"))[1]["waiting"]
+        assert [(v["site_id"], v["invited"]) for v in w] == [("N-1", False), ("N-2", False)]
+        # Its token opens nothing.
+        h = {"X-Site-ID": "N-1", "Authorization": "Bearer " + "1" * 64}
+        assert (await x("/api/v1/hello", **h))[0] == 401
+        assert not srv.db.execute("SELECT 1 FROM receivers WHERE site_id='N-1'").fetchone()
+        assert any("without an invitation" in a for a in srv.access_alerts(srv.db))
+        # Refused: it does not come back by itself. Accepted: as always, with box and code.
+        a = {"action": "refuse", "id": w[1]["id"]}
+        assert (await boss("/api/admin/enrollment", a))[0] == 200
+        assert (await boss("/api/admin/enrollment", yes_to(w[0], compared=False)))[0] == 400
+        assert (await boss("/api/admin/enrollment", yes_to(w[0])))[0] == 200
+        # A known site: the same answer to the client, but it needs an invitation, whatever the setting.
+        for mode in ("queue", "open"):
+            srv.cfg.join = mode
+            r = await x("/api/v1/enroll", ask("A-1", "a" * 64))
+            assert r[0] == 202 and "exists" not in str(r)
+            w = [v for v in enroll.waiting(srv.db) if v["site_id"] == "A-1"][0]
+            r = await boss("/api/admin/enrollment", yes_to(w))
+            assert r[0] == 409 and "invitation" in r[1]["error"]
+        assert (await s("GET", "hello"))[0] == 200  # the known one works on
+        # It gets an invitation while it waits.
+        inv = (await boss("/api/admin/invite", {"site": "A-1", "again": True}))[1]["line"]
+        good = {**ask("A-1", "a" * 64), "invite": inv.split("--invite ")[1]}
+        assert (await x("/api/v1/enroll", good))[0] == 202
+        w = [v for v in enroll.waiting(srv.db) if v["site_id"] == "A-1"][0]
+        assert w["invited"] and enroll.invitations(srv.db) == []
+        assert (await x("/api/v1/enroll", {**good, "token_sha256": "b" * 64}))[0] in (202, 429)
+        assert not [v for v in enroll.waiting(srv.db) if v["invited"] and v["id"] != w["id"]]
+
+    scenario(tmp_path, t)
+
+
+def test_the_uninvited_list_is_short_and_ends(tmp_path, monkeypatch):
+    async def t(srv, person):
+        db = srv.db
+        body = lambda i: {**ask(f"Q-{i}"), "site_id": f"Q-{i}", "token": f"{i:064x}"}
+        for i in range(enroll.QUEUE_WAITING):
+            assert enroll.ask(db, body(i), f"10.0.0.{i}", None, True)
+        with pytest.raises(accounts.Problem):
+            enroll.ask(db, body(99), "10.0.0.99", None, True)
+        n = db.execute(
+            "INSERT INTO invitations(hash,site_id,created,created_by,expires) VALUES('h','Q-98',1,'t',9e9)"
+        ).lastrowid
+        assert enroll.ask(db, body(98), "10.0.0.98", n, True)  # invited ones always get in
+        monkeypatch.setattr(enroll, "QUEUE_DAYS", 1)
+        db.execute("UPDATE enrollments SET created=?", (time.time() - 2 * 86400,))
+        assert [w["site_id"] for w in enroll.waiting(db)] == ["Q-98"]
+        assert enroll.state(db, "Q-1", f"{1:064x}") == "unknown"  # and it asks again by itself
+        assert enroll.ask(db, body(1), "10.0.0.1", None, True)
+
+    scenario(tmp_path, t)
+
+
+def test_only_new_installations_begin_with_the_list(tmp_path):
+    text = open(os.path.join(ROOT, "server/server.conf.example")).read()
+    p = tmp_path / "server.conf"
+    p.write_text(text)
+    assert config.load(str(p)).join == "queue"
+    p.write_text(text.replace("\njoin = queue\n", "\n"))  # a file from before 2.1
+    assert config.load(str(p)).join == "invited"
 
 
 # ---- S6: a code once in each login ----

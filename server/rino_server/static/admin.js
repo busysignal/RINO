@@ -262,6 +262,12 @@ function review(w) {
         same,
         " The operator's client shows this code",
       ),
+      w.invited
+        ? null
+        : el("p", {
+            className: "warn",
+            textContent: "It has no invitation. Do you know who is installing it at this moment?",
+          }),
       w.known
         ? el("p", {
             className: "warn",
@@ -378,11 +384,39 @@ function drawInvitations() {
   );
 }
 
-/** Draws the clients that ask to join. */
+/** Draws the clients that ask to join: 3.1: those with an invitation, and the others. */
 function drawWaiting() {
-  const list = state.waiting;
-  $("waiting").hidden = !list.length;
-  $("waitinglist").replaceChildren(
+  const open = state.settings && state.settings.join === "open";
+  const invited = state.waiting.filter((w) => w.invited || open);
+  drawClients("waiting", invited);
+  drawClients(
+    "uninvited",
+    state.waiting.filter((w) => !invited.includes(w)),
+  );
+  $("queuedays").textContent = `${state.queue_days} day${state.queue_days === 1 ? "" : "s"}`;
+}
+
+/**
+ * 3.1: goes to "Add a receiver", filled in for a client that needs an invitation.
+ *
+ * @param {object} w The request, from state.waiting.
+ */
+function inviteFor(w) {
+  $("is").value = w.site_id;
+  $("in").value = w.name;
+  $("is").scrollIntoView({block: "center"});
+  $("is").focus();
+}
+
+/**
+ * Draws one list of clients.
+ *
+ * @param {string} id The section. Its table has the same name with "list" at the end.
+ * @param {object[]} list The requests.
+ */
+function drawClients(id, list) {
+  $(id).hidden = !list.length;
+  $(`${id}list`).replaceChildren(
     el(
       "thead",
       {},
@@ -406,7 +440,12 @@ function drawWaiting() {
             el("b", {textContent: w.site_id}),
             el("div", {textContent: w.name}),
             w.known
-              ? el("div", {className: "warn", textContent: "Exists already: would be replaced"})
+              ? el("div", {
+                  className: "warn",
+                  textContent: w.invited
+                    ? "Exists already: would be replaced"
+                    : "Exists already: needs an invitation",
+                })
               : null,
           ),
           el(
@@ -436,7 +475,9 @@ function drawWaiting() {
             el(
               "div",
               {className: "actions"},
-              el("button", {textContent: "Accept", onclick: () => review(w)}),
+              w.known && !w.invited
+                ? el("button", {textContent: "Invite", onclick: () => inviteFor(w)})
+                : el("button", {textContent: "Accept", onclick: () => review(w)}),
               el("button", {
                 className: "danger",
                 textContent: "Refuse",
