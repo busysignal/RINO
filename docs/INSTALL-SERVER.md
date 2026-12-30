@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v2.7.1` | This release, not the newest |
+| `--release v2.8.0` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -51,13 +51,18 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 sudo rino-ctl user add YOURNAME --admin        # your login, as Super Admin
 ```
 
-Log in at the server's address. Then install each client: [INSTALL-CLIENT.md](INSTALL-CLIENT.md). It asks to join, and you accept it on the **Admin** page, under **Clients that ask to join**, after comparing the code.
+Log in at the server's address. Then, for each receiver, open the **Admin** page:
 
-**No token has to be sent to an operator.** Each client makes its own, and the server gets only a hash of it. Tell the operator the server's address and a site ID, nothing more. On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`.
+1. **Add a receiver:** enter site ID, name and frequencies. Copy the line, and send it to the operator in any way. It holds no secret.
+2. The operator runs it and answers two or three questions: [INSTALL-CLIENT.md](INSTALL-CLIENT.md).
+3. The receiver appears under **Clients that ask to join**. If email is set up, all Super Admins with an email address are told.
+4. **Accept:** compare the code with the one that the operator reads out, and check the position on the map. Drag the marker if it is wrong.
 
-**Only for special cases,** such as many computers that are set up by a script, a Super Admin can make a token by hand on the Admin page: **Make a token for a new client**, or **New token** in the row of a known one. For a known client, the present token can go on working for 24 hours or 7 days, so that nothing is lost while you change it. A token is shown only once. Never send it by email or chat. On the command line: `receiver add SITE`, `receiver new-token SITE`.
+**No token is ever shown on the website or sent to anybody.** Each client makes its own, and the server gets only a hash. **New token** in the row of a receiver makes the client change it by itself, without a gap. **Revoke token** locks it out at once.
 
-To refuse all requests to join, set `join = no` under `[receivers]` in `/etc/rino/server.conf`. Then every client needs a token made by hand, so better leave it on: a request changes nothing until you accept it. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
+On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver revoke SITE`. Only for scripts that set up many computers without anybody to accept them: `receiver add SITE` and `receiver new-token SITE` print a token for `--token`. Never send it by email or chat.
+
+To refuse all requests to join, set `join = no` under `[receivers]` in `/etc/rino/server.conf`. Then every client needs a token from the command line, so better leave it on: a request changes nothing until you accept it. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
 
 ## 4. The status page
 

@@ -18,7 +18,7 @@ import time
 
 import requests
 
-from . import __version__, clock
+from . import __version__, clock, joining
 from .remote import system
 from .status import temperature
 
@@ -91,6 +91,8 @@ class Uplink:
         # 2.0.2: for the status page
         self.last_contact, self.problem, self.deployment, self.heard = None, "", "", {}
         self.live_dropped, self.not_before = 0, 0.0
+        # 2.8: what a receiver waits for that is not accepted. See not_accepted() and renew().
+        self.joining, self.ask_again, self.offered, self.wrong = None, 0.0, "", set()
         self.tries, self.retry_at = {}, {}  # for reports that fail by themselves
         self.meter = Meter(cfg.rec_dir)
         try:
@@ -112,15 +114,99 @@ class Uplink:
         s = requests.Session()
         s.headers.update(
             {
-                "Authorization": "Bearer " + self.cfg.token,
                 "X-Site-ID": self.cfg.site_id,
                 "User-Agent": "rino/" + __version__,
             }
         )
+        s.auth = self.sign  # 2.8: at each request, because the token can change
         if self.cfg.ca_file:
             s.verify = self.cfg.ca_file
             s.trust_env = False  # otherwise REQUESTS_CA_BUNDLE would win over ca_file
         return s
+
+    def sign(self, r):
+        """Adds the present token to a request.
+
+        Args:
+            r: The prepared request.
+
+        Returns:
+            The same request.
+        """
+        r.headers["Authorization"] = "Bearer " + self.cfg.token
+        return r
+
+    def renew(self, session):
+        """2.8: makes a new token, because a Super Admin asked for it on the website.
+
+        The one before works for a while longer, so a lost answer does no harm: the next heartbeat asks
+        again, and then the same new token is offered.
+
+        Args:
+            session: The requests session to use.
+        """
+        c = self.cfg
+        if not self.offered:
+            self.offered = joining.new_token()
+        r = session.post(
+            c.url + "/api/v1/token",
+            json={"token_sha256": joining.token_hash(self.offered)},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            log.warning("the server did not take a new token: %s %s", r.status_code, r.text[:200])
+            self.offered = "" if r.status_code < 500 else self.offered
+            return
+        # First on the disk, then in use. If the power fails in between, the one before still works.
+        joining.write(c.rec_dir, self.offered, c.token, c.token_in_file)
+        c.token, self.offered = self.offered, ""
+        log.info("this receiver has a new token, as asked for on the website")
+
+    def not_accepted(self, session):
+        """2.8: the server does not know this token. Finds out why, and asks to join if nobody did.
+
+        Args:
+            session: The requests session to use.
+        """
+        c = self.cfg
+        # "rino-receiver --join" may have made a new one. If the change to a new one was interrupted, the
+        # one before may be right.
+        if self.remote:  # the file may have changed since this program started
+            c.token_in_file = joining.in_settings(self.remote.path) or c.token_in_file
+        d = joining.read(c.rec_dir)
+        for token in [joining.present(c.rec_dir, c.token_in_file), *([d["other"]] if d else [])]:
+            if token and token != c.token and token not in self.wrong:
+                self.wrong = {*self.wrong, c.token}
+                c.token = token
+                self.beat.set()
+                return
+        # None of them works. What is shown and asked for is the one that counts.
+        self.wrong = {*self.wrong, c.token}
+        c.token = joining.present(c.rec_dir, c.token_in_file)
+        r = session.get(c.url + "/api/v1/hello", timeout=10)
+        if r.status_code == 200:
+            self.beat.set()
+            return
+        try:
+            why = str(r.json().get("state") or "")
+        except (ValueError, AttributeError):
+            why = ""
+        if why == "unknown" and time.monotonic() >= self.ask_again:
+            self.ask_again = time.monotonic() + 600
+            r = session.post(c.url + "/api/v1/enroll", json=joining.request(c), timeout=10)
+            if r.status_code == 202:
+                why = "waiting"
+                log.info(
+                    "asked the server to let this receiver join. The code is %s",
+                    joining.code(c.site_id, joining.token_hash(c.token)),
+                )
+            else:
+                log.warning("the server did not take the request to join: %s", r.text[:200])
+        self.joining = {
+            "state": why or "waiting",
+            "text": joining.WORDS.get(why, "Not accepted yet"),
+            "code": joining.code(c.site_id, joining.token_hash(c.token)),
+        }
 
     def start(self):
         """Starts the three threads."""
@@ -228,6 +314,11 @@ class Uplink:
             try:
                 answer = self.heartbeat(s)
                 self._set_online(True)
+                self.joining, self.wrong = None, set()
+                if answer.get("new_token") is True:
+                    self.renew(s)
+                if self.remote:
+                    self.remote.placed(answer.get("position"))
                 # 2.0: the answer can carry new settings, and ask for the next heartbeat sooner.
                 if self.remote and isinstance(answer.get("settings"), dict):
                     self.remote.receive(answer["settings"], self.beat.set)
@@ -238,6 +329,13 @@ class Uplink:
                     wait = min(wait, 3)
             except requests.RequestException as e:
                 self._set_online(False, explain(e))
+                if getattr(getattr(e, "response", None), "status_code", None) == 401:
+                    try:
+                        self.not_accepted(s)
+                    except (requests.RequestException, OSError) as e2:
+                        log.warning("cannot ask to join: %s", e2)
+            except OSError as e:
+                log.error("the new token cannot be stored: %s", e)
             self.beat.wait(wait)
             self.beat.clear()
 
@@ -649,5 +747,5 @@ def explain(e):
         return "the server's TLS certificate is not trusted (see ca_file in receiver.conf)"
     code = getattr(getattr(e, "response", None), "status_code", None)
     if code == 401:
-        return "the server does not accept this site id and token"
+        return "the server has not accepted this receiver"
     return text

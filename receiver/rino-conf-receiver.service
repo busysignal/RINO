@@ -1,4 +1,5 @@
-# Notes in receiver.conf which values the website replaces. Only comments are written. It runs as root, because the
+# Notes in receiver.conf which values the website replaces. Only comments are written, and a new token that
+# the receiver has made itself. It runs as root, because the
 # receiver itself must not be able to change its settings file.
 [Unit]
 Description=Notes the website's settings in receiver.conf

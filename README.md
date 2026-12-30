@@ -1,4 +1,4 @@
-# RINO 2.7.1 - Repeater Input Network Observatory
+# RINO 2.8.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -297,7 +297,7 @@ sudo rino-ctl user add alice --admin --email alice@example.org
 
 Log in at `https://rino.example.org`, scan the QR code, enter the code, and save the recovery codes. Then click **Admin**, and add everybody else there. See section 6, "Users and access".
 
-Then install the clients (section 4). Each asks to join. On the **Admin** page, under **Clients that ask to join**, compare the code with the one that the client's installer shows, look at the position on the map, and click **Accept**. **You never have to send a token to an operator.** Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
+Then add the receivers. On the **Admin** page, **Add a receiver** makes one line for the operator, who runs it and confirms position and SDRs (section 4). The receiver then waits under **Clients that ask to join**. Click **Accept**, compare the code with the one that the operator sees, and check the position on the map. **You never have to send a token to an operator.** Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
 
 **Set up backups now:** see [docs/OPERATIONS.md](docs/OPERATIONS.md), section 3.
 
@@ -410,7 +410,7 @@ sudo systemctl start rino-receiver
 journalctl -fu rino-receiver
 ```
 
-**Settings entered by hand?** Then ask the server to let the client join: `sudo rino-receiver --join`. It shows a code, and waits until a Super Admin has accepted the client. The installer does this by itself.
+The client asks the server by itself to let it join, and waits until a Super Admin has accepted it. The code to compare is on its status page, and `sudo rino-receiver --join` shows it, too.
 
 It also starts by itself whenever the PC starts. On the website, the site moves up among the online ones in the receiver list within 15 seconds, its dot there is filled, and it appears on the map with its circle.
 
@@ -681,7 +681,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | Files named `.rejected` at a site | The server refused them. See docs/OPERATIONS.md, section 2. |
 | The service does not start after a change of the settings | `sudo rino-ctl check-config` or `sudo rino-receiver --check-config` names the line. |
 | A recording folder on another disk is refused | Set `directory`, then run `sudo rino-update client`: it gives the service access. |
-| "does not accept this site id and token" | The client is not accepted yet, or its token was revoked. At the site: `sudo rino-receiver --join`, and a Super Admin accepts it. If the request does not appear on the Admin page, it was refused or waited for more than 7 days: see docs/INSTALL-CLIENT.md, section 3, "Ask again". |
+| "does not accept this site id and token" | The client is not accepted yet, or its token was revoked. The client's status page says which, and shows the code. If it was refused or revoked: `sudo rino-receiver --join` at the site. Then a Super Admin accepts it. |
 | "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
 | "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Often the serial number was changed after the installation, or the new one was too long for the dongle: section 4.2. Run `sudo rino-update client --setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
 | "in use by another program" | Stop the service before `--check` or `--calibrate`: `sudo systemctl stop rino-receiver`. |
@@ -749,6 +749,7 @@ server/rino_server/
     support.py    support bundle
     audio.py      turns IQ into audio
     locate.py     estimated area of a transmitter
+    joining.py    (receiver) its token, and asking to join
     conffile.py   keeps the settings file complete (settings.py runs it; the receiver has the same)
     ctl.py        the rino-ctl command
     static/       web pages, the Leaflet and QR code libraries, and the font

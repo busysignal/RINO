@@ -167,6 +167,7 @@ def facts(cfg, runner, uplink, remote):
             "connected": uplink.online,
             "last_contact": uplink.last_contact,
             "problem": uplink.problem,
+            "join": uplink.joining,  # 2.8: what it waits for, and the code to compare
             "recordings_waiting": health["queue_pending"],
             "recordings_refused": health["queue_rejected"],
             "analysis_waiting": health["analysis_waiting"],
@@ -246,9 +247,10 @@ header i{color:#f56a00;font:700 21px "Chakra Petch",system-ui,sans-serif;margin-
 header u{text-decoration:none;margin-left:16px}
 dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .release{margin:8px 16px 8px auto;font-weight:600}
-.big{font-size:30px;font-weight:700;margin:0 0 6px}.good{color:#7cc7f5}.bad{color:#ff9a3d}
+.code{white-space:nowrap}.big{font-size:30px;font-weight:700;margin:0 0 6px}.good{color:#7cc7f5}.bad{color:#ff9a3d}
 table{border-collapse:collapse;width:100%;margin-top:10px}
 td,th{text-align:left;padding:5px 12px 5px 0;border-top:1px solid #3f8fc4}
+.big.code{font-size:24px}
 footer{max-width:980px;margin:0 auto;padding:0 16px 14px;font-size:14px}a{color:#7cc7f5}"""
 
 
@@ -290,6 +292,16 @@ def page(f):
     word, tone = {True: ("Connected", "good"), False: ("Not connected", "bad")}.get(
         c["connected"], ("Starting", "")
     )
+    # 2.8: not accepted yet. The code is no secret: it only shows that this is the right receiver.
+    join = c["join"] if not c["connected"] else None
+    if join:
+        word = join["text"]
+    help_ = {
+        "waiting": "Tell this code to a Super Admin, who accepts the receiver on the website. It then "
+        "connects by itself.",
+        "refused": "To ask again, on this computer: sudo rino-receiver --join",
+        "revoked": "To ask with a new token, on this computer: sudo rino-receiver --join",
+    }
     warm = pc["temperature_c"]
     # The head of the page, and three boxes: connection, computer, SDRs.
     n, works = f["sdrs_set_up"], f["sdrs_working"]
@@ -300,11 +312,18 @@ def page(f):
 <u>Repeater Input Network Observatory</u><i>{e(c["deployment"].removeprefix("RINO").strip())}</i>
 <h1>Status of {e(f["site"])}, {e(f["name"])}</h1>
 <span class=release>{e(f["release"])}</span></header><main>
-<section><h2>Connection</h2><p class="big {tone}">{word}</p>""",
+<section><h2>Connection</h2><p class="big {tone}">{e(word)}</p>""",
+        *(
+            [
+                f"<p class='big code'>Code: {e(join['code'])}</p><p>{e(help_.get(join['state'], help_['waiting']))}</p>"
+            ]
+            if join
+            else []
+        ),
         rows(
             ("Server", c["server"].removeprefix("https://"), False),
             ("Last contact", ago(c["last_contact"], now), not c["connected"]),
-            *([("Problem", c["problem"], True)] if c["problem"] else []),
+            *([("Problem", c["problem"], True)] if c["problem"] and not join else []),
             ("Recordings waiting", c["recordings_waiting"], False),
             ("Waiting for analysis", c["analysis_waiting"], False),
             *(

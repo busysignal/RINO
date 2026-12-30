@@ -213,6 +213,11 @@ COLUMNS = (
     ("receptions", "keyup_bytes", "INTEGER NOT NULL DEFAULT 0"),
     ("receptions", "keyup_sha256", "TEXT"),
     ("receptions", "print", "TEXT"),
+    # 2.8. said_*: where the client says that it is, when a Super Admin corrected that. renew: when a new
+    # token was asked for on the website.
+    ("receivers", "said_lat", "REAL"),
+    ("receivers", "said_lon", "REAL"),
+    ("receivers", "renew", "REAL"),
     ("receptions", "print_at", "REAL"),
     # mark: '', 'ok' or 'interference'. archived: since when it waits for a last download.
     ("receptions", "mark", "TEXT NOT NULL DEFAULT ''"),
@@ -616,19 +621,38 @@ def remove_receiver(db, site_id, actor):
     audit(db, actor, "receiver removed", site_id)
 
 
-def approve_receiver(db, site_id, actor, position=None, name=None):
-    """Makes a position the approved one: the given one, or what the receiver reports now."""
+def approve_receiver(db, site_id, actor, position=None, name=None, said=None):
+    """Makes a position the approved one: the given one, or what the receiver reports now.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+        position: (latitude, longitude), or None.
+        name: Name on the map, or None.
+        said: 2.8: the position that the client reports, if a person has corrected it.
+
+    Raises:
+        ValueError: If there is no position.
+    """
     r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site_id,)).fetchone()
     lat, lon = position or (r["lat"], r["lon"])
     if lat is None:
         raise ValueError("this receiver has not reported a position yet")
     db.execute(
         """UPDATE receivers SET status='approved', reason='', appr_lat=?, appr_lon=?,
-        appr_name=? WHERE site_id=?""",
-        (lat, lon, name or r["name"], site_id),
+        appr_name=?, said_lat=?, said_lon=? WHERE site_id=?""",
+        (lat, lon, name or r["name"], *(said or (None, None)), site_id),
     )
     before = "none" if r["appr_lat"] is None else f"{r['appr_lat']:.6f}, {r['appr_lon']:.6f}"
-    audit(db, actor, "position approved", site_id, f"{lat:.6f}, {lon:.6f} (before: {before})")
+    audit(
+        db,
+        actor,
+        "position approved",
+        site_id,
+        f"{lat:.6f}, {lon:.6f} (before: {before})"
+        + (f", corrected: the client says {said[0]:.6f}, {said[1]:.6f}" if said else ""),
+    )
 
 
 def quarantine_receiver(db, site_id, actor, reason):
@@ -659,10 +683,28 @@ def distance_m(lat, lon, lat0, lon0):
     return 6371000 * math.radians(1) * math.hypot((lon - lon0) * kx, lat - lat0)
 
 
+def corrected(r, lat, lon, tolerance_m):
+    """2.8: does the client still say what a Super Admin has corrected?
+
+    Args:
+        r: Row of the receiver.
+        lat: Latitude that the client reports.
+        lon: Longitude that the client reports.
+        tolerance_m: See [receivers] position_tolerance_m.
+    """
+    return (
+        r["said_lat"] is not None
+        and r["appr_lat"] is not None
+        and distance_m(lat, lon, r["said_lat"], r["said_lon"]) <= tolerance_m
+    )
+
+
 def save_heartbeat(db, site_id, h, tolerance_m):
     """Stores what a receiver reports about itself. This never changes its approved position."""
     r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site_id,)).fetchone()
     status, reason = r["status"], r["reason"]
+    if corrected(r, h["lat"], h["lon"], tolerance_m):
+        h = {**h, "lat": r["appr_lat"], "lon": r["appr_lon"]}
     if status in ("approved", "moved") and r["appr_lat"] is not None:
         moved = distance_m(h["lat"], h["lon"], r["appr_lat"], r["appr_lon"])
         if moved > tolerance_m:
@@ -721,6 +763,9 @@ def receivers(db):
             "running",
             "remote_ok",
             "config_rev",
+            "said_lat",
+            "said_lon",
+            "renew",
         ):
             del r[k]
         r["sdrs"], r["health"] = json.loads(r["sdrs"] or "[]"), json.loads(r["health"] or "{}")

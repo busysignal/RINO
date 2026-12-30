@@ -2,6 +2,22 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.8.0 - 2026-12-30
+
+### New: adding a receiver
+
+- **Add a receiver,** on the Admin page, makes one line for the operator, with server, site ID, name and frequencies. It holds no secret.
+- **Fewer questions in the client's installer.** What the line says is not asked again, nothing is asked about tokens, and each SDR needs one answer instead of three.
+- **Clients register by themselves,** also if the server could not be reached during the installation.
+- **Waiting for approval** is shown on the client's own status page, with the code to compare. Super Admins get an email when a client asks, if email is set up (`[receivers] join_email`).
+- **Accepting a client** shows the code and a map. The code must be confirmed, and the position can be corrected before accepting. `receiver.conf` shows the correction as a note.
+- **New token** by a button: the client makes it by itself, without a gap, and without anything to do at the site.
+- **Tokens can no longer be made on the website.** For scripts: `sudo rino-ctl receiver add` and `new-token`.
+
+### Corrected
+
+- **A client that was refused, that nobody answered for 7 days, or whose token was revoked could not ask again:** it showed a code, but the Admin page did not list it. Now it does. A revoked token is never accepted again: the client makes a new one.
+
 ## 2.7.1 - 2026-12-30
 
 Only documents and the explanations in `receiver.conf` changed. The programs work as in 2.7.0.

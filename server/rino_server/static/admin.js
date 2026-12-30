@@ -132,14 +132,16 @@ function siteRow(r) {
               if (reason) siteAction("quarantine", r.site_id, {reason});
             },
           }),
-        el("button", {textContent: "New token", onclick: () => renewToken(r.site_id)}),
+        state.renew.includes(r.site_id)
+          ? el("span", {className: "small", textContent: "Makes a new token"})
+          : el("button", {textContent: "New token", onclick: () => renewToken(r.site_id)}),
         el("button", {
           className: "danger",
           textContent: "Revoke token",
           onclick: () => {
             if (
               confirm(
-                `Revoke the token of ${r.site_id}? The site cannot report until it gets a new one.`,
+                `Revoke the token of ${r.site_id}? It cannot report from now on. To let it back in, the operator runs on it: sudo rino-receiver --join`,
               )
             )
               siteAction("revoke", r.site_id);
@@ -150,102 +152,165 @@ function siteRow(r) {
   );
 }
 
-// ---- 2.1: tokens made here, and clients that ask to join ----
+// ---- 2.1: clients that ask to join. 2.8: no token is ever shown here ----
 
 /**
- * Shows a new token. The server cannot show it a second time.
- *
- * @param {object} r The answer of /api/admin/token.
- */
-function showToken(r) {
-  $("tokennew").hidden = false;
-  $("tokenfor").textContent = `${r.site}: ${r.new ? "added." : "new token."}`;
-  $("tokentext").textContent = r.token;
-  $("tokenlines").textContent =
-    `[site]\nid = ${r.site}\n\n[server]\nurl = ${r.url || location.origin}\ntoken = ${r.token}`;
-  $("tokennew").scrollIntoView({block: "center"});
-}
-$("tokendone").onclick = () => {
-  $("tokennew").hidden = true;
-  $("tokentext").textContent = $("tokenlines").textContent = "";
-};
-
-/**
- * Asks when the present token ends, and makes a new one. The present token can go on working for a
- * day, so that the client reports until it has the new one.
+ * Asks a receiver to make a new token by itself.
  *
  * @param {string} site Site ID.
  */
-function renewToken(site) {
-  const keep = el(
-    "select",
-    {id: "tk"},
-    new Option("At once", "0"),
-    new Option("In 24 hours", "24"),
-    new Option("In 7 days", "168"),
-  );
-  const out = el("p", {className: "result"});
+async function renewToken(site) {
+  if (
+    !confirm(
+      `Shall ${site} make a new token? It does so by itself within a minute, and nothing is lost. If somebody else may know the present one, use "Revoke token" instead.`,
+    )
+  )
+    return;
+  const out = $("siteresult");
+  try {
+    await api("/api/admin/token", {site});
+    out.className = "result good";
+    out.textContent = `${site} makes a new token as soon as it is online.`;
+  } catch (e) {
+    out.className = "result bad";
+    out.textContent = e.message;
+  }
+  await load(false);
+}
+
+/**
+ * Asks for the decision about a client: compare the code, and check the position on a map.
+ *
+ * @param {object} w The request, from state.waiting.
+ */
+function review(w) {
+  const field = (id, value) =>
+    el("input", {id, inputMode: "decimal", autocomplete: "off", required: true, value});
+  const lat = field("rlat", w.lat.toFixed(5)),
+    lon = field("rlon", w.lon.toFixed(5));
+  const same = el("input", {id: "rcode", type: "checkbox", required: true});
+  const out = el("p", {className: "result"}),
+    area = el("div", {className: "pickmap"}),
+    moved = el("p", {className: "small"});
   out.setAttribute("role", "alert");
+  let map = null,
+    pin = null,
+    changed = false;
+  const words = () => {
+    moved.textContent = changed
+      ? `Corrected. The operator entered ${place(w)}.`
+      : "As the operator entered it. Drag the marker, or type, to correct it.";
+  };
+  const typed = () => {
+    changed = true;
+    words();
+    const at = [Number(lat.value), Number(lon.value)];
+    if (at.every(Number.isFinite) && Math.abs(at[0]) <= 90 && Math.abs(at[1]) <= 180) {
+      pin.setLatLng(at);
+      map.panTo(at);
+    }
+  };
+  lat.oninput = lon.oninput = typed;
   const box = el(
     "dialog",
-    {},
-    el("h2", {textContent: `New token for ${site}`}),
+    {className: "review"},
+    el("h2", {textContent: `Accept ${w.site_id}, ${w.name}?`}),
     el(
       "form",
       {
         onsubmit: async (e) => {
           e.preventDefault();
           try {
-            const r = await api("/api/admin/token", {
-              site,
-              known: true,
-              overlap_hours: +keep.value,
+            await api("/api/admin/enrollment", {
+              action: "accept",
+              id: w.id,
+              ...(changed ? {lat: Number(lat.value), lon: Number(lon.value)} : {}),
             });
             box.close();
+            $("siteresult").className = "result good";
+            $("siteresult").textContent =
+              `${w.site_id} was accepted. It connects within a minute.`;
             await load(false);
-            showToken(r);
           } catch (err) {
             out.className = "result bad";
             out.textContent = err.message;
           }
         },
       },
-      el("label", {htmlFor: "tk", textContent: "The present token stops working"}),
-      keep,
+      el("p", {className: "bigcode num", textContent: w.code}),
+      el(
+        "label",
+        {className: "check", htmlFor: "rcode"},
+        same,
+        " The operator's client shows this code",
+      ),
+      w.known
+        ? el("p", {
+            className: "warn",
+            textContent: `${w.site_id} exists already. Its present token stops working, and this client takes its place. Its approved position stays, unless you change it here.`,
+          })
+        : null,
+      area,
+      el(
+        "div",
+        {className: "grid"},
+        el("div", {}, el("label", {htmlFor: "rlat", textContent: "Latitude of the antenna"}), lat),
+        el("div", {}, el("label", {htmlFor: "rlon", textContent: "Longitude"}), lon),
+      ),
+      moved,
       out,
       el(
         "div",
         {className: "row"},
-        el("button", {textContent: "Make the token"}),
+        el("button", {textContent: "Accept"}),
         el("button", {type: "button", textContent: "Cancel", onclick: () => box.close()}),
       ),
     ),
   );
-  box.addEventListener("close", () => box.remove());
+  box.addEventListener("close", () => {
+    if (map) map.remove();
+    box.remove();
+  });
   document.body.append(box);
   box.showModal();
+  words();
+  map = L.map(area).setView([w.lat, w.lon], 15);
+  L.tileLayer(state.tiles.url, {
+    maxZoom: 19,
+    attribution: el("span", {textContent: state.tiles.text}).innerHTML,
+  }).addTo(map);
+  pin = L.marker([w.lat, w.lon], {
+    draggable: true,
+    title: "Antenna",
+    alt: "Position of the antenna",
+    icon: L.divIcon({
+      className: "",
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      html: '<div class="pickpin"></div>',
+    }),
+  }).addTo(map);
+  pin.on("drag", () => {
+    const at = pin.getLatLng().wrap();
+    lat.value = at.lat.toFixed(5);
+    lon.value = at.lng.toFixed(5);
+    changed = true;
+    words();
+  });
 }
 
 /**
- * Accepts or refuses a client, after a question.
+ * Refuses a client, after a question.
  *
  * @param {object} w The request, from state.waiting.
- * @param {string} action "accept" or "refuse".
  */
-async function decide(w, action) {
-  const text =
-    action === "refuse"
-      ? `Refuse ${w.site_id}?`
-      : `Does the installer of the client show the code ${w.code}?` +
-        (w.known
-          ? `\n\n${w.site_id} EXISTS ALREADY. Its present token stops working, and this client takes its place.`
-          : "");
-  if (!confirm(text)) return;
+async function refuse(w) {
+  if (!confirm(`Refuse ${w.site_id}? Its operator can ask again.`)) return;
   const out = $("siteresult");
   try {
-    await api("/api/admin/enrollment", {action, id: w.id});
+    await api("/api/admin/enrollment", {action: "refuse", id: w.id});
     out.className = "result good";
-    out.textContent = `${w.site_id} was ${action === "accept" ? "accepted. It connects within a minute" : "refused"}.`;
+    out.textContent = `${w.site_id} was refused.`;
   } catch (e) {
     out.className = "result bad";
     out.textContent = e.message;
@@ -311,11 +376,11 @@ function drawWaiting() {
             el(
               "div",
               {className: "actions"},
-              el("button", {textContent: "Accept", onclick: () => decide(w, "accept")}),
+              el("button", {textContent: "Accept", onclick: () => review(w)}),
               el("button", {
                 className: "danger",
                 textContent: "Refuse",
-                onclick: () => decide(w, "refuse"),
+                onclick: () => refuse(w),
               }),
             ),
           ),
@@ -762,6 +827,10 @@ async function load(settings) {
   drawLink();
   drawList();
   drawWaiting();
+  if (!$("ic").value) $("ic").value = state.channels;
+  $("joinmail").textContent = state.join_mail
+    ? "All Super Admins with an email address are told by email when a client asks."
+    : "";
   if (settings !== false) loadLog().catch(() => {});
   $("ap").required = !state.mail;
   $("addhint").textContent = state.mail
@@ -817,16 +886,27 @@ onSubmit($("add"), async (f) => {
   if (r.warning) throw new Error(r.warning);
   return invited ? `${name} was added, and a link was sent by email.` : `${name} was added.`;
 });
-onSubmit($("token"), async (f) => {
-  const r = await api("/api/admin/token", {
-    site: f.elements.site.value,
-    days: +f.elements.days.value || undefined,
+onSubmit($("invite"), async (f) => {
+  const e = f.elements;
+  const r = await api("/api/admin/invite", {
+    site: e.site.value,
+    name: e.name.value,
+    channels: e.channels.value,
   });
-  f.reset();
-  await load(false);
-  showToken(r);
-  return `${r.site} was added.`;
+  $("invitesite").textContent = r.site;
+  $("invitetext").textContent = r.line;
+  $("inviteline").hidden = false;
+  return "";
 });
+$("invitecopy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("invitetext").textContent);
+    $("invitecopy").textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren($("invitetext")); // then it can be copied by hand
+  }
+  setTimeout(() => ($("invitecopy").textContent = "Copy"), 2000);
+};
 onSubmit($("access"), async (f) => {
   await api("/api/admin/settings", {
     mfa: f.elements.mfa.value,

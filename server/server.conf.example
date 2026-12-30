@@ -304,7 +304,7 @@ position_tolerance_m = 100
 
 # New clients make their own token while they are installed, and ask to join.
 # Nothing happens until a Super Admin accepts them on the Admin page.
-#   no = clients cannot ask. A token is then made on the Admin page
+#   no = clients cannot ask. A token is then made with: sudo rino-ctl receiver add SITE
 join = yes
 # A request that nobody answers is forgotten after this many days, and no more
 # than this many can wait.
@@ -313,6 +313,19 @@ join = yes
 # Requests in one hour, from one address and from all together
 #join_per_hour = 20
 #join_per_hour_all = 200
+# Super Admins with an email address get a message when a client asks to join, if
+# [email] is set up. No more than this many requests in an hour are reported.
+#join_email = yes
+#join_emails_per_hour = 5
+
+# "Add a receiver" on the Admin page: what new receivers usually listen to, each
+# as frequency in MHz:tone in Hz, and the installer that its line fetches.
+#new_channels = 441.625:162.2, 144.61:162.2
+#installer_url = https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh
+
+# After "New token" on the Admin page the client makes a new token by itself. The
+# one before goes on working for this many hours: 1 to 168.
+#token_overlap_hours = 24
 
 # Heartbeats and uptime are kept for this many days (30 to 400).
 heartbeat_keep_days = 30
