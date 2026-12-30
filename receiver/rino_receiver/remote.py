@@ -216,7 +216,7 @@ class Remote:
         self.folder = os.path.join(self.cfg.rec_dir, "remote")
         self.current, self.result = {"revision": 0, "settings": None, "sha256": ""}, None
         self.history = History(self.folder)
-        self.busy = threading.Lock()
+        self.busy, self.place = threading.Lock(), None
         found = _read(os.path.join(self.folder, "current.json"))
         if not found:
             return
@@ -247,6 +247,20 @@ class Remote:
                 "detail": str(e)[:300],
             }
 
+    def placed(self, position):
+        """2.8: a Super Admin has corrected the position on the website. receiver.conf shall show it.
+
+        Args:
+            position: [latitude, longitude] from the server, or None.
+        """
+        try:
+            place = [round(float(v), 6) for v in position] if position else None
+        except (TypeError, ValueError):
+            return
+        if place != self.place and (place is None or len(place) == 2):
+            self.place = place
+            self.tell()
+
     def tell(self):
         """2.7: writes down what the dashboard replaces, so that receiver.conf can show it."""
         out = {}
@@ -264,6 +278,8 @@ class Remote:
                     out[f"{name}.{key}"] = f"{d[key]:g}"
             out["recording.pre_seconds"] = f"{now['recording']['pre_s']:g}"
             out["recording.max_seconds"] = f"{now['recording']['max_s']:g}"
+        if self.place:
+            out["site.latitude"], out["site.longitude"] = (f"{v:.6f}" for v in self.place)
         try:
             os.makedirs(self.folder, exist_ok=True)
             conffile.tell(website_path(self.cfg), out)

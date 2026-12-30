@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Admin - RINO</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/leaflet/leaflet.css">
 <link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -32,29 +33,28 @@
     <p>Compare the position that a new site reports with where its antenna really is, then approve it. Only approved sites are used for estimated areas.</p>
     <div id="waiting" hidden>
       <h3>Clients that ask to join</h3>
-      <p>Compare the code with the one that the installer of the client shows. Accept only what you or your people are installing now.</p>
+      <p>Ask the operator for the code that the client shows, and compare it. It is in the installer, and on the client's own status page. <span id="joinmail"></span></p>
       <div class="scroll"><table id="waitinglist"></table></div>
     </div>
     <p class="result" id="siteresult" role="alert"></p>
     <div class="scroll"><table id="sites"></table></div>
-    <div id="tokennew" class="notice" hidden>
-      <p><b id="tokenfor"></b> The token is shown only now, so copy it:</p>
-      <p><code id="tokentext"></code></p>
-      <p>The client's installer asks for it. Or put these lines into <code>/etc/rino/receiver.conf</code> on the client, and run <code>sudo systemctl restart rino-receiver</code>:</p>
-      <pre class="lines" id="tokenlines"></pre>
-      <button type="button" id="tokendone">I have copied it</button>
-    </div>
   </section>
 
   <section>
-    <h2>Make a token for a new client</h2>
-    <p>Not needed if you run the client's installer: it makes a token by itself, and the client then asks to join above. To give a known client a new token, use the button in its row.</p>
-    <form id="token" class="grid">
-      <div><label for="ts">Site ID</label><input id="ts" name="site" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, digits and dashes, such as NORTH-01" required></div>
-      <div><label for="td">The token ends</label><select id="td" name="days"><option value="">Never</option><option value="90">After 90 days</option><option value="365">After a year</option></select></div>
+    <h2>Add a receiver</h2>
+    <p>This makes one line for the operator. It holds no password or token, so you can send it in any way. The operator runs it on the receiver's computer and confirms the position and the SDRs. The receiver then appears above and waits for you.</p>
+    <form id="invite" class="grid">
+      <div><label for="is">Site ID</label><input id="is" name="site" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, digits and dashes, such as NORTH-01" required></div>
+      <div><label for="in">Name on the map</label><input id="in" name="name" autocomplete="off" maxlength="80"></div>
+      <div><label for="ic">Frequencies in MHz, each with its tone in Hz</label><input id="ic" name="channels" autocomplete="off"></div>
       <p class="result" role="alert"></p>
-      <button>Make the token</button>
+      <button>Make the line</button>
     </form>
+    <div id="inviteline" class="notice" hidden>
+      <p>For the operator of <b id="invitesite"></b>:</p>
+      <pre class="lines" id="invitetext"></pre>
+      <button type="button" id="invitecopy">Copy</button>
+    </div>
   </section>
 
   <section>
@@ -164,6 +164,7 @@
   </section>
 </div>
 <footer id="copyright">Copyright 2026-2027 Suffolk County Radio Club - <a href="https://www.SuffolkCountyRadioClub.org" target="_blank" rel="noopener noreferrer">www.SuffolkCountyRadioClub.org</a> | <a href="https://scrc.io" target="_blank" rel="noopener noreferrer">SCRC.IO</a> | <a href="/about">About RINO</a> | <a href="https://github.com/busysignal/RINO" target="_blank" rel="noopener noreferrer">Source code</a></footer>
+<script src="/static/leaflet/leaflet.js"></script>
 <script src="/static/common.js"></script>
 <script src="/static/session.js"></script>
 <script src="/static/admin.js"></script>

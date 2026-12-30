@@ -1,8 +1,9 @@
 [Unit]
-Description=Watches for settings of the RINO receiver that were changed on the website
+Description=Watches for settings of the RINO receiver that were changed on the website, and for a new token
 
 [Path]
 PathChanged=@WEBSITE@
+PathChanged=@TOKEN@
 Unit=rino-conf-receiver.service
 
 [Install]

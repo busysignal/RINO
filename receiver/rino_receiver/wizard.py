@@ -10,14 +10,11 @@ It finds the SDRs, asks what each shall listen to, makes the token, and writes r
 """
 
 import argparse
-import base64
 import configparser
 import glob
-import hashlib
 import json
 import os
 import re
-import secrets
 import shutil
 import socket
 import ssl
@@ -28,7 +25,9 @@ import urllib.error
 import urllib.request
 
 from . import __version__
+from . import joining
 from .config import MAX_SDRS, ConfigError, coordinate, load
+from .joining import code, token_hash
 
 # USB numbers of RTL2832U receivers, as in the rtl-sdr library.
 RTL = {
@@ -442,14 +441,26 @@ def missing(sdrs, old):
     )
 
 
-def usual(sdrs, old):
+def usual(sdrs, old, wanted=()):
     """Finds what to propose for each SDR.
 
     That is what it did before, or by its serial number, or the first free band. A new SDR
-    is offered what one that is no longer connected did.
+    is offered what one that is no longer connected did. 2.8: what the line from the website says comes
+    before all that.
+
+    Args:
+        sdrs: What is connected.
+        old: The present settings, from old_sdrs().
+        wanted: [(frequency, tone), ...] from --channels.
+
+    Returns:
+        {USB port: (frequency, tone)}.
     """
+    first = list(wanted) or [(f, TONE) for f in FIRST]
+    if wanted:
+        old = {k: v for k, v in old.items() if (v["frequency"], v["ctcss"]) in wanted}
     free = [(old[k]["frequency"], old[k]["ctcss"]) for k in missing(sdrs, old)]
-    free, out = free + [(f, TONE) for f in FIRST if f not in [x[0] for x in free]], {}
+    free, out = free + [x for x in first if x[0] not in [y[0] for y in free]], {}
     for s in sdrs:
         o = old.get((s["driver"], s["serial"]))
         name = s["serial"].upper()
@@ -468,7 +479,7 @@ def usual(sdrs, old):
     return out
 
 
-def choose(sdrs, old, auto, most=MAX_SDRS):
+def choose(sdrs, old, auto, most=MAX_SDRS, wanted=()):
     """Which SDRs are used, and for what.
 
     Returns [{driver, device, frequency, ctcss, ...}], at most as many as [site] max_sdrs says.
@@ -481,10 +492,11 @@ def choose(sdrs, old, auto, most=MAX_SDRS):
         print(
             f"  -  {describe(s)}: works through SoapySDR, and must be set up by hand (README.md, section 1)"
         )
-    known, out = usual(ready, old), []
+    known, out = usual(ready, old, wanted), []
     if ready and not auto:
         print(
-            "\nWhich ones shall RINO use? Not sure which is which? Answer ? and I will find out."
+            "\nIs that right? Enter = yes, n = do not use this SDR, c = change frequency or tone,\n"
+            "? = find out which dongle is which."
         )
     for i, s in enumerate(ready, 1):
         f, t = known[s["port"]]
@@ -496,20 +508,23 @@ def choose(sdrs, old, auto, most=MAX_SDRS):
                 print(f"  Number {i} is left out: there is no frequency for it.")
                 continue
         else:
+            what = f"\n{i}. {s['kind']}, serial {s['serial'] or 'none'}: "
             while True:
                 a = ask(
-                    f"\n{i}. {s['kind']}, serial {s['serial'] or 'none'}. Use it? "
-                    f"[{'Y/n/?' if f else 'y/N/?'}]"
+                    f"{what}{f} MHz, tone {t} Hz [Y/n/c/?]" if f else f"{what}use it? [y/N/?]"
                 ).lower()
                 if a != "?":
                     break
                 which()
-            if not (a.startswith("y") or (not a and f)):
+            if a[:1] == "n" or not (a or f):
                 continue
-            f = ask(
-                "   Frequency in MHz: the repeater's INPUT. Several with commas", f, frequencies
-            )
-            t = ask("   CTCSS tone in Hz", t, tones)
+            if a[:1] == "c" or not f:
+                f = ask(
+                    "   Frequency in MHz: the repeater's INPUT. Several with commas",
+                    f,
+                    frequencies,
+                )
+                t = ask("   CTCSS tone in Hz", t, tones)
         out.append(
             {
                 "driver": s["driver"],
@@ -535,6 +550,28 @@ def choose(sdrs, old, auto, most=MAX_SDRS):
                 },
             }
         )
+    return out
+
+
+def channels(text):
+    """2.8: reads --channels, such as 441.625:162.2,144.61:162.2.
+
+    Args:
+        text: The text, or nothing.
+
+    Returns:
+        [(frequency, tone), ...], as text for the settings file.
+
+    Raises:
+        Stop: If it is something else.
+    """
+    out = []
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        f, _, t = part.partition(":")
+        try:
+            out.append((frequencies(f), tones(t or TONE)))
+        except (ValueError, ConfigError) as e:
+            raise Stop(f"{e} (--channels)") from None
     return out
 
 
@@ -646,26 +683,6 @@ def write(text, a, sdrs):
 # ---- joining the server ----
 
 
-def token_hash(token):
-    """Returns the SHA-256 of a token, which is all that the server gets.
-
-    Args:
-        token: The secret token.
-
-    Returns:
-        64 hex digits.
-    """
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def code(site, hashed):
-    """The same as in the server's enroll.py."""
-    text = base64.b32encode(
-        hashlib.sha256(f"rino join {site} {hashed}".encode()).digest()[:5]
-    ).decode()
-    return f"{text[:4]}-{text[4:]}"
-
-
 def call(url, ca, path, body=None, headers=None):
     """Returns (status, answer). A server that cannot be reached raises OSError."""
     trust = ssl.create_default_context(cafile=ca or None)
@@ -687,56 +704,63 @@ def call(url, ca, path, body=None, headers=None):
     except urllib.error.HTTPError as e:
         text = e.read(2000).decode(errors="replace")
         try:
-            text = json.loads(text)["error"]
-        except (ValueError, KeyError, TypeError):
-            pass
-        return e.code, {"error": text}
+            found = json.loads(text)
+            return e.code, {"error": found["error"], "new_token": found.get("new_token") is True}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return e.code, {"error": text}
 
 
 def join(path, wait_s):
     """Asks the server to accept this client, unless its token works already.
 
-    0 = accepted, 3 = still waiting.
+    2.8: if the token was revoked or used before, a new one is made. The service takes it over by itself.
+
+    Args:
+        path: Path of receiver.conf.
+        wait_s: How long to wait for a Super Admin.
+
+    Returns:
+        0 = accepted, 3 = still waiting.
+
+    Raises:
+        Stop: If the server cannot be reached or does not take the request.
     """
     cfg = load(path)
-    mine = {"X-Site-ID": cfg.site_id, "Authorization": "Bearer " + cfg.token}
+
+    def accepted():
+        """Returns whether the server accepts the token now."""
+        mine = {"X-Site-ID": cfg.site_id, "Authorization": "Bearer " + cfg.token}
+        return call(cfg.url, cfg.ca_file, "/api/v1/hello", headers=mine)[0] == 200
+
     try:
-        if call(cfg.url, cfg.ca_file, "/api/v1/hello", headers=mine)[0] == 200:
+        if accepted():
             print(f"The server accepts {cfg.site_id}.")
             return 0
-        sdrs = [
-            f"{s.driver} {s.device}: {', '.join(f'{f / 1e6:g}' for f, _ in s.channels)} MHz"[:120]
-            for s in cfg.sdrs
-        ]
-        status, answer = call(
-            cfg.url,
-            cfg.ca_file,
-            "/api/v1/enroll",
-            {
-                "site": cfg.site_id,
-                "name": cfg.site_name,
-                "lat": cfg.lat,
-                "lon": cfg.lon,
-                "version": __version__,
-                "token_sha256": token_hash(cfg.token),
-                "sdrs": sdrs,
-            },
-        )
+        status, answer = call(cfg.url, cfg.ca_file, "/api/v1/enroll", joining.request(cfg))
+        if status == 409 and answer.get("new_token"):
+            cfg.token = joining.new_token()
+            joining.write(cfg.rec_dir, cfg.token, "", cfg.token_in_file)
+            print("The token of this client does not work any more, so it has made a new one.")
+            status, answer = call(cfg.url, cfg.ca_file, "/api/v1/enroll", joining.request(cfg))
     except OSError as e:
-        raise Stop(f"the server {cfg.url} cannot be reached: {getattr(e, 'reason', e)}") from None
+        raise Stop(
+            f"the server {cfg.url} cannot be reached, or this command may not write: "
+            f"{getattr(e, 'reason', e)}"
+        ) from None
     if status != 202:
         raise Stop(
             f"the server did not take the request: {answer.get('error', status)}"
             + (". It runs a version before 2.1: update it first" if status in (401, 404) else "")
         )
     print(
-        f"\n   {cfg.site_id} has asked to join. Its code is\n\n"
+        f"\n   {cfg.site_id} has asked to join, and waits for approval. Its code is\n\n"
         f"          {code(cfg.site_id, token_hash(cfg.token))}\n\n"
-        f"   A Super Admin now opens {cfg.url}/admin, compares the code, and clicks Accept.\n"
+        f"   Tell it to a Super Admin, who opens {cfg.url}/admin, compares it, and clicks Accept.\n"
     )
     if wait_s:
         print(
-            "   Waiting. You can also press Ctrl+C: the client connects by itself once it is accepted.",
+            "   Waiting. You can also press Ctrl+C: the client connects by itself once it is accepted. Until\n"
+            "   then its status page shows the code.",
             flush=True,
         )
     until = time.monotonic() + wait_s
@@ -744,7 +768,7 @@ def join(path, wait_s):
         while time.monotonic() < until:
             time.sleep(3)
             try:
-                if call(cfg.url, cfg.ca_file, "/api/v1/hello", headers=mine)[0] == 200:
+                if accepted():
                     print("   Accepted.")
                     return 0
             except OSError:
@@ -815,6 +839,8 @@ def converse(a):
     }
     if not out["url"]:
         raise Stop("the server's address is missing")
+    most = int(present("site", "max_sdrs") or MAX_SDRS)
+    wanted = channels(a.channels)
     # Site and position.
     lat, lon = place("NS", 90, "latitude"), place("EW", 180, "longitude")
     if auto:
@@ -830,16 +856,24 @@ def converse(a):
             raise Stop(f"{e} (--id, --name, --position, --token)") from None
     else:
         print("\nThis site")
-        out["id"] = ask(
+        # 2.8: what was given on the command line, as in the line from the website, is not asked again.
+        try:
+            out["id"] = site_id(a.id) if a.id else ""
+            out["name"] = plain(a.name) if a.name else ""
+        except (ValueError, ConfigError) as e:
+            raise Stop(f"{e} (--id, --name)") from None
+        out["id"] = out["id"] or ask(
             "Site ID, short and unique: letters, digits, dashes", default["id"], site_id
         )
-        out["name"] = ask("Name on the map", default["name"] or out["id"], plain)
+        out["name"] = out["name"] or ask("Name on the map", default["name"] or out["id"], plain)
+        print(f"  {out['id']}, {out['name']}")
         print(
             "Position of the ANTENNA, such as 40.94900 or 40 56.940 N. Without a letter, west and south are\n"
             "negative."
         )
-        out["lat"] = ask("Latitude", default["lat"], lat)
-        out["lon"] = ask("Longitude", default["lon"], lon)
+        given = a.position and (default["lat"], default["lon"])
+        out["lat"] = lat(given[0]) if given else ask("Latitude", default["lat"], lat)
+        out["lon"] = lon(given[1]) if given else ask("Longitude", default["lon"], lon)
     # The SDRs.
     while True:
         found = detect(a.sys)
@@ -870,7 +904,7 @@ def converse(a):
                 )
             found = give_serials(found, a.sys)
         while True:
-            sdrs = choose(found, old, auto, int(present("site", "max_sdrs") or MAX_SDRS))
+            sdrs = choose(found, old, auto, most, wanted)
             if (
                 sdrs
                 or auto
@@ -883,25 +917,23 @@ def converse(a):
     # again.
     # The token: kept, pasted, or made at the end.
     present_token = present("server", "token", "PASTE-TOKEN-HERE")
+    if present_token:
+        folder = present("recording", "directory") or "/var/lib/rino-receiver"
+        present_token = joining.present(folder, present_token)
     keep = (
         bool(present_token)
         and not a.token
         and out["id"] == present("site", "id").upper()
         and out["url"] == present("server", "url").rstrip("/")
     )
-    if keep and (
-        auto
-        or yes(
-            "\nKeep the present token? If not, a new one is made, and a Super Admin must accept it"
-        )
-    ):
+    # 2.8: nobody is asked about it. The client makes it, and waits until it is accepted.
+    if keep:
         out["token"] = present_token
-    elif not auto and not out.get("token"):
-        print(
-            "\nThe token is this client's password at the server. Press Enter: it is made here, and a Super Admin\n"
-            "accepts this client on the website. Or paste a token that was made on the Admin page."
-        )
-        out["token"] = ask("Token", "", token_text)
+    elif a.token:
+        try:
+            out["token"] = token_text(a.token)
+        except (ValueError, ConfigError) as e:
+            raise Stop(f"{e} (--token)") from None
     # 2.6: mobile data. An update without questions leaves this as it is.
     out["upload"] = None
     if not auto:
@@ -916,8 +948,8 @@ def converse(a):
         else:
             out["upload"] = {"cellular": "no"}
     # Write the file, and read it back with all the checks of the service.
-    made = not out["token"]
-    out["token"] = out["token"] or secrets.token_urlsafe(32)
+    made = not out.get("token")
+    out["token"] = out.get("token") or joining.new_token()
     new = write(text, out, sdrs)
     with open(a.out, "w", encoding="utf-8") as fh:
         os.fchmod(fh.fileno(), 0o600)
@@ -939,7 +971,7 @@ def converse(a):
         f"Server:    {out['url']}",
         "Token:     "
         + (
-            "made here. A Super Admin must accept this client"
+            "made here. This client then waits until a Super Admin accepts it"
             if made
             else "the present one"
             if out["token"] == present_token
@@ -1008,7 +1040,7 @@ def main(argv=None):
     p = sub.add_parser("ask")
     for name in ("conf", "example", "out"):
         p.add_argument("--" + name, required=True)
-    for name in ("url", "ca", "id", "name", "position", "token", "notes"):
+    for name in ("url", "ca", "id", "name", "position", "token", "notes", "channels"):
         p.add_argument("--" + name, default="")
     p.add_argument("--sys", default="/sys")
     p.add_argument("--auto", action="store_true")

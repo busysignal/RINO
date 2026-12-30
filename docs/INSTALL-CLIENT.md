@@ -4,12 +4,14 @@ A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC
 
 **In short:** the operator runs one line and answers the questions. The client makes its own token and registers at the server, where it **waits for approval.** A Super Admin compares a short code and clicks **Accept**. **Nobody sends a token to anybody.**
 
-| | Operator, at the site | Super Admin, on the website |
+| | Super Admin, on the website | Operator, at the site |
 |---|---|---|
-| 1 | Gets the server's address, and agrees on a site ID | Tells the operator both. Neither is a secret |
-| 2 | Runs the line in section 2, and answers the questions | |
-| 3 | Reads out the code that the installer shows, such as `K7J5-XRBC` | Sees the client on the **Admin** page, under **Clients that ask to join** |
-| 4 | Is done. The client connects by itself | Compares the code, looks at the position on the map, and clicks **Accept** |
+| 1 | **Admin** page, **Add a receiver:** enters site ID, name and frequencies, and sends the line that appears to the operator. It holds no secret | |
+| 2 | | Runs the line, confirms position and SDRs. Two or three questions |
+| 3 | Gets an email, if email is set up. Sees the client under **Clients that ask to join** | Reads out the code, such as `K7J5-XRBC`. It is in the installer and on the client's status page |
+| 4 | Clicks **Accept**, compares the code, checks the position on the map and corrects it if needed | Is done. The client connects by itself |
+
+The operator can also start without that line: section 2.
 
 ## 1. Before you begin
 
@@ -39,9 +41,10 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--server NAME` | The server's domain name |
 | `--lab ADDRESS` | A server in lab mode. `--fingerprint AA:BB:...` replaces comparing by eye |
 | `--setup` | Ask everything again |
-| `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
+| `--id`, `--name`, `--position`, `--sim` | Answers in advance: they are not asked again |
+| `--channels 441.625:162.2,144.61:162.2` | What to listen to: one frequency and tone for each SDR |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.7.1` | This release, not the newest |
+| `--release v2.8.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -53,17 +56,21 @@ It asks before it changes anything, checks each answer, and shows everything onc
 | **Where is the server?** | `1` for a lab: only an IP address is accepted. `2` for the internet: only a domain name (FQDN) is accepted, and it must exist |
 | **Site ID and name** | Short and unique, such as `NORTH-01`, and a name for the map |
 | **Position** | Of the antenna: `40.94900` or `40 56.940 N` |
-| **Which SDRs?** | It lists what it found, with serial numbers and USB ports. For each: use it or not, frequency, tone. It proposes 441.625 and 144.610 MHz with 162.2 Hz. Answer `?` to find out which dongle is which: unplug one, and it tells you |
-| **Token** | Just press Enter: the client makes its token itself. You need none from anybody |
+| **Which SDRs?** | It lists what it found, with serial numbers and USB ports, and proposes a frequency and tone for each. Enter = yes, `n` = do not use it, `c` = change frequency or tone, `?` = find out which dongle is which: unplug one, and it tells you |
+| **Mobile data?** | Whether the site is connected by LTE or 5G, and the daily limit |
 | **In a lab: the fingerprint** | Compare it with the one that the server's installer showed |
 
-It then writes `/etc/rino/receiver.conf` with the serial numbers, the token and the server, starts the client, and **asks the server to let it join.** It shows a code such as `K7J5-XRBC`:
+Nothing is asked about a token: the client makes its own. It then writes `/etc/rino/receiver.conf` with the serial numbers, the token and the server, starts the client, and **asks the server to let it join.** It shows a code such as `K7J5-XRBC`:
 
 ![Clients that ask to join](../demo/demo-11-join.png)
 
-A Super Admin opens the **Admin** page, compares the code, and clicks **Accept**. The installer sees that and finishes. You can also press Ctrl+C: the client connects by itself as soon as it is accepted. A request waits for 7 days.
+A Super Admin opens the **Admin** page and clicks **Accept**. The page shows the code and a map: compare the code with the operator's, and drag the marker if the position is wrong. The installer sees that and finishes. You can also press Ctrl+C: the client connects by itself as soon as it is accepted. Until then, its status page (section 4) shows **Waiting for approval** and the code.
 
-**Ask again.** If the server could not be reached: `sudo rino-receiver --join`. If the request was refused, or nobody answered it for 7 days, the same token is not listed a second time. Then make a new one: `sudo rino-update client --setup`, press Enter at each question, and answer `n` to "Keep the present token?".
+**If the server cannot be reached during the installation,** nothing has to be done: the client registers by itself as soon as it can. A request waits for 7 days, and the client then asks again.
+
+**If the request was refused, or the token was revoked:** the client's status page says so. It then does not ask by itself. On the client: `sudo rino-receiver --join`. After a revoked token it makes a new one.
+
+**A corrected position** counts on the server. `receiver.conf` keeps what the operator entered, with a note above it. Correct it there when you are at the site.
 
 **Accept only what you are installing yourself.** Anybody who reaches the server can send a request, but its code is then another one. The token itself is never sent or shown; the server gets only its hash.
 
@@ -80,7 +87,7 @@ What was found and chosen is noted in `/var/log/rino-install.log`, without the t
 
 **Afterwards, calibrate each SDR:** README.md, section 4.4.
 
-**Change the answers later:** `sudo rino-update client --setup`. It proposes the present values, and what was measured for each SDR stays. The token stays too, if site ID and server are the same.
+**Change the answers later:** `sudo rino-update client --setup`. It proposes the present values, and what was measured for each SDR stays. The token stays too, if site ID and server are the same. Otherwise the client makes a new one and waits to be accepted.
 
 ### Without questions
 
@@ -90,7 +97,7 @@ For scripts. All connected SDRs are used: serial numbers that begin with 70CM an
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094
 ```
 
-Then accept the client on the Admin page. `--sim` sets up pretend radios. Only for many computers that are set up by a script, without anybody to accept them: `--token TOKEN` uses a token that was made on the Admin page. It can then be read in the command line and its history.
+Then accept the client on the Admin page. `--sim` sets up pretend radios. Only for many computers that are set up by a script, without anybody to accept them: `--token TOKEN` uses a token that was made on the server with `sudo rino-ctl receiver add SITE`. It can then be read in the command line and its history.
 
 ## 4. The status page
 

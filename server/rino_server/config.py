@@ -87,6 +87,9 @@ class Config:
     logout_minutes: float  # 2.2: without activity for this long, a user is logged out. 0 = never
     brand: dict  # 2.2: the three parts of the heading: mark, title and name of the deployment
     warnings: list = field(default_factory=list)
+    join_email: bool = True  # 2.8: Super Admins get an email when a client asks to join
+    new_channels: str = ""  # 2.8: what new receivers usually listen to
+    installer_url: str = ""
     tuned: dict = field(default_factory=dict)  # 2.7: options that replace fixed values, see TUNED
     backup_folder: str = "/var/backups/rino"
     backup_keep: int = 7
@@ -148,6 +151,8 @@ TUNED = {
     ("receivers", "join_wait_days"): ("enroll", "WAIT_DAYS", 7.0, 1, 90, 1),
     ("receivers", "join_waiting"): ("enroll", "MOST_WAITING", 50, 1, 1000, 1),
     ("receivers", "join_per_hour"): ("enroll", "ADDRESS_ASKS", 20, 1, 1000, 1),
+    ("receivers", "join_emails_per_hour"): ("enroll", "MAILS", 5, 1, 100, 1),
+    ("receivers", "token_overlap_hours"): ("enroll", "OVERLAP_S", 24.0, 1, 168, 3600),
     ("receivers", "join_per_hour_all"): ("enroll", "ALL_ASKS", 200, 1, 10000, 1),
     ("network", "write_queue"): ("app", "WRITE_QUEUE", 300, 20, 10000, 1),
     ("network", "media_queue"): ("app", "MEDIA_QUEUE", 4, 1, 50, 1),
@@ -173,7 +178,7 @@ KNOWN = {
     "website": "name club status_page title about session_hours group_window_seconds",
     "network": "listen port tls_cert tls_key log_format",
     "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb archive_gb archive_days",
-    "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes",
+    "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes join_email new_channels installer_url",
     "logging": "keep_days",
     "map": "style circle_show circle_miles circle_color circle_width circle_fill tile_url attribution bloom",
     "access": "login_required mfa lab_without_app public_url shared_password_days logout_minutes trust_days",
@@ -212,6 +217,36 @@ LIMITS = {
     "locate_spread_db": ("location", "spread_db", 3, 20),
     "locate_reach_miles": ("location", "reach_miles", 1, 100),
 }
+
+
+INSTALLER = "https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh"
+
+
+def channels(text):
+    """2.8: reads frequencies with their tones, such as "441.625:162.2, 144.61:162.2".
+
+    Args:
+        text: The text to read.
+
+    Returns:
+        [(MHz, Hz), ...]
+
+    Raises:
+        ValueError: If it is something else.
+    """
+    out = []
+    for part in text.replace(";", ",").split(","):
+        if not part.strip():
+            continue
+        m = re.fullmatch(r"([0-9]{1,4}(?:\.[0-9]{1,6})?):([0-9]{2,3}(?:\.[0-9])?)", part.strip())
+        if not m or not 1 <= float(m[1]) <= 6000 or not 60 <= float(m[2]) <= 260:
+            raise ValueError(
+                f"'{part.strip()[:30]}' is not a frequency in MHz and its tone in Hz, such as 441.625:162.2"
+            )
+        out.append((float(m[1]), float(m[2])))
+    if len(out) > 20:
+        raise ValueError("at most 20 frequencies")
+    return out
 
 
 def named(title, name):
@@ -422,6 +457,15 @@ def _load(path):
         raise ValueError("[backup] folder must be a path such as /var/backups/rino")
     if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", c.backup_time):
         raise ValueError("[backup] time must be a time of day such as 03:20")
+    c.join_email = yes("receivers", "join_email", True)
+    c.new_channels = get("receivers", "new_channels", "441.625:162.2, 144.61:162.2")
+    try:
+        channels(c.new_channels)
+    except ValueError as e:
+        raise ValueError(f"[receivers] new_channels: {e}") from None
+    c.installer_url = get("receivers", "installer_url", INSTALLER)
+    if not re.fullmatch(r"https://[A-Za-z0-9._~/-]{3,200}", c.installer_url):
+        raise ValueError("[receivers] installer_url must be an address that starts with https://")
     beat = c.tuned.get(("devices", "TICK_S"), 15)
     if c.offline_minutes * 60 < 2 * beat:
         raise ValueError(

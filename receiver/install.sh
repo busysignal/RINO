@@ -14,6 +14,7 @@
 #   Without questions, for scripts: all connected SDRs are used, the first for 441.625, the second for 144.610 MHz
 #   sudo bash install.sh --yes --server rino.example.org --id NORTH-01 --position=40.949,-73.094
 #       --name "Hilltop"   name on the map          --token TOKEN   instead of making one and asking to join
+#       --channels 441.625:162.2,144.61:162.2   what to listen to: one frequency and tone for each SDR
 #       --sim              pretend radios instead of SDRs
 #
 #   --fingerprint AA:BB:..   with --lab: the server's fingerprint, instead of comparing it by eye
@@ -42,7 +43,7 @@ RELEASES=/opt/rino/releases
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' rino_receiver/__init__.py)
 STAMP=$(date +%Y%m%dT%H%M%S)
 SOAPY="" DRY="" YES="" ROLLBACK="" LAB="" SERVER="" PRINT=""
-SETUP="" ID="" NAME="" POSITION="" TOKEN="" SIM="" # 2.1: answers for the assistant, wizard.py
+SETUP="" ID="" NAME="" POSITION="" TOKEN="" CHANNELS="" SIM="" # 2.1: answers for the assistant, wizard.py
 for f in rino_receiver/__init__.py receiver.conf.example rino-receiver.service; do
     [ -r "$f" ] || fail "$f is missing next to install.sh. Install with:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash"
 done
@@ -75,6 +76,10 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --position=*) POSITION="${1#*=}" ;;
+        --channels) # 2.8: what to listen to, from the line of the website: 441.625:162.2,144.61:162.2
+            CHANNELS="${2:-}"
+            shift
+            ;;
         --token)
             TOKEN="${2:-}"
             shift
@@ -125,6 +130,16 @@ fit_settings() {
     [ -n "$was" ] || return 0
     cp -p $CONF "/etc/rino/old/receiver_replaced_$(date +%Y%m%d%H%M%S).conf"
     cp -p "$was" $CONF
+    # 2.8: a token that was renewed since then must not be lost.
+    TOKEN_LINE=$(grep -hm 1 '^token *=' "$(find /etc/rino/old -name 'receiver_replaced_*.conf' | sort | tail -n 1)") python3 - "$CONF" <<'EOF'
+import os, re, sys
+text, line = open(sys.argv[1]).read(), os.environ["TOKEN_LINE"]
+if line:
+    text = re.sub(r"(?m)^token *=.*$", lambda _: line, text, count=1)
+    with open(sys.argv[1], "r+") as fh:
+        fh.write(text)
+        fh.truncate()
+EOF
     echo "Version $old does not know all options of the present settings, so its own settings file is back: $was"
 }
 
@@ -264,7 +279,7 @@ if [ -n "$ASK" ]; then
     [ -z "$YES" ] || MORE+=(--auto)
     [ -z "$SIM" ] || MORE+=(--sim)
     wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id "$ID" --name "$NAME" \
-        --position="$POSITION" --token "$TOKEN" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
+        --position="$POSITION" --token "$TOKEN" --channels "$CHANNELS" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
         || { [ $? = 4 ] && NO_SDR=1; } || exit 1
 fi
 
@@ -454,7 +469,7 @@ settings update --conf $CONF --example receiver.conf.example --known receiver.co
     || echo "The settings file stays as it was. The new options are in $NEW/receiver.conf.example"
 # What is changed on the dashboard is noted in the settings file, by a small program with the right to do so.
 install -d -o rino -g rino -m 755 "$FOLDER/remote"
-sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.path >/etc/systemd/system/rino-conf-receiver.path
+sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#; s#@TOKEN@#$FOLDER/remote/token.json#" rino-conf-receiver.path >/etc/systemd/system/rino-conf-receiver.path
 sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.service >/etc/systemd/system/rino-conf-receiver.service
 
 # -----------------------------------------------------------------------------

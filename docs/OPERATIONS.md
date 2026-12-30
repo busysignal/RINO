@@ -78,9 +78,9 @@ A token is the password of one client. The client makes it itself; the server ke
 
 | Situation | What to do |
 |---|---|
-| Give a client a new token | **At the site:** `sudo rino-update client --setup`, press Enter at each question, and answer `n` to "Keep the present token?". Then accept it on the Admin page after comparing the code. Until then its recordings wait at the site |
-| A computer was stolen, or a token became known | **On the Admin page:** **Revoke token**, or `sudo rino-ctl receiver revoke SITE`. It cannot report from that moment. If the computer is still yours, give it a new token as above |
-| An operator leaves | The same: revoke, and a new token if the site goes on |
+| Change a token | **Admin page, New token.** The client makes a new one with its next heartbeat. The one before works for another 24 hours, so nothing is lost. The client needs 2.8 or later |
+| A computer was stolen, or a token became known | **Admin page, Revoke token,** or `sudo rino-ctl receiver revoke SITE`. It cannot report from that moment, and its status page says so. If the computer is still yours: `sudo rino-receiver --join` on it makes a new token and asks to join again |
+| An operator leaves | The same: revoke, then join again if the site goes on |
 | A guest site for a month | Accept it as always, and revoke its token at the end |
 
 Change tokens once a year. A receiver that is not accepted keeps its recordings, and sends them when it is.

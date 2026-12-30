@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from aiohttp import web
 
-from . import __version__, checks, devices
+from . import __version__, checks, devices, enroll
 from . import db as store
 from .accounts import Accounts, Problem, extra_pages, fail, page_file
 from .analysis import Analysis
@@ -254,6 +254,9 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                     # 2.1: an installer that looks whether it was accepted
                     if path != "/api/v1/hello":
                         await self.note_stranger(site)
+                    else:  # 2.8: the client shows on its status page what it waits for
+                        why = await self.read(enroll.state, site, store.hash_token(token))
+                        return fail("unknown site id or token", 401, state=why)
                     raise web.HTTPUnauthorized(text="unknown site id or token")
                 request["site"] = site
             else:
@@ -506,9 +509,13 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             before = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
             changed = store.save_heartbeat(db, site, h, self.cfg.position_tolerance_m)
             devices.record_heartbeat(db, site, before, h, store.ADDRESS.get())
-            return changed, devices.sync(db, site, before, h)
+            r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
+            more = {"new_token": True} if r["renew"] else {}
+            if store.corrected(r, h["lat"], h["lon"], self.cfg.position_tolerance_m):
+                more["position"] = [r["appr_lat"], r["appr_lon"]]
+            return changed, devices.sync(db, site, before, h), more
 
-        changed, (command, busy, news) = await self.write(work)
+        changed, (command, busy, news), more = await self.write(work)
         await self.publish_receivers()
         if news:
             self.settings_changed()
@@ -520,6 +527,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             "max_upload_mb": self.cfg.max_upload_mb,
             "every": devices.TICK_S,  # 2.7: seconds between two heartbeats
             "deployment": self.mark(),
+            **more,  # 2.8: make a new token; the position was corrected on the website
         }
         if command:
             answer["settings"] = command

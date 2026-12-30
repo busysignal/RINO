@@ -25,7 +25,9 @@ Answer: `{"ok": true, "time": ..., "max_upload_mb": 100}`. Since 2.0 it can also
 
 The code is the first 5 bytes of SHA-256 of `rino join SITE TOKEN_SHA256`, as base32 with a dash.
 
-`GET /api/v1/hello`, with site ID and token as always, answers 200 once the client is accepted, and 401 before.
+`GET /api/v1/hello`, with site ID and token as always, answers 200 once the client is accepted, and 401 before. Since 2.8 the 401 has a `state`: `waiting`, `refused`, `revoked` (this token will never work again) or `unknown` (it has not asked, or nobody answered within 7 days). A request to join with a token that was used before gets 409 with `new_token`: the client must make another.
+
+**New token** (2.8): if the answer to a heartbeat has `new_token`, the client makes one and sends its hash with `POST /api/v1/token`, `{"token_sha256": ...}`, signed in with the present one. The present one works for another 24 hours. `position` in that answer is the place that a Super Admin has corrected.
 
 ### Settings from the dashboard (since 2.0)
 

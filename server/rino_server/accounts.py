@@ -1627,6 +1627,18 @@ class Accounts:
                 "users": users,
                 "receivers": sites,
                 "waiting": await self.read(enroll.waiting),
+                # 2.8: receivers that shall make a new token, and what new ones usually listen to
+                "renew": await self.read(
+                    lambda db: [
+                        r["site_id"]
+                        for r in db.execute(
+                            "SELECT site_id FROM receivers WHERE renew IS NOT NULL"
+                        )
+                    ]
+                ),
+                "channels": self.cfg.new_channels,
+                "join_mail": self.cfg.mail_enabled and self.cfg.join_email,
+                "tiles": {"url": self.cfg.tile_url, "text": self.cfg.tile_attribution},
                 "shared": shared
                 and {
                     k: shared[k]

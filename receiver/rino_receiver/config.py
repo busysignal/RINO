@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from . import clock, conffile
+from . import clock, conffile, joining
 
 MAX_SDRS = 3  # unless [site] max_sdrs says something else
 # driver: (default sample rate, the sample rates the hardware accepts)
@@ -83,6 +83,7 @@ class Config:
     sdrs: list
     rejected_keep_days: float = 30
     log_format: str = "text"
+    token_in_file: str = ""  # 2.8: as it stands in receiver.conf, see joining.py
     tuned: dict = field(default_factory=dict)  # 2.7: options that replace fixed values, see TUNED
     warnings: list = field(default_factory=list)
     remote_allow: bool = True
@@ -464,6 +465,7 @@ def _build(cp):
     limit = cp.getfloat("upload", "daily_limit_gb", fallback=5)
     if limit != 0 and not 0.05 <= limit <= 10000:
         raise ConfigError("[upload] daily_limit_gb must be 0 (no limit) or at least 0.05")
+    folder = cp.get("recording", "directory", fallback="/var/lib/rino-receiver").strip()
     return Config(
         tuned=values,
         cellular=cp.getboolean("upload", "cellular", fallback=False),
@@ -480,9 +482,10 @@ def _build(cp):
         lat=lat,
         lon=lon,
         url=url,
-        token=need("server", "token"),
+        token=joining.present(folder, need("server", "token")),
+        token_in_file=need("server", "token"),
         ca_file=cp.get("server", "ca_file", fallback="").strip(),
-        rec_dir=cp.get("recording", "directory", fallback="/var/lib/rino-receiver").strip(),
+        rec_dir=folder,
         pre_s=rec("pre_seconds", 0.5, 0, 5),
         max_s=rec("max_seconds", 300, 1, 36000),
         local_keep_days=rec("local_keep_days", 7, 0, 3650),

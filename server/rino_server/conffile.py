@@ -602,13 +602,14 @@ def listing(text, website, hidden=SECRET):
     return out[1:]
 
 
-def main(package, load, missing):
+def main(package, load, missing, more=None):
     """Runs the command line. Called by each package with its own loader.
 
     Args:
         package: Name of the package.
         load: The function that loads a settings file.
         missing: See merge().
+        more: What else "note" does with the text of the file, or None.
     """
     ap = argparse.ArgumentParser(prog=f"python3 -m {package}.settings")
     sub = ap.add_subparsers(dest="what", required=True)
@@ -633,6 +634,8 @@ def main(package, load, missing):
         save(a.conf, put(old, a.section, a.name, a.value))
         return 0
     new = annotate(old, from_website(a.website))
+    if more:
+        new = more(new)
     if new != old:
         save(a.conf, new)
         print(f"{a.conf}: the notes about the website's settings are up to date.")

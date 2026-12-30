@@ -11,6 +11,8 @@ has another code. The answer is the same for every site ID, so it does not tell 
 
 import base64
 import hashlib
+import shlex
+import ssl
 import json
 import re
 import time
@@ -19,10 +21,17 @@ from aiohttp import web
 
 from . import checks
 from . import db as store
-from .accounts import Problem, fail
+from .accounts import Problem, count_attempts, fail
+from .config import channels, private_address
 
 WAIT_DAYS, MOST_WAITING = 7, 50
 ADDRESS_ASKS, ALL_ASKS = 20, 200  # requests in an hour, from one address and from all
+MAILS = 5  # emails about clients that ask to join, in an hour
+OVERLAP_S = 86400  # after a change the token before goes on working for this long
+LAB_CA = (
+    "/var/www/rino-acme/rino-lab-ca.crt"  # the public half, which clients fetch from here, too
+)
+NAME_RE = re.compile(r"[^\x00-\x1f\x7f]{0,80}")
 SITE_RE = re.compile(r"[A-Z0-9][A-Z0-9-]{1,31}")
 
 
@@ -64,21 +73,63 @@ def waiting(db):
     ]
 
 
+def state(db, site, token):
+    """2.8: says why a client is not accepted. Only who has its token can ask.
+
+    Args:
+        db: Open database connection.
+        site: Its site ID.
+        token: Hash of its token.
+
+    Returns:
+        "waiting", "refused", "revoked" (this token will never work again), or "unknown": the client has
+        not asked yet, or nobody has answered in time.
+    """
+    if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token,)).fetchone():
+        return "revoked"
+    row = db.execute(
+        "SELECT state, created FROM enrollments WHERE token=? AND site_id=?", (token, site)
+    ).fetchone()
+    if row and row["state"] == "refused":
+        return "refused"
+    fresh = row and row["created"] > time.time() - WAIT_DAYS * 86400
+    return "waiting" if fresh and row["state"] == "waiting" else "unknown"
+
+
 def ask(db, e, address):
     """Notes a request.
 
-    A new one of the same site from the same address takes the place of the one before.
+    A new one of the same site from the same address takes the place of the one before. 2.8: one that was
+    refused, or that nobody has answered in time, is listed again.
+
+    Args:
+        db: Open database connection.
+        e: The request.
+        address: Where it comes from.
+
+    Returns:
+        Whether it is news for the Super Admins.
+
+    Raises:
+        Problem: If the token cannot be used any more, or too many clients wait.
     """
+    if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (e["token"],)).fetchone():
+        raise Problem(
+            "This token was used before, or was revoked. The client must make a new one.",
+            409,
+            new_token=True,
+        )
     db.execute(
         "UPDATE enrollments SET state='replaced' WHERE state='waiting' AND site_id=? AND address=? AND token<>?",
         (e["site_id"], address, e["token"]),
     )
-    if db.execute("SELECT 1 FROM enrollments WHERE token=?", (e["token"],)).fetchone():
-        return  # the installer asks again after a lost answer
+    if state(db, e["site_id"], e["token"]) == "waiting":
+        return False  # the client asks again after a lost answer
     if len(waiting(db)) >= MOST_WAITING:
         raise Problem(
             "Too many clients are waiting. A Super Admin must accept or refuse some first.", 429
         )
+    db.execute("DELETE FROM enrollments WHERE token=?", (e["token"],))
     db.execute(
         """INSERT INTO enrollments(created,site_id,name,lat,lon,token,version,sdrs,address)
         VALUES(?,?,?,?,?,?,?,?,?)""",
@@ -101,10 +152,25 @@ def ask(db, e, address):
         e["site_id"],
         f"code {code(e['site_id'], e['token'])}",
     )
+    return True
 
 
-def decide(db, number, accept, actor):
-    """Accepts or refuses. Returns the site ID."""
+def decide(db, number, accept, actor, position=None):
+    """Accepts or refuses a client.
+
+    Args:
+        db: Open database connection.
+        number: Number of the request.
+        accept: Whether to accept it.
+        actor: Who decides, for the log.
+        position: 2.8: (latitude, longitude) of the antenna, if a Super Admin has corrected it.
+
+    Returns:
+        The site ID.
+
+    Raises:
+        Problem: If the request does not wait any more.
+    """
     found = next((w for w in waiting(db) if w["id"] == number), None)
     if not found:
         raise Problem("This request is no longer waiting. Look at the list again.", 404)
@@ -121,11 +187,46 @@ def decide(db, number, accept, actor):
         f"code {found['code']}, asked from {row['address']}",
     )
     if accept:
+        said = (row["lat"], row["lon"])
         if not found["known"]:
-            store.add_receiver(db, site, actor, (row["lat"], row["lon"]), row["name"])
+            store.add_receiver(db, site, actor)
         # A known site keeps its approved position: a different one has to be approved as always.
+        if position or not found["known"]:
+            store.approve_receiver(
+                db, site, actor, position or said, row["name"], position and said
+            )
         store.set_receiver_token(db, site, actor, row["token"])
     return site
+
+
+def lab_fingerprint():
+    """2.8: returns the fingerprint of the lab's certificate authority, or nothing. It is no secret."""
+    try:
+        with open(LAB_CA) as fh:
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert(fh.read())).hexdigest().upper()
+    except (OSError, ValueError):
+        return ""
+
+
+def renewal(db, site):
+    """2.8: returns whether a client shall make a new token.
+
+    Args:
+        db: Open database connection.
+        site: Its site ID.
+    """
+    r = db.execute("SELECT renew FROM receivers WHERE site_id=?", (site,)).fetchone()
+    return bool(r and r["renew"])
+
+
+def new_enough(version):
+    """2.8: returns whether a client can make a new token by itself.
+
+    Args:
+        version: The version that it reports.
+    """
+    m = re.match(r"(\d+)\.(\d+)", version or "")
+    return bool(m) and (int(m[1]), int(m[2])) >= (2, 8)
 
 
 class Enroll:
@@ -137,7 +238,9 @@ class Enroll:
             web.post("/api/v1/enroll", self.enroll),
             web.get("/api/v1/hello", self.hello),
             web.post("/api/admin/enrollment", self.admin_enrollment),
+            web.post("/api/v1/token", self.take_token),
             web.post("/api/admin/token", self.admin_token),
+            web.post("/api/admin/invite", self.admin_invite),
         ]
 
     async def enroll(self, request):
@@ -168,11 +271,74 @@ class Enroll:
             "version": checks.text(b.get("version"), "version", 20) or "",
             "sdrs": [checks.text(s, "sdr", 120, True) for s in sdrs],
         }
-        await self.write(ask, e, address)
-        self.settings_changed()
+        if await self.write(ask, e, address):
+            self.settings_changed()
+            if self.cfg.mail_enabled and self.cfg.join_email:
+                self.later(self.tell_admins(e))
         return web.json_response(
             {"ok": True, "code": code(site, token), "days": WAIT_DAYS}, status=202
         )
+
+    async def tell_admins(self, e):
+        """2.8: tells all Super Admins by email that a client waits.
+
+        Args:
+            e: The request.
+        """
+
+        def who(db):
+            """Returns the addresses, or none if there were too many emails already."""
+            if not count_attempts(db, [("join mail", MAILS, 3600)]):
+                return []
+            return [
+                r["email"]
+                for r in db.execute(
+                    "SELECT email FROM users WHERE role='admin' AND disabled=0 AND email<>''"
+                )
+            ]
+
+        text = (
+            f"A client asks to join {self.mark()}:\n\n"
+            f"  Site ID:   {e['site_id']}\n  Name:      {e['name']}\n"
+            f"  Position:  {e['lat']:.5f}, {e['lon']:.5f}\n\n"
+            "Anybody can send such a request. Ask the operator which code the client shows, compare it with "
+            f"the one on the Admin page, and accept the client there:\n\n  {self.cfg.public_url}/admin\n\n"
+            f"The request waits for {WAIT_DAYS:g} days.\n"
+        )
+        for address in await self.write(who):
+            await self.mail(address, f"{self.mark()}: {e['site_id']} asks to join", text)
+
+    async def take_token(self, request):
+        """2.8: a client has made a new token, because the website asked for it.
+
+        The one before goes on working for a while, so nothing is lost when the answer is.
+
+        Args:
+            request: The HTTP request, signed in with the present token.
+        """
+        site, b = request["site"], await self.json_body(request)
+        token = str(b.get("token_sha256", ""))
+        if not re.fullmatch(r"[0-9a-f]{64}", token):
+            raise web.HTTPBadRequest(text="token_sha256 is wrong")
+
+        def work(db):
+            """Stores its hash.
+
+            Args:
+                db: Open database connection.
+            """
+            now = db.execute("SELECT token FROM receivers WHERE site_id=?", (site,)).fetchone()
+            if now["token"] == token:
+                return  # asked again after a lost answer
+            if not renewal(db, site):
+                raise Problem("Nobody has asked for a new token.", 409)
+            if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token,)).fetchone():
+                raise Problem("This token was used before.", 409)
+            store.set_receiver_token(db, site, f"receiver {site}", token, OVERLAP_S)
+            db.execute("UPDATE receivers SET renew=NULL WHERE site_id=?", (site,))
+
+        await self.write(work)
+        return web.json_response({"ok": True})
 
     async def hello(self, request):
         """Tells a client that its token works."""
@@ -187,52 +353,87 @@ class Enroll:
         b, me = await self.json_body(request), request["user"]
         if b.get("action") not in ("accept", "refuse") or not isinstance(b.get("id"), int):
             return fail("Unknown action.")
-        site = await self.write(decide, b["id"], b["action"] == "accept", me)
+        position = None
+        if b.get("lat") is not None or b.get("lon") is not None:
+            try:
+                position = (
+                    checks.number(b.get("lat"), "latitude", -90, 90, True),
+                    checks.number(b.get("lon"), "longitude", -180, 180, True),
+                )
+            except web.HTTPException as e:
+                return fail(e.text)
+        site = await self.write(decide, b["id"], b["action"] == "accept", me, position)
         await self.publish_receivers()
         return web.json_response({"ok": True, "site": site})
 
     async def admin_token(self, request):
-        """A token made on the website, for a new site or a known one.
+        """2.8: asks a client to make a new token. It does so with its next heartbeat.
 
-        It is shown once and never stored.
+        No token is ever shown on the website. For scripts there is rino-ctl receiver new-token.
+
+        Args:
+            request: The HTTP request.
         """
         b, me = await self.json_body(request), request["user"]
         site = str(b.get("site", "")).strip().upper()
-        if not SITE_RE.fullmatch(site):
-            return fail("A site ID has 2 to 32 letters, digits and dashes, such as NORTH-01.")
-        try:
-            overlap = checks.number(b.get("overlap_hours"), "overlap", 0, 168) or 0
-            days = checks.number(b.get("days"), "days", 1, 3650)
-        except web.HTTPException:
-            return fail(
-                "The old token can go on working for 0 to 168 hours, and the new one can last 1 to 3650 days."
-            )
 
         def work(db):
-            """Adds the site if it is new, and makes its token.
+            """Notes it.
 
             Args:
                 db: Open database connection.
-
-            Returns:
-                (whether the site is new, the token).
             """
-            new = not db.execute("SELECT 1 FROM receivers WHERE site_id=?", (site,)).fetchone()
-            if new and b.get("known"):
-                raise Problem(f"There is no receiver {site}.", 404)
-            if not new and not b.get("known"):
+            r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
+            if not r:
+                raise Problem("There is no such receiver.", 404)
+            if not new_enough(r["version"]):
                 raise Problem(
-                    f"{site} exists already. To give it a new token, use the button in its row.",
+                    f"{site} runs {r['version'] or 'an unknown version'}. Clients can do this from 2.8 on, so "
+                    "update it first: sudo rino-update",
                     409,
                 )
-            if new:
-                store.add_receiver(db, site, me)
-            return new, store.new_receiver_token(
-                db, site, me, overlap * 3600, days and time.time() + days * 86400
-            )
+            db.execute("UPDATE receivers SET renew=? WHERE site_id=?", (time.time(), site))
+            store.audit(db, me, "new token asked for", site)
 
-        new, token = await self.write(work)
-        await self.publish_receivers()
-        return web.json_response(
-            {"site": site, "new": new, "token": token, "url": self.cfg.public_url}
-        )
+        await self.write(work)
+        return web.json_response({"ok": True, "site": site})
+
+    async def admin_invite(self, request):
+        """2.8: writes the line that an operator runs to set up a new receiver. It holds no secret.
+
+        Args:
+            request: The HTTP request.
+        """
+        b = await self.json_body(request)
+        site, name = (str(b.get(k) or "").strip() for k in ("site", "name"))
+        site = site.upper()
+        if not SITE_RE.fullmatch(site):
+            return fail("A site ID has 2 to 32 letters, digits and dashes, such as NORTH-01.")
+        if not NAME_RE.fullmatch(name):
+            return fail("The name may have up to 80 characters, in one line.")
+        try:
+            found = channels(str(b.get("channels") or ""))
+        except ValueError as e:
+            return fail(str(e))
+        if await self.read(
+            lambda db: db.execute("SELECT 1 FROM receivers WHERE site_id=?", (site,)).fetchone()
+        ):
+            return fail(
+                f"{site} exists already. For another computer at the same site, use its site ID in the "
+                "client's installer.",
+                409,
+            )
+        url = self.cfg.public_url or f"https://{request.host}"
+        host = url.removeprefix("https://")
+        words = ["--server", host]
+        if private_address(url):
+            words = ["--lab", host]
+            if shown := lab_fingerprint():  # otherwise the operator compares it by eye
+                words += ["--fingerprint", shown]
+        words += ["--id", site]
+        if name:
+            words += ["--name", name]
+        if found:
+            words += ["--channels", ",".join(f"{f:g}:{t:g}" for f, t in found)]
+        line = f"curl -fsSL {self.cfg.installer_url} | sudo bash -s -- {shlex.join(words)}"
+        return web.json_response({"line": line, "site": site})
