@@ -9,6 +9,7 @@ import time
 from aiohttp import web
 
 from . import __version__, build, devices
+from .maplink import link_alerts
 from . import db as store
 
 
@@ -74,7 +75,7 @@ class Health:
                 missing,
                 conflicts,
                 store.receivers(db),
-                devices.device_alerts(db) + self.access_alerts(db),
+                devices.device_alerts(db) + self.access_alerts(db) + link_alerts(db),
             )
 
         used, flagged, archive, missing, conflicts, sites, more = await self.read(work)
@@ -86,10 +87,12 @@ class Health:
             self.log_checked = time.monotonic()
             self.log_state = await self.read(store.verify_log)
         entries, broken = self.log_state
+        alerts += self.watch.alerts()
         if broken:
             alerts.insert(0, f"THE LOG WAS TAMPERED WITH OR DAMAGED: {broken}.")
         return {
             "log": {"entries": entries, "problem": broken},
+            "security": self.watch.summary(),
             "release": build.release(__version__),
             "version": __version__,
             "uptime_s": round(time.time() - self.metrics["started"]),
@@ -194,6 +197,17 @@ class Health:
         # Then each site.
         for s in sites:
             h, name = s["health"], s["site_id"]
+            found = re.match(r"(\d+)\.(\d+)", s["version"] or "")  # 3.0
+            if found and (int(found[1]), int(found[2])) < (3, 0):
+                old = (int(found[1]), int(found[2])) < (2, 5)
+                out.append(
+                    f"{name} runs {s['version']}"
+                    + (", which is no longer supported" if old else "")
+                    + ". Update it: sudo rino-update"
+                )
+            if s["isolated"]:
+                out.append(f"{name} is isolated: nothing that it sends is accepted.")
+                continue
             if s["status"] != "approved":
                 out.append(
                     f"{name} is not trusted: "
@@ -227,6 +241,30 @@ class Health:
                 if not d["ok"]:
                     out.append(f"{name} {d['name']}: {d['error'] or 'not working'}.")
         return out
+
+    async def tell_alerts(self):
+        """3.0: sends security alerts by email, if [logging] alert_email is on: at most one message an hour."""
+        words = [w for w in self.watch.alerts()]
+        now = time.time()
+        if not (words and self.cfg.alert_email and self.cfg.mail_enabled):
+            return
+        if now < self.mailed_at + 3600:
+            return
+        self.mailed_at = now
+        to = await self.read(
+            lambda db: [
+                r["email"]
+                for r in db.execute(
+                    "SELECT email FROM users WHERE role='admin' AND disabled=0 AND email<>''"
+                )
+            ]
+        )
+        text = (
+            "\n".join(words)
+            + f"\n\nSee Health on the Admin page:\n\n  {self.cfg.public_url}/admin\n"
+        )
+        for address in to:
+            self.later(self.mail(address, f"{self.mark()}: security alert", text))
 
     async def audit_log(self, request):
         """The log, newest first. ?q= searches, ?before= goes further back, .csv downloads it."""

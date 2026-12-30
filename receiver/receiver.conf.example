@@ -82,6 +82,11 @@ url = https://rino.example.org
 # make one with  openssl rand -hex 32  and then run  sudo rino-receiver --join
 token = PASTE-TOKEN-HERE
 
+# The invitation from a Super Admin, such as K7QF-2MXA-LQ4T-WBCD. It works once,
+# and is needed only to ask to join. The installer fills it in, and so does
+#     sudo rino-receiver --join --invite CODE
+invite =
+
 # Only if the server uses a private (self-signed) certificate:
 # the path of that certificate on this computer. Otherwise leave it empty.
 # The installer fills it in for a test network:  sudo rino-update client --lab SERVER-IP

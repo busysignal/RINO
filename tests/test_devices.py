@@ -375,7 +375,7 @@ def test_rights_of_every_role_on_every_route(tmp_path):
             ("GET", "/api/device/{site}/report.csv"),
         } | {x for x in got["sue"] if "/api/analysis" in x[1]}
         # 2.6: the Signal Analysis page exists only for Super Admins and Super Users.
-        assert len({x for x in got["sue"] if "analysis" in x[1]}) == 9
+        assert len({x for x in got["sue"] if "analysis" in x[1]}) == 11
         for who in (guest, shared):
             assert (await who("/api/analysis"))[0] == (await who("/api/nothing"))[0] == 404
             assert (await who("/analysis"))[0] == (await who("/nothing"))[0] == 404

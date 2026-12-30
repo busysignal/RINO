@@ -52,6 +52,12 @@ def report(i, **kw):
     return {**r, **kw}
 
 
+def sigmf(**about):
+    """A description that fits report()."""
+    about = {"core:datatype": "ci16_le", "core:sample_rate": 24000, **about}
+    return {"global": about, "captures": [{"core:sample_start": 0}], "annotations": []}
+
+
 class Site:
     """A receiver, as the server sees one."""
 
@@ -303,13 +309,13 @@ def test_cr004_finished_observations_never_change(tmp_path):
             (await a.iq(i, body)) == (200, '{"ok": true, "iq": "stored"}') == (await a.iq(i, body))
         )
         assert (await a.iq(i, body[::-1]))[0] == 409  # another recording
-        meta = json.dumps({"global": {}})
+        meta, other = json.dumps(sigmf()), json.dumps(sigmf(x=1))
         assert (
             (await a("PUT", f"reception/{i}/meta", meta))[0]
             == 200
             == (await a("PUT", f"reception/{i}/meta", meta))[0]
         )
-        assert (await a("PUT", f"reception/{i}/meta", "{}"))[0] == 409 and (
+        assert (await a("PUT", f"reception/{i}/meta", other))[0] == 409 and (
             await a("PUT", f"reception/{i}/meta", "no")
         )[0] == 400
         with open(srv.storage.path(i) + ".sigmf-data", "rb") as fh:
@@ -467,7 +473,7 @@ def test_cr005_backup_and_restore(tmp_path):
     f, m = backup.create(cfg, str(live / "server.conf"), str(tmp_path / "b"), str(key))
     assert (
         os.path.basename(f).startswith("RINO_20")
-        and "_v2.8.0_backup_" in f
+        and "_v3.0.0_backup_" in f
         and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     )
     raw = open(f, "rb").read()
@@ -775,8 +781,8 @@ def test_cr009_malformed_input_changes_nothing(tmp_path):
         for body in (b"", b"[]", b"{", b"null", b"\xff", b'{"id": NaN}', b"[" * 5000):
             assert (
                 (await a("POST", "reception", body))[0]
-                == 400
                 == (await a("POST", "heartbeat", body))[0]
+                == 415
             ), body[:9]
         for extra in (
             {"position": (91, 0)},
@@ -919,7 +925,7 @@ def test_cr022_health_and_support_bundle(tmp_path):
             name, data = support.bundle(srv.cfg, str(tmp_path / "server.conf"))
         finally:
             monkey.undo()
-        assert name.startswith("RINO_20") and name.endswith("_v2.8.0_support_server.tar.gz")
+        assert name.startswith("RINO_20") and name.endswith("_v3.0.0_support_server.tar.gz")
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             text = "".join(tar.extractfile(m).read().decode() for m in tar)
         for private in (
@@ -992,7 +998,7 @@ def test_25_the_file_must_have_the_guid_of_the_report(tmp_path):
         assert (await a.send(r))[0] == 200
 
         async def meta(guid):
-            body = json.dumps({"global": {"rino:guid": guid}} if guid else {}).encode()
+            body = json.dumps(sigmf(**{"rino:guid": guid})).encode()
             return (await a("PUT", f"reception/{r['id']}/meta", body))[0]
 
         assert await meta(G2) == 400

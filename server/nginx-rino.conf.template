@@ -15,8 +15,11 @@ map $upstream_http_x_content_type_options $rino_nosniff { "" nosniff; }
 map $upstream_http_referrer_policy $rino_referrer { "" strict-origin-when-cross-origin; }
 map $upstream_http_content_security_policy $rino_csp { "" "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"; }
 
-# At most 60 connections at once from one address.
+# At most 120 connections at once from one address, and 3.0: 50 requests in a second on average, with room for
+# 400 at once. That is enough for a club with many maps open, or several receivers, behind one address. RINO
+# itself limits each receiver, and wrong tokens.
 limit_conn_zone $binary_remote_addr zone=rino_conn:1m;
+limit_req_zone $binary_remote_addr zone=rino_req:5m rate=50r/s;
 
 #BEGIN-DEFAULT
 # Anything that does not ask for this server by its FQDN gets no answer.
@@ -76,7 +79,10 @@ server {
     add_header X-Content-Type-Options $rino_nosniff always;
     add_header Referrer-Policy $rino_referrer always;
     add_header Content-Security-Policy $rino_csp always;
-    limit_conn rino_conn 60;
+    limit_conn rino_conn 120;
+    limit_conn_status 429;
+    limit_req zone=rino_req burst=400 nodelay;
+    limit_req_status 429;
 
     # --- Passed to the RINO application, reachable only on this machine ---
     proxy_http_version 1.1;

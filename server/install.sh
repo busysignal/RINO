@@ -434,7 +434,7 @@ fi
 if [ -n "$OLD_VERSION" ] && [ -e $CONF ]; then
     install -d -o root -g rino -m 750 /etc/rino/old
     cp -p $CONF "/etc/rino/old/server_${OLD_VERSION}_$STAMP.conf"
-    find /etc/rino/old -name 'server_*.conf' -printf '%T@ %p\n' | sort -n | head -n -20 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+    find /etc/rino/old -name 'server_*.conf' -printf '%T@ %p\n' | sort -n | head -n -3 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 fi
 
 # Runs the program that writes settings files.
@@ -527,6 +527,8 @@ EOF
 chmod 755 /usr/local/bin/rino-ctl /usr/local/bin/rino-backup
 # 2.1.2: the command that updates from GitHub
 if [ -r ../rino-update.sh ]; then install -m 755 ../rino-update.sh /usr/local/bin/rino-update; fi
+# 3.0: the keys that must have signed the next release. This one was checked already.
+if grep -qs '^rino-release ssh-' ../release-keys; then install -m 644 ../release-keys /etc/rino/release-keys; fi
 install -m 644 rino-backup.service rino-backup.timer /etc/systemd/system/
 
 # 2.7: the settings file is written anew, with every option of this version and its explanation. What is set
@@ -716,7 +718,7 @@ Next:
   sudo rino-ctl user add NAME --admin   (yourself, as Super Admin$([ "$APP" = yes ] || echo "; have an authenticator app ready"))
 Then on each client:
   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
-It asks to join, and you accept it on the Admin page of the website.
+Use the line that "Add a receiver" on the Admin page makes: it holds the invitation. The client then asks to join, and you accept it there.
 Add other people there, too. Status page of this server:  https://$FQDN/status
 Backups: see "Backups" in README.md.
 EOF

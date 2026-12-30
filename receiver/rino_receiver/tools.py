@@ -238,6 +238,7 @@ def _redact(text, cfg):
     host = cfg.url.split("//")[-1].split(":")[0]
     for secret, word in (
         (cfg.token, "[token]"),
+        (cfg.invite, "[invitation]"),
         (cfg.url, "[server]"),
         (host, "[server]"),
         (cfg.site_id, "SITE-X"),

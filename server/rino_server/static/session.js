@@ -63,7 +63,9 @@ function verify(app) {
       {},
       el("h2", {textContent: "Confirm that it is you"}),
       el("p", {
-        textContent: "Changes to users, sites and settings need this once every 15 minutes.",
+        textContent: app
+          ? "Important changes need a new code from your authenticator app, once after each login."
+          : "Changes to users, sites and settings need this from time to time.",
       }),
       form,
     );

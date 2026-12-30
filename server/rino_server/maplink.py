@@ -33,16 +33,20 @@ VIEWER_PATHS = ("/map", "/api/state", "/api/stream", "/static/view.js")
 def present_link(db):
     """Returns the row of the link that works now, or None."""
     return db.execute(
-        "SELECT * FROM map_links WHERE revoked=0 ORDER BY id DESC LIMIT 1"
+        """SELECT * FROM map_links WHERE revoked=0 AND (expires IS NULL OR expires>?)
+        ORDER BY id DESC LIMIT 1""",
+        (time.time(),),
     ).fetchone()
 
 
-def new_link(db, actor):
+def new_link(db, actor, days=None, names=True):
     """Makes a new key and ends the one before it.
 
     Args:
         db: Open database connection.
         actor: Who does it, for the log.
+        days: 3.0: after how many days it ends by itself. None = only by hand.
+        names: 3.0: whether visitors see the names and IDs of the sites.
 
     Returns:
         The key. Only its hash is stored, so it is shown just once.
@@ -50,11 +54,33 @@ def new_link(db, actor):
     end_link(db, actor, quiet=True)
     key = secrets.token_urlsafe(24)
     n = db.execute(
-        "INSERT INTO map_links(hash,created,created_by) VALUES(?,?,?)",
-        (store.hash_token(key), time.time(), actor),
+        "INSERT INTO map_links(hash,created,created_by,expires,names) VALUES(?,?,?,?,?)",
+        (
+            store.hash_token(key),
+            time.time(),
+            actor,
+            days and time.time() + days * 86400,
+            int(names),
+        ),
     ).lastrowid
-    store.audit(db, actor, "map link created", f"map link {n}")
+    store.audit(
+        db,
+        actor,
+        "map link created",
+        f"map link {n}",
+        (f"for {days:g} days" if days else "without an end")
+        + (", with names" if names else ", without names"),
+    )
     return key
+
+
+def map_ended(db):
+    """3.0: returns whether no map link works. Maps that are still open then close.
+
+    Args:
+        db: Open database connection.
+    """
+    return present_link(db) is None
 
 
 def end_link(db, actor, quiet=False):
@@ -75,6 +101,20 @@ def end_link(db, actor, quiet=False):
     elif not quiet:
         raise Problem("There is no map link.", 409)
     db.execute("DELETE FROM sessions WHERE user LIKE ?", (VIEWER + "%",))
+
+
+def link_alerts(db):
+    """3.0: reminds of a map link that never ends.
+
+    Args:
+        db: Open database connection.
+    """
+    row = present_link(db)
+    if not row or row["expires"]:
+        return []
+    return [
+        "The map link has no end date. If it is not meant to work for ever, make a new one on the Admin page."
+    ]
 
 
 def visitors(db):
@@ -101,9 +141,10 @@ def viewer_session(db, digest, now):
         The session as session() in accounts.py describes it, or None.
     """
     row = db.execute(
-        """SELECT s.token, m.id AS number FROM sessions s JOIN map_links m ON s.user=?||m.id
-        WHERE s.token=? AND s.expires>? AND m.revoked=0""",
-        (VIEWER, digest, now),
+        """SELECT s.token, m.id AS number, m.names FROM sessions s JOIN map_links m ON s.user=?||m.id
+        WHERE s.token=? AND s.expires>? AND m.revoked=0
+        AND (m.expires IS NULL OR m.expires>?)""",
+        (VIEWER, digest, now, now),
     ).fetchone()
     return row and {
         "name": f"Map link {row['number']}",
@@ -114,6 +155,7 @@ def viewer_session(db, digest, now):
         "verified": 0,
         "email": "",
         "mfa_secret": None,
+        "names": bool(row["names"]),
     }
 
 
@@ -125,13 +167,14 @@ def rough(degrees):
     return round(degrees, 2)
 
 
-def viewer_state(db, now, offline_s):
+def viewer_state(db, now, offline_s, names=True):
     """Collects what the map of a viewer shows.
 
     Args:
         db: Open database connection.
         now: The present time, in Unix seconds.
         offline_s: Seconds without a heartbeat after which a site counts as offline.
+        names: 3.0: whether this visitor may know which sites these are. Otherwise they have numbers.
 
     Returns:
         A list of the sites that are online, with the frequencies that they hear now.
@@ -144,16 +187,24 @@ def viewer_state(db, now, offline_s):
         hearing.setdefault(r["site_id"], []).append(
             {"frequency": r["frequency"], "start": r["start"]}
         )
+    # The number says nothing about the site: it follows from when the site was added.
+    number = {
+        r["site_id"]: f"Site {i}"
+        for i, r in enumerate(db.execute("SELECT site_id FROM receivers ORDER BY rowid"), 1)
+    }
     return [
         {
-            "site_id": r["site_id"],
-            "name": r["name"] or "",
+            "site_id": r["site_id"] if names else number[r["site_id"]],
+            "name": (r["name"] or "") if names else number[r["site_id"]],
             "lat": rough(r["lat"]),
             "lon": rough(r["lon"]),
             "hears": hearing.get(r["site_id"], []),
         }
         for r in store.receivers(db)
-        if r["lat"] is not None and r["last_seen"] and now - r["last_seen"] < offline_s
+        if r["lat"] is not None
+        and not r["isolated"]
+        and r["last_seen"]
+        and now - r["last_seen"] < offline_s
     ]
 
 
@@ -188,12 +239,13 @@ class MapLink:
                 return None
             forgive_attempt(db, [attempt])
             token, now = secrets.token_urlsafe(32), time.time()
+            ends = min(now + VIEWER_S, row["expires"] or now + VIEWER_S)
             db.execute(
                 "INSERT INTO sessions(token,user,expires,stage,created,ip) VALUES(?,?,?,'full',?,?)",
                 (
                     store.hash_token(token),
                     f"{VIEWER}{row['id']}",
-                    now + VIEWER_S,
+                    ends,
                     now,
                     store.ADDRESS.get(),
                 ),
@@ -204,6 +256,7 @@ class MapLink:
         if token is False:
             return fail(accounts.too_many("attempts"), 429)
         if not token:
+            self.watch.note("login_failed")
             await self.write(store.audit, "unknown", "login failed", "map link")
             return fail("This link does not work any more. Ask for a new one.", 401)
         return self.with_cookie(token, "viewer", {"next": "/map"})
@@ -228,15 +281,20 @@ class MapLink:
                 return
             store.audit(db, s["name"], OPENED, s["name"].lower())
             db.execute(
-                "UPDATE map_links SET uses=uses+1, last_used=? WHERE revoked=0",
+                """UPDATE map_links SET uses=uses+1, last_used=?
+                WHERE id=(SELECT MAX(id) FROM map_links WHERE revoked=0)""",
                 (now,),
             )
 
         await self.write(work)
         return self.static_file("view.html")
 
-    async def viewer_answer(self):
-        """Answers /api/state for a viewer."""
+    async def viewer_answer(self, names=True):
+        """Answers /api/state for a viewer.
+
+        Args:
+            names: Whether this visitor may know which sites these are.
+        """
         now, offline_s = time.time(), self.offline_s()
         return web.json_response(
             {
@@ -246,15 +304,23 @@ class MapLink:
                 "map_style": self.cfg.map_style,
                 "bloom": self.cfg.bloom,
                 "circle": self.circle(),
-                "receivers": await self.read(viewer_state, now, offline_s),
+                "receivers": await self.read(viewer_state, now, offline_s, names),
             }
         )
 
     async def admin_map_link(self, request):
         """Makes or ends the link, from the Admin page."""
-        action, me = (await self.json_body(request)).get("action"), request["user"]
+        b, me = await self.json_body(request), request["user"]
+        action, days, names = b.get("action"), b.get("days"), b.get("names", True)
         if action not in ("new", "end"):
             return fail("Unknown action.")
-        key = await self.write(new_link if action == "new" else end_link, me)
+        if action == "end":
+            key = await self.write(end_link, me)
+        else:  # 3.0: with an end, and with or without names, as chosen each time
+            if type(days) not in (int, float) or not (days == 0 or 0.04 <= days <= 3650):
+                return fail("Say for how many days it shall work, or 0 for no end.")
+            if not isinstance(names, bool):
+                return fail("Say whether visitors see the names of the sites.")
+            key = await self.write(new_link, me, days or None, names)
         self.close_viewers()
         return web.json_response({"ok": True, "key": key})

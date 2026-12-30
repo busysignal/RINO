@@ -117,6 +117,22 @@ CREATE TABLE IF NOT EXISTS access_passwords(
 CREATE TABLE IF NOT EXISTS map_links(
   id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
+-- 3.0: one-time invitations for receivers. Only a hash. used: hash of the token that used it.
+CREATE TABLE IF NOT EXISTS invitations(
+  id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, site_id TEXT NOT NULL, created REAL NOT NULL,
+  created_by TEXT NOT NULL, expires REAL NOT NULL, used TEXT, used_at REAL, ended INTEGER NOT NULL DEFAULT 0);
+-- 3.0: tokens that must never work again, also after their site was removed or a backup was restored.
+CREATE TABLE IF NOT EXISTS dead_tokens(
+  token TEXT PRIMARY KEY, site_id TEXT NOT NULL, at REAL NOT NULL) WITHOUT ROWID;
+-- 3.0: every fingerprint that a recording ever had. The one in use is also in receptions.print.
+-- v: version of the method. input: SHA-256 of the IQ file that it was made from. software: who made it.
+CREATE TABLE IF NOT EXISTS prints(
+  reception_id TEXT NOT NULL REFERENCES receptions(id) ON DELETE CASCADE, n INTEGER NOT NULL, v INTEGER,
+  input TEXT, software TEXT NOT NULL DEFAULT '', came REAL NOT NULL, print TEXT NOT NULL,
+  PRIMARY KEY(reception_id, n)) WITHOUT ROWID;
+-- 3.0: what was refused, in each hour. No addresses or names. See watch.py.
+CREATE TABLE IF NOT EXISTS security_counts(
+  hour INTEGER NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(hour, kind)) WITHOUT ROWID;
 -- 2.6: possible transmitters, and the recordings that people have put together. See analysis.py.
 CREATE TABLE IF NOT EXISTS transmitters(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
@@ -218,6 +234,16 @@ COLUMNS = (
     ("receivers", "said_lat", "REAL"),
     ("receivers", "said_lon", "REAL"),
     ("receivers", "renew", "REAL"),
+    # 3.0. next_token: hash of a token that the client has offered, but not yet used.
+    ("receivers", "next_token", "TEXT"),
+    # 3.0. isolated: since when nothing is accepted from this site, for security reasons.
+    ("receivers", "isolated", "REAL"),
+    ("enrollments", "invitation", "INTEGER"),
+    # A map link may end by itself, and may hide which sites these are. Old links: no end, with names.
+    ("map_links", "expires", "REAL"),
+    ("map_links", "names", "INTEGER NOT NULL DEFAULT 1"),
+    # coded: when a code of the authenticator app was entered in this login. 0 = not yet.
+    ("sessions", "coded", "REAL NOT NULL DEFAULT 0"),
     ("receptions", "print_at", "REAL"),
     # mark: '', 'ok' or 'interference'. archived: since when it waits for a last download.
     ("receptions", "mark", "TEXT NOT NULL DEFAULT ''"),
@@ -531,6 +557,39 @@ def receiver_token_ok(db, site_id, token):
     return bool(row)
 
 
+def access(db, site_id, token_hash):
+    """3.0: may this receiver come in?
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID that it names.
+        token_hash: Hash of its token.
+
+    Returns:
+        "ok", "isolated", or "" if the token is wrong.
+    """
+    r = db.execute(
+        """SELECT r.isolated FROM receiver_tokens t JOIN receivers r ON r.site_id=t.site_id
+        WHERE t.token=? AND t.site_id=? AND t.revoked=0 AND (t.expires IS NULL OR t.expires>?)""",
+        (token_hash, site_id, time.time()),
+    ).fetchone()
+    return "" if not r else "isolated" if r["isolated"] else "ok"
+
+
+def token_lives(db, site_id, token_hash):
+    """3.0: is this token still good at this moment? Asked inside the transaction that stores something.
+
+    A request can take minutes. If its token was revoked or its site isolated meanwhile, nothing of it is
+    stored.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        token_hash: Hash of the token that came with the request.
+    """
+    return access(db, site_id, token_hash) == "ok"
+
+
 def new_receiver_token(db, site_id, actor, overlap_s=0, expires=None):
     """Makes a token.
 
@@ -556,7 +615,10 @@ def set_receiver_token(db, site_id, actor, token_hash, overlap_s=0, expires=None
         "INSERT INTO receiver_tokens(token,site_id,created,expires) VALUES(?,?,?,?)",
         (token_hash, site_id, now, expires),
     )
-    db.execute("UPDATE receivers SET token=? WHERE site_id=?", (token_hash, site_id))
+    db.execute(
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
+        (token_hash, site_id),
+    )
     audit(
         db,
         actor,
@@ -564,6 +626,69 @@ def set_receiver_token(db, site_id, actor, token_hash, overlap_s=0, expires=None
         site_id,
         f"old tokens {'valid for %g more hours' % (overlap_s / 3600) if overlap_s else 'revoked'}"
         + (f", ends {time.strftime('%Y-%m-%d', time.gmtime(expires))}" if expires else ""),
+    )
+
+
+def offer_token(db, site_id, token_hash):
+    """3.0: a client offers a new token. It works from now on, and so does the present one.
+
+    The change is finished by finish_token(), when the client has used the new one. So a lost answer or a
+    crash on either side can never lock it out.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        token_hash: Hash of the new token.
+
+    Returns:
+        False if this token cannot be used, because it was used before.
+    """
+    r = db.execute(
+        "SELECT token, next_token FROM receivers WHERE site_id=?", (site_id,)
+    ).fetchone()
+    if token_hash in (r["token"], r["next_token"]):
+        return True  # offered again after a lost answer
+    if token_known(db, token_hash):
+        return False
+    if r["next_token"]:  # the client has lost the one that it offered before
+        db.execute("UPDATE receiver_tokens SET revoked=1 WHERE token=?", (r["next_token"],))
+    db.execute(
+        "INSERT INTO receiver_tokens(token,site_id,created) VALUES(?,?,?)",
+        (token_hash, site_id, time.time()),
+    )
+    db.execute("UPDATE receivers SET next_token=? WHERE site_id=?", (token_hash, site_id))
+    audit(db, f"receiver {site_id}", "new token offered", site_id)
+    return True
+
+
+def finish_token(db, site_id, used, overlap_s):
+    """3.0: called with each heartbeat. The first one with the new token finishes the change.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        used: Hash of the token that came with this heartbeat.
+        overlap_s: How long the tokens before go on working.
+    """
+    r = db.execute("SELECT next_token FROM receivers WHERE site_id=?", (site_id,)).fetchone()
+    if not r["next_token"] or r["next_token"] != used:
+        return
+    end = time.time() + overlap_s
+    db.execute(
+        """UPDATE receiver_tokens SET expires=MIN(COALESCE(expires, ?), ?)
+        WHERE site_id=? AND revoked=0 AND token<>?""",
+        (end, end, site_id, used),
+    )
+    db.execute(
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
+        (used, site_id),
+    )
+    audit(
+        db,
+        f"receiver {site_id}",
+        "token changed",
+        site_id,
+        f"the one before works for {overlap_s / 3600:g} more hours",
     )
 
 
@@ -577,10 +702,103 @@ def revoke_receiver(db, site_id, actor):
     """
     db.execute("UPDATE receiver_tokens SET revoked=1 WHERE site_id=?", (site_id,))
     db.execute(
-        "UPDATE receivers SET token=? WHERE site_id=?",
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
         ("revoked-" + secrets.token_hex(8), site_id),
     )
     audit(db, actor, "all tokens revoked", site_id)
+
+
+def add_print(db, rx_id, found, software, at=None):
+    """3.0: stores a fingerprint, and keeps all earlier ones of the recording.
+
+    Args:
+        db: Open database connection.
+        rx_id: ID of the reception.
+        found: The checked fingerprint.
+        software: Who made it, for example "receiver 3.0.0".
+        at: When it came, if not now.
+
+    Returns:
+        Whether it differs from the one in use.
+    """
+    r = db.execute(
+        "SELECT print, print_at, iq_sha256 FROM receptions WHERE id=?", (rx_id,)
+    ).fetchone()
+    text = json.dumps(found, separators=(",", ":"))
+    if r["print"] == text:
+        return False
+
+    def add(body, who, when, source):
+        """Adds a line to the history.
+
+        Args:
+            body: The fingerprint as JSON.
+            who: Who made it.
+            when: When it came.
+            source: SHA-256 of the IQ file.
+        """
+        db.execute(
+            """INSERT INTO prints(reception_id,n,v,input,software,came,print)
+            SELECT ?, COALESCE(MAX(n),0)+1, ?, ?, ?, ?, ? FROM prints WHERE reception_id=?""",
+            (rx_id, json.loads(body).get("v"), source, who, when, body, rx_id),
+        )
+
+    # One from before 3.0 becomes the first line.
+    if (
+        r["print"]
+        and not db.execute("SELECT 1 FROM prints WHERE reception_id=?", (rx_id,)).fetchone()
+    ):
+        add(r["print"], "", r["print_at"] or 0, None)
+    now = at or time.time()
+    add(text, software, now, r["iq_sha256"])
+    db.execute("UPDATE receptions SET print=?, print_at=? WHERE id=?", (text, now, rx_id))
+    return True
+
+
+def token_known(db, token_hash):
+    """3.0: was this token ever used here? Then it cannot be used to join again.
+
+    Args:
+        db: Open database connection.
+        token_hash: Its hash.
+    """
+    return bool(
+        db.execute(
+            """SELECT 1 FROM receiver_tokens WHERE token=? UNION ALL
+            SELECT 1 FROM dead_tokens WHERE token=?""",
+            (token_hash, token_hash),
+        ).fetchone()
+    )
+
+
+def isolate_receiver(db, site_id, actor, reason=""):
+    """3.0: shuts a receiver out at once, until a Super Admin lets it back in.
+
+    Its token, its settings and all that it has reported stay. Whatever it sends is refused.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+        reason: Why.
+    """
+    db.execute(
+        "UPDATE receivers SET isolated=COALESCE(isolated, ?) WHERE site_id=?",
+        (time.time(), site_id),
+    )
+    audit(db, actor, "receiver isolated", site_id, reason)
+
+
+def release_receiver(db, site_id, actor):
+    """3.0: ends the isolation.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        actor: Who does it, for the log.
+    """
+    db.execute("UPDATE receivers SET isolated=NULL WHERE site_id=?", (site_id,))
+    audit(db, actor, "isolation ended", site_id)
 
 
 def add_receiver(db, site_id, actor, position=None, name=""):
@@ -610,6 +828,13 @@ def remove_receiver(db, site_id, actor):
         site_id: Site ID of the receiver.
         actor: Who does it, for the log.
     """
+    # Its tokens never work again, whoever shows them.
+    db.execute(
+        """INSERT OR IGNORE INTO dead_tokens SELECT token, site_id, ? FROM receiver_tokens
+        WHERE site_id=?""",
+        (time.time(), site_id),
+    )
+    db.execute("UPDATE invitations SET ended=1 WHERE site_id=? AND used IS NULL", (site_id,))
     # A new computer that later gets the same ID must not receive the old one's settings.
     db.execute(
         """UPDATE config_revisions SET state='superseded', state_at=? WHERE site_id=?
@@ -766,6 +991,7 @@ def receivers(db):
             "said_lat",
             "said_lon",
             "renew",
+            "next_token",
         ):
             del r[k]
         r["sdrs"], r["health"] = json.loads(r["sdrs"] or "[]"), json.loads(r["health"] or "{}")

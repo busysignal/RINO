@@ -44,6 +44,8 @@ FIRST = (
     "docs/INSTALL-CLIENT.md",
     "docs/LAB.md",
     "docs/GITHUB.md",
+    "docs/SIGNING.md",
+    "docs/SECURITY-REVIEW-3.0.md",
     "docs/DEVICES.md",
     "docs/ANALYSIS.md",
     "docs/LOGGING.md",

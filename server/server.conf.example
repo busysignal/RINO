@@ -237,6 +237,11 @@ tls_key =
 # text, or json for log collectors (one object per line).
 log_format = text
 
+# Requests that may wait for reading from the database: pages, and receivers that
+# sign in. Receivers have a line of their own, so pages cannot hold them up.
+#read_queue = 300
+#door_queue = 100
+
 # --- Limits that protect a small server. Raise them only on a larger one ---
 # Changes to the database that may wait. Above it, clients are told to come back.
 #write_queue = 300
@@ -304,8 +309,14 @@ position_tolerance_m = 100
 
 # New clients make their own token while they are installed, and ask to join.
 # Nothing happens until a Super Admin accepts them on the Admin page.
-#   no = clients cannot ask. A token is then made with: sudo rino-ctl receiver add SITE
-join = yes
+#   invited = only with an invitation, which "Add a receiver" on the Admin page
+#             puts into the line for the operator. It works once
+#   open    = everybody can ask
+#   no      = nobody can ask. sudo rino-ctl receiver add SITE makes a token
+# "yes" from before 3.0 now means invited. Can be changed on the Admin page.
+join = invited
+# How many days an invitation works, unless something else is chosen there
+#invite_days = 7
 # A request that nobody answers is forgotten after this many days, and no more
 # than this many can wait.
 #join_wait_days = 7
@@ -317,6 +328,16 @@ join = yes
 # [email] is set up. No more than this many requests in an hour are reported.
 #join_email = yes
 #join_emails_per_hour = 5
+
+# Limits for what one receiver may send: requests in a second on average, and at
+# once, for example after an outage. Enough for 8 busy SDRs.
+#requests_per_second = 20
+#requests_at_once = 200
+# After this many wrong tokens in a minute, an address is refused for this site ID,
+# and for all site IDs, without looking in the database. A receiver whose token was
+# right in the last 10 minutes is let through.
+#wrong_tokens_minute = 30
+#wrong_tokens_minute_address = 300
 
 # "Add a receiver" on the Admin page: what new receivers usually listen to, each
 # as frequency in MHz:tone in Hz, and the installer that its line fetches.
@@ -351,6 +372,12 @@ offline_minutes = 2.5
 
 # Uploads of one site at the same time
 #uploads_per_site = 3
+# ... and of all sites together. Others are asked to come back in a moment.
+#uploads_all = 16
+# An upload is ended when nothing comes for this many seconds, or when it is
+# slower than this many kB a second in the end. The receiver tries it again.
+#upload_idle_seconds = 60
+#upload_min_kb = 8
 
 # Warnings: the temperature of a receiver's computer in degrees Celsius, and
 # hours that recordings wait for their upload.
@@ -368,6 +395,10 @@ offline_minutes = 2.5
 
 # Days to keep the log and the events of the receivers: 90 to 3650.
 keep_days = 400
+
+# Super Admins get an email when much more than usual is refused, at most once an
+# hour. It needs [email]. The Health section on the Admin page always shows it.
+#alert_email = no
 
 
 # ---------------------------------------------------------------------

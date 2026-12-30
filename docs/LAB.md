@@ -71,7 +71,7 @@ sudo rino-ctl user add YOURNAME --admin
 
 ## 4. Each receiver
 
-Plug in the SDRs, log in to the receiver, and run:
+Open the server's Admin page, **Add a receiver**, and copy the line. Plug in the SDRs, log in to the receiver, and paste it. Without the line (the receiver then needs `--invite CODE` before it is let in):
 
 ```
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
@@ -86,7 +86,7 @@ Each client has a status page for the local network, `https://IP-OF-THE-CLIENT:8
 **Many receivers, or a script:** give the fingerprint instead of comparing it:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --lab 192.168.10.5 --fingerprint AA:BB:CC:... --yes --id LAB-01 --position=40.949,-73.094
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --lab 192.168.10.5 --fingerprint AA:BB:CC:... --yes --id LAB-01 --position=40.949,-73.094 --invite CODE
 ```
 
 The server and a receiver can also run on one computer.

@@ -18,6 +18,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -652,6 +653,8 @@ def write(text, a, sdrs):
         {"id": a["id"], "name": a["name"], "latitude": a["lat"], "longitude": a["lon"]},
     )
     text = put(text, "server", {"url": a["url"], "ca_file": a["ca"], "token": a["token"]})
+    if a.get("invite"):  # 3.0
+        text = put(text, "server", {"invite": a["invite"]})
     if a.get("upload"):
         text = put(text, "upload", a["upload"])
     # The chosen SDRs become [sdr1], [sdr2] and so on.
@@ -683,10 +686,22 @@ def write(text, a, sdrs):
 # ---- joining the server ----
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """3.0: a redirect would take the token along to another server."""
+
+    def redirect_request(self, *args):
+        """Follows none. The answer then counts as a refusal.
+
+        Args:
+            args: Not used.
+        """
+        return None
+
+
 def call(url, ca, path, body=None, headers=None):
     """Returns (status, answer). A server that cannot be reached raises OSError."""
     trust = ssl.create_default_context(cafile=ca or None)
-    hands = [urllib.request.HTTPSHandler(context=trust)] + (
+    hands = [urllib.request.HTTPSHandler(context=trust), NoRedirect] + (
         [urllib.request.ProxyHandler({})] if ca else []
     )
     r = urllib.request.Request(
@@ -710,7 +725,56 @@ def call(url, ca, path, body=None, headers=None):
             return e.code, {"error": text}
 
 
-def join(path, wait_s):
+def invitation(text):
+    """3.0: checks an invitation as typed.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The invitation, in capitals.
+
+    Raises:
+        Stop: If it cannot be one.
+    """
+    text = text.strip().upper()
+    if not re.fullmatch(r"[A-Z2-7]{4}(-[A-Z2-7]{4}){3}", text):
+        raise Stop(
+            "an invitation has four groups of four letters or digits, such as K7QF-2MXA-LQ4T-WBCD"
+        )
+    return text
+
+
+def remember(path, invite):
+    """3.0: writes an invitation into the settings file, so that the service can use it, too.
+
+    Args:
+        path: Path of receiver.conf.
+        invite: The invitation as typed.
+
+    Raises:
+        Stop: If it is not one, or the file cannot be written.
+    """
+    invite = invitation(invite)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+            was = os.fstat(fh.fileno())
+        new = path + ".new"
+        with open(
+            os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8"
+        ) as fh:
+            fh.write(put(text, "server", {"invite": invite}))
+            fh.flush()
+            os.fchown(fh.fileno(), was.st_uid, was.st_gid)
+            os.fchmod(fh.fileno(), stat.S_IMODE(was.st_mode))
+            os.fsync(fh.fileno())
+        os.replace(new, path)
+    except OSError as e:
+        raise Stop(f"{path} cannot be written: {e.strerror}. Run it with sudo") from None
+
+
+def join(path, wait_s, invite=""):
     """Asks the server to accept this client, unless its token works already.
 
     2.8: if the token was revoked or used before, a new one is made. The service takes it over by itself.
@@ -718,6 +782,7 @@ def join(path, wait_s):
     Args:
         path: Path of receiver.conf.
         wait_s: How long to wait for a Super Admin.
+        invite: 3.0: an invitation, instead of the one in the settings file.
 
     Returns:
         0 = accepted, 3 = still waiting.
@@ -726,6 +791,8 @@ def join(path, wait_s):
         Stop: If the server cannot be reached or does not take the request.
     """
     cfg = load(path)
+    if invite:  # as root, rino-receiver has written it into the settings file already
+        cfg.invite = invitation(invite)
 
     def accepted():
         """Returns whether the server accepts the token now."""
@@ -749,7 +816,7 @@ def join(path, wait_s):
         ) from None
     if status != 202:
         raise Stop(
-            f"the server did not take the request: {answer.get('error', status)}"
+            f"the server did not take the request: {str(answer.get('error', status)).rstrip('.')}"
             + (". It runs a version before 2.1: update it first" if status in (401, 404) else "")
         )
     print(
@@ -839,6 +906,8 @@ def converse(a):
     }
     if not out["url"]:
         raise Stop("the server's address is missing")
+    if a.invite:
+        out["invite"] = invitation(a.invite)
     most = int(present("site", "max_sdrs") or MAX_SDRS)
     wanted = channels(a.channels)
     # Site and position.
@@ -1033,6 +1102,9 @@ def main(argv=None):
     p = sub.add_parser("match")
     p.add_argument("conf")
     p.add_argument("--sys", default="/sys")
+    p = sub.add_parser("invite")
+    p.add_argument("conf")
+    p.add_argument("code")
     p = sub.add_parser("join")
     p.add_argument("conf")
     p.add_argument("--wait", type=float, default=900)
@@ -1040,7 +1112,7 @@ def main(argv=None):
     p = sub.add_parser("ask")
     for name in ("conf", "example", "out"):
         p.add_argument("--" + name, required=True)
-    for name in ("url", "ca", "id", "name", "position", "token", "notes", "channels"):
+    for name in ("url", "ca", "id", "name", "position", "token", "notes", "channels", "invite"):
         p.add_argument("--" + name, default="")
     p.add_argument("--sys", default="/sys")
     p.add_argument("--auto", action="store_true")
@@ -1060,6 +1132,8 @@ def main(argv=None):
                 + "".join(f"\n  {describe(s)}" for s in found)
             )
             return 5
+        if a.what == "invite":
+            return remember(a.conf, a.code)
         if a.what == "join":
             return join(a.conf, a.wait)
         if a.what == "list":

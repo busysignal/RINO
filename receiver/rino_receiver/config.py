@@ -83,6 +83,7 @@ class Config:
     sdrs: list
     rejected_keep_days: float = 30
     log_format: str = "text"
+    invite: str = ""  # 3.0: the invitation, needed only to ask to join
     token_in_file: str = ""  # 2.8: as it stands in receiver.conf, see joining.py
     tuned: dict = field(default_factory=dict)  # 2.7: options that replace fixed values, see TUNED
     warnings: list = field(default_factory=list)
@@ -197,7 +198,7 @@ def load(path, settings=None):
 
 KNOWN = {
     "site": "id name latitude longitude clock status_page status_port status_allow",
-    "server": "url token ca_file",
+    "server": "url token invite ca_file",
     "upload": "cellular daily_limit_gb",
     "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
     "remote": "allow",
@@ -466,6 +467,9 @@ def _build(cp):
     if limit != 0 and not 0.05 <= limit <= 10000:
         raise ConfigError("[upload] daily_limit_gb must be 0 (no limit) or at least 0.05")
     folder = cp.get("recording", "directory", fallback="/var/lib/rino-receiver").strip()
+    invite = cp.get("server", "invite", fallback="").strip().upper()
+    if invite and not re.fullmatch(r"[A-Z2-7-]{4,40}", invite):
+        raise ConfigError("[server] invite is not an invitation such as K7QF-2MXA-LQ4T-WBCD")
     return Config(
         tuned=values,
         cellular=cp.getboolean("upload", "cellular", fallback=False),
@@ -484,6 +488,7 @@ def _build(cp):
         url=url,
         token=joining.present(folder, need("server", "token")),
         token_in_file=need("server", "token"),
+        invite=invite,
         ca_file=cp.get("server", "ca_file", fallback="").strip(),
         rec_dir=folder,
         pre_s=rec("pre_seconds", 0.5, 0, 5),

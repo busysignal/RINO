@@ -12,6 +12,13 @@ jobs:
       - uses: actions/checkout@v7
       - name: the tag is the version
         run: test "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' server/rino_server/__init__.py)" = "$GITHUB_REF_NAME"
+      - name: the list of files fits, and is signed if there are keys
+        run: |
+          python3 tools/manifest.py --check
+          if grep -q '^rino-release ssh-' release-keys; then
+            grep '^rino-release ssh-' release-keys >/tmp/keys
+            ssh-keygen -Y verify -f /tmp/keys -I rino-release -n rino-release -s MANIFEST.sig <MANIFEST
+          fi
       - name: build the packages, named with the date in New York
         run: python3 tools/release.py /tmp/out "$(TZ=America/New_York date +%F)"
       - name: add the packages to the release, or make it if only the tag was pushed

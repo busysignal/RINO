@@ -7,6 +7,10 @@ installer shows, and accepts. From then on the token works.
 
 Whoever sends a false request gains nothing: the code comes from the token's hash, so another token
 has another code. The answer is the same for every site ID, so it does not tell which ones exist.
+
+3.0: only invited clients may ask. The line for the operator holds an invitation: it works once, for one site
+ID, for some days. It is no token: whoever finds it can at most ask to join, and a person still compares the
+code. [receivers] join = open lets everybody ask, as before 3.0.
 """
 
 import base64
@@ -15,16 +19,19 @@ import shlex
 import ssl
 import json
 import re
+import secrets
 import time
 
 from aiohttp import web
 
-from . import checks
+from . import __version__, checks
 from . import db as store
 from .accounts import Problem, count_attempts, fail
-from .config import channels, private_address
+from .config import INSTALLER, channels, private_address
+from .installer import INSTALLER_SHA256
 
 WAIT_DAYS, MOST_WAITING = 7, 50
+INVITE_DAYS = 7  # 3.0: how long an invitation works, unless the Super Admin chooses otherwise
 ADDRESS_ASKS, ALL_ASKS = 20, 200  # requests in an hour, from one address and from all
 MAILS = 5  # emails about clients that ask to join, in an hour
 OVERLAP_S = 86400  # after a change the token before goes on working for this long
@@ -45,6 +52,63 @@ def code(site, token_hash):
     return f"{text[:4]}-{text[4:]}"
 
 
+def new_invitation(db, site, actor, days):
+    """3.0: makes an invitation. The ones for the same site before it end.
+
+    Args:
+        db: Open database connection.
+        site: Site ID that it is for.
+        actor: Who does it, for the log.
+        days: How long it works.
+
+    Returns:
+        Its secret. Only the hash is stored.
+    """
+    text = base64.b32encode(secrets.token_bytes(10)).decode()
+    text = "-".join(text[i : i + 4] for i in range(0, 16, 4))
+    now = time.time()
+    db.execute("UPDATE invitations SET ended=1 WHERE site_id=? AND used IS NULL", (site,))
+    db.execute(
+        "INSERT INTO invitations(hash,site_id,created,created_by,expires) VALUES(?,?,?,?,?)",
+        (store.hash_token(text), site, now, actor, now + days * 86400),
+    )
+    store.audit(db, actor, "receiver invited", site, f"for {days:g} days")
+    return text
+
+
+def invitations(db):
+    """3.0: lists the invitations that nobody has used yet.
+
+    Args:
+        db: Open database connection.
+    """
+    return [
+        dict(r)
+        for r in db.execute(
+            """SELECT id, site_id, created, created_by, expires FROM invitations
+            WHERE used IS NULL AND ended=0 AND expires>? ORDER BY id""",
+            (time.time(),),
+        )
+    ]
+
+
+def invited(db, text, site, token):
+    """3.0: returns the number of an invitation if it is good for this client, or None.
+
+    Args:
+        db: Open database connection.
+        text: What the client sent.
+        site: Its site ID.
+        token: Hash of its token. The one that used the invitation may ask again.
+    """
+    r = db.execute(
+        """SELECT id FROM invitations WHERE hash=? AND site_id=? AND ended=0 AND expires>?
+        AND (used IS NULL OR used=?)""",
+        (store.hash_token(text.strip().upper()), site, time.time(), token),
+    ).fetchone()
+    return r and r["id"]
+
+
 def waiting(db):
     """Lists the clients that ask to join.
 
@@ -63,6 +127,7 @@ def waiting(db):
             "sdrs": json.loads(r["sdrs"]),
             "code": code(r["site_id"], r["token"]),
             "known": bool(r["known"]),
+            "invited": bool(r["invitation"]),
         }
         for r in db.execute(
             """SELECT e.*, r.site_id AS known FROM enrollments e
@@ -85,7 +150,7 @@ def state(db, site, token):
         "waiting", "refused", "revoked" (this token will never work again), or "unknown": the client has
         not asked yet, or nobody has answered in time.
     """
-    if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token,)).fetchone():
+    if store.token_known(db, token):
         return "revoked"
     row = db.execute(
         "SELECT state, created FROM enrollments WHERE token=? AND site_id=?", (token, site)
@@ -96,7 +161,7 @@ def state(db, site, token):
     return "waiting" if fresh and row["state"] == "waiting" else "unknown"
 
 
-def ask(db, e, address):
+def ask(db, e, address, invitation=None):
     """Notes a request.
 
     A new one of the same site from the same address takes the place of the one before. 2.8: one that was
@@ -106,6 +171,7 @@ def ask(db, e, address):
         db: Open database connection.
         e: The request.
         address: Where it comes from.
+        invitation: 3.0: number of its invitation, or None if everybody may ask.
 
     Returns:
         Whether it is news for the Super Admins.
@@ -113,7 +179,7 @@ def ask(db, e, address):
     Raises:
         Problem: If the token cannot be used any more, or too many clients wait.
     """
-    if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (e["token"],)).fetchone():
+    if store.token_known(db, e["token"]):
         raise Problem(
             "This token was used before, or was revoked. The client must make a new one.",
             409,
@@ -125,14 +191,15 @@ def ask(db, e, address):
     )
     if state(db, e["site_id"], e["token"]) == "waiting":
         return False  # the client asks again after a lost answer
-    if len(waiting(db)) >= MOST_WAITING:
+    # 3.0: strangers cannot take the place of those who were invited.
+    if not invitation and sum(not w["invited"] for w in waiting(db)) >= MOST_WAITING:
         raise Problem(
             "Too many clients are waiting. A Super Admin must accept or refuse some first.", 429
         )
     db.execute("DELETE FROM enrollments WHERE token=?", (e["token"],))
     db.execute(
-        """INSERT INTO enrollments(created,site_id,name,lat,lon,token,version,sdrs,address)
-        VALUES(?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO enrollments(created,site_id,name,lat,lon,token,version,sdrs,address,invitation)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",
         (
             time.time(),
             e["site_id"],
@@ -143,8 +210,14 @@ def ask(db, e, address):
             e["version"],
             json.dumps(e["sdrs"]),
             address,
+            invitation,
         ),
     )
+    if invitation:
+        db.execute(
+            "UPDATE invitations SET used=?, used_at=? WHERE id=?",
+            (e["token"], time.time(), invitation),
+        )
     store.audit(
         db,
         "unknown",
@@ -155,7 +228,7 @@ def ask(db, e, address):
     return True
 
 
-def decide(db, number, accept, actor, position=None):
+def decide(db, number, accept, actor, position=None, shown=None, replace=True):
     """Accepts or refuses a client.
 
     Args:
@@ -164,6 +237,8 @@ def decide(db, number, accept, actor, position=None):
         accept: Whether to accept it.
         actor: Who decides, for the log.
         position: 2.8: (latitude, longitude) of the antenna, if a Super Admin has corrected it.
+        shown: 3.0: the code that the Super Admin has compared. It must be the one of this very request.
+        replace: 3.0: whether the Super Admin agreed that it takes the place of a known receiver.
 
     Returns:
         The site ID.
@@ -174,6 +249,12 @@ def decide(db, number, accept, actor, position=None):
     found = next((w for w in waiting(db) if w["id"] == number), None)
     if not found:
         raise Problem("This request is no longer waiting. Look at the list again.", 404)
+    if accept and shown is not None and shown != found["code"]:
+        raise Problem("The code does not belong to this request. Look at the list again.", 409)
+    if accept and found["known"] and not replace:
+        raise Problem(
+            f"{found['site_id']} exists already. Confirm that this client replaces it.", 409
+        )
     row = db.execute("SELECT * FROM enrollments WHERE id=?", (number,)).fetchone()
     db.execute(
         "UPDATE enrollments SET state=? WHERE id=?", ("accepted" if accept else "refused", number)
@@ -245,20 +326,40 @@ class Enroll:
 
     async def enroll(self, request):
         """Needs no token: see OPEN_API in app.py."""
-        if not self.cfg.join:
+        mode = self.setting("join")
+        if mode == "no":
             return fail(
                 "This server does not accept requests to join. Ask a Super Admin for a token.", 403
             )
         address = store.ADDRESS.get()
         await self.limit(
             ("join " + self.client_address(request), ADDRESS_ASKS, 3600),
-            ("join all", ALL_ASKS, 3600),
             text="Too many requests. Try again in an hour.",
         )
         b = await self.json_body(request)
         site, token = str(b.get("site", "")).upper(), str(b.get("token_sha256", ""))
         if not SITE_RE.fullmatch(site) or not re.fullmatch(r"[0-9a-f]{64}", token):
             raise web.HTTPBadRequest(text="site or token_sha256 is wrong")
+        # 3.0: is it invited? One that waits already may ask again after a lost answer.
+        words = checks.text(b.get("invite"), "invite", 40) or ""
+        number, now_is = await self.read(
+            lambda db: (invited(db, words, site, token) if words else None, state(db, site, token))
+        )
+        if not number and now_is not in ("waiting", "revoked"):
+            if mode != "open":
+                self.watch.note("join_refused")
+                return fail(
+                    "This invitation was used before, has ended, or is for another site ID. Ask a Super "
+                    "Admin for a new one."
+                    if words
+                    else "This server lets in only receivers that were invited. Ask a Super Admin for the "
+                    "line to install one.",
+                    403,
+                    invite=True,
+                )
+            await self.limit(
+                ("join all", ALL_ASKS, 3600), text="Too many requests. Try again in an hour."
+            )
         sdrs = b.get("sdrs") or []
         if not isinstance(sdrs, list) or len(sdrs) > store.MAX_SDRS:
             raise web.HTTPBadRequest(text="sdrs must be a list of at most " + str(store.MAX_SDRS))
@@ -271,7 +372,7 @@ class Enroll:
             "version": checks.text(b.get("version"), "version", 20) or "",
             "sdrs": [checks.text(s, "sdr", 120, True) for s in sdrs],
         }
-        if await self.write(ask, e, address):
+        if await self.write(ask, e, address, number):
             self.settings_changed()
             if self.cfg.mail_enabled and self.cfg.join_email:
                 self.later(self.tell_admins(e))
@@ -311,7 +412,7 @@ class Enroll:
     async def take_token(self, request):
         """2.8: a client has made a new token, because the website asked for it.
 
-        The one before goes on working for a while, so nothing is lost when the answer is.
+        The change is finished when the client uses it: see offer_token() in db.py.
 
         Args:
             request: The HTTP request, signed in with the present token.
@@ -327,15 +428,13 @@ class Enroll:
             Args:
                 db: Open database connection.
             """
-            now = db.execute("SELECT token FROM receivers WHERE site_id=?", (site,)).fetchone()
-            if now["token"] == token:
-                return  # asked again after a lost answer
-            if not renewal(db, site):
+            r = db.execute(
+                "SELECT token, next_token FROM receivers WHERE site_id=?", (site,)
+            ).fetchone()
+            if token not in (r["token"], r["next_token"]) and not renewal(db, site):
                 raise Problem("Nobody has asked for a new token.", 409)
-            if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token,)).fetchone():
+            if not store.offer_token(db, site, token):
                 raise Problem("This token was used before.", 409)
-            store.set_receiver_token(db, site, f"receiver {site}", token, OVERLAP_S)
-            db.execute("UPDATE receivers SET renew=NULL WHERE site_id=?", (site,))
 
         await self.write(work)
         return web.json_response({"ok": True})
@@ -362,7 +461,18 @@ class Enroll:
                 )
             except web.HTTPException as e:
                 return fail(e.text)
-        site = await self.write(decide, b["id"], b["action"] == "accept", me, position)
+        # 3.0: the box beside the code must be ticked, and the code must be the one of this request.
+        if b["action"] == "accept" and (b.get("compared") is not True or not b.get("code")):
+            return fail("Compare the code with the operator first, and tick the box.")
+        site = await self.write(
+            decide,
+            b["id"],
+            b["action"] == "accept",
+            me,
+            position,
+            str(b.get("code") or ""),
+            b.get("replace") is True,
+        )
         await self.publish_receivers()
         return web.json_response({"ok": True, "site": site})
 
@@ -399,30 +509,62 @@ class Enroll:
         return web.json_response({"ok": True, "site": site})
 
     async def admin_invite(self, request):
-        """2.8: writes the line that an operator runs to set up a new receiver. It holds no secret.
+        """2.8: writes the line that an operator runs to set up a receiver. 3.0: with an invitation.
+
+        The line names the release and the checksum of its installer, so a changed installer does not run.
 
         Args:
             request: The HTTP request.
         """
-        b = await self.json_body(request)
+        b, me = await self.json_body(request), request["user"]
+        if b.get("action") == "end":
+
+            def end(db):
+                """Ends an invitation.
+
+                Args:
+                    db: Open database connection.
+                """
+                r = db.execute(
+                    "SELECT site_id FROM invitations WHERE id=? AND used IS NULL AND ended=0",
+                    (b.get("id") if isinstance(b.get("id"), int) else 0,),
+                ).fetchone()
+                if not r:
+                    raise Problem("This invitation does not wait any more.", 404)
+                db.execute("UPDATE invitations SET ended=1 WHERE id=?", (b["id"],))
+                store.audit(db, me, "invitation ended", r["site_id"])
+
+            await self.write(end)
+            return web.json_response({"ok": True})
         site, name = (str(b.get(k) or "").strip() for k in ("site", "name"))
         site = site.upper()
         if not SITE_RE.fullmatch(site):
             return fail("A site ID has 2 to 32 letters, digits and dashes, such as NORTH-01.")
         if not NAME_RE.fullmatch(name):
             return fail("The name may have up to 80 characters, in one line.")
+        if self.setting("join") == "no":
+            return fail(
+                "Receivers cannot join: see Access, or [receivers] join in server.conf.", 409
+            )
         try:
             found = channels(str(b.get("channels") or ""))
+            days = checks.number(
+                INVITE_DAYS if b.get("days") is None else b["days"], "days", 0.04, 90, True
+            )
         except ValueError as e:
             return fail(str(e))
-        if await self.read(
+        except web.HTTPException as e:
+            return fail(e.text)
+        known = await self.read(
             lambda db: db.execute("SELECT 1 FROM receivers WHERE site_id=?", (site,)).fetchone()
-        ):
+        )
+        if known and b.get("again") is not True:
             return fail(
-                f"{site} exists already. For another computer at the same site, use its site ID in the "
-                "client's installer.",
+                f"{site} exists already. Is this for a new computer there, or did its token stop working?",
                 409,
+                known=True,
             )
+        text = await self.write(new_invitation, site, me, days)
         url = self.cfg.public_url or f"https://{request.host}"
         host = url.removeprefix("https://")
         words = ["--server", host]
@@ -435,5 +577,34 @@ class Enroll:
             words += ["--name", name]
         if found:
             words += ["--channels", ",".join(f"{f:g}:{t:g}" for f, t in found)]
-        line = f"curl -fsSL {self.cfg.installer_url} | sudo bash -s -- {shlex.join(words)}"
-        return web.json_response({"line": line, "site": site})
+        words += ["--invite", text]
+        return web.json_response(
+            {
+                "line": installer_line(self.cfg.installer_url, words),
+                "again": f"sudo rino-receiver --join --invite {text}",
+                "known": bool(known),
+                "site": site,
+                "days": days,
+            }
+        )
+
+
+def installer_line(url, words):
+    """3.0: writes the line for the operator.
+
+    With RINO's own address it fetches the installer of this very release, and runs it only if it is the one
+    that this server knows. With another address ([receivers] installer_url) neither is possible.
+
+    Args:
+        url: Address of the installer.
+        words: Its options.
+    """
+    if url != INSTALLER or not INSTALLER_SHA256:
+        return f"curl -fsSL {url} | sudo bash -s -- {shlex.join(words)}"
+    tag = f"v{__version__}"
+    url = url.replace("/main/", f"/{tag}/")
+    return (
+        f'f=$(mktemp) && curl -fsSL -o "$f" {url} && '
+        f'echo "{INSTALLER_SHA256}  $f" | sha256sum -c && '
+        f'sudo bash "$f" --release {tag} {shlex.join(words)}'
+    )

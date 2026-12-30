@@ -32,7 +32,11 @@
 | "has been queued / delivered for ..., and is not confirmed" | The site is offline, or one of its radios does not work |
 | "The shared password ends in N days" | Renew it on the Admin page, and tell those who need it |
 | "THE LOG WAS TAMPERED WITH OR DAMAGED" | Treat it as a break-in, see section 6. Compare with the journal: `journalctl -u rino-server -g audit` |
-| "asks to join, with the code ..." | Are you installing that client now, and does its installer show this code? Then accept it on the Admin page. Otherwise refuse it. Many such requests from strangers: set `join = no` |
+| "asks to join, with the code ..." | Are you installing that client now, and does its installer show this code? Then accept it on the Admin page. Otherwise refuse it. Many such requests from strangers: choose "Only those with an invitation" under **Access** |
+| "is isolated" | You or another Super Admin shut it out. **End isolation** on the Admin page when the reason is gone |
+| "The map link has no end date" | It was made before 3.0, or without an end. Make a new one if it is not meant to work for ever |
+| "SECURITY: ..." | Much more than usual was refused in the last hour. The log and `journalctl -u nginx` show the addresses. "goes on trying with a token that was revoked": is that computer still yours? Then invite it again. Otherwise it changes nothing |
+| "runs 2.x. Update it" | Receivers from 2.5 on go on working. Update them all the same: `sudo rino-update` |
 | "the computer is hot" | From 80 °C. Improve the cooling, or move it out of the sun. The temperature is on the Devices page and on the client's own status page |
 | "Lab mode: authenticator apps are not required" | Right for a test network. For real operation, install with a domain name |
 | "unexpected errors since the start" | `journalctl -u rino-server`, then report it with a support bundle |
@@ -60,6 +64,8 @@ Backups are in `/var/backups/rino`, or in `[backup] folder`. **Copy them to anot
 
 **Test it** every few months: `sudo rino-backup verify FILE` decrypts it, and checks every file and the database.
 
+**After restoring (since 3.0)** whatever was shut out since the backup stays shut out: revoked tokens, isolated and removed receivers, ended links and shared passwords, disabled users. The command lists them, and names users who were removed since then and are back. Without the present database, for example on a new computer, it cannot know: check the Admin page.
+
 ## 4. Restore
 
 On the same server:
@@ -79,7 +85,8 @@ A token is the password of one client. The client makes it itself; the server ke
 | Situation | What to do |
 |---|---|
 | Change a token | **Admin page, New token.** The client makes a new one with its next heartbeat. The one before works for another 24 hours, so nothing is lost. The client needs 2.8 or later |
-| A computer was stolen, or a token became known | **Admin page, Revoke token,** or `sudo rino-ctl receiver revoke SITE`. It cannot report from that moment, and its status page says so. If the computer is still yours: `sudo rino-receiver --join` on it makes a new token and asks to join again |
+| A computer was stolen, or a token became known | **Admin page, Revoke token,** or `sudo rino-ctl receiver revoke SITE`. It cannot report from that moment, and its status page says so. If the computer is still yours: make an invitation with **Add a receiver**, and run `sudo rino-receiver --join --invite CODE` on it |
+| Something is odd, and you want to look first | **Admin page, Isolate.** Nothing that it sends is accepted until you end it. It keeps its token and its recordings, and sends them afterwards |
 | An operator leaves | The same: revoke, then join again if the site goes on |
 | A guest site for a month | Accept it as always, and revoke its token at the end |
 
@@ -120,7 +127,7 @@ A bundle holds versions, settings without secrets, counts and the last 500 log l
 - **New options are added, commented out:** `#name = value`. RINO works with its default until you remove the `#`. The note `#~ Since 2.7.0.` says when an option came.
 - **The update offers the new options and new default values,** to accept or to keep yours. With `--yes`, or without a terminal, nothing is asked and yours are kept.
 - **Settings changed on the website** are noted above the line that they replace: `#~ WEBSITE: 5 is used. It was set there, and replaces this line.` The note appears within seconds of the change, and goes away with it. If you have the file open in an editor at that moment, load it again.
-- The file from before each update is in `/etc/rino/old`. The last 20 are kept. They hold the token or the email password, so only root and RINO can read them.
+- The file from before each update is in `/etc/rino/old`. The last 3 are kept. They hold the token or the email password, so only root and RINO can read them.
 
 | | Server | Client |
 |---|---|---|

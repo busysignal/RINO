@@ -9,6 +9,7 @@ import glob
 import hashlib
 import json
 import logging
+import math
 import os
 import queue
 import random
@@ -19,7 +20,7 @@ import time
 import requests
 
 from . import __version__, clock, joining
-from .remote import system
+from .remote import proper, system
 from .status import temperature
 
 log = logging.getLogger("uplink")
@@ -38,6 +39,40 @@ FILES = (
     ".analyze",  # waits for its fingerprint
     ".print",  # the fingerprint, waits for the server
 )
+
+
+def sound(answer):
+    """3.0: takes from the answer to a heartbeat only what has the right form.
+
+    Args:
+        answer: What the server sent.
+
+    Returns:
+        A dictionary with the known fields that are right. Others are left out, and logged.
+
+    Raises:
+        requests.RequestException: If it is no answer of a RINO server.
+    """
+
+    def number(v):
+        """Whether it is an ordinary number."""
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    if not isinstance(answer, dict):
+        raise requests.RequestException("the server's answer makes no sense")
+    rules = {
+        "deployment": lambda v: isinstance(v, str),
+        "max_upload_mb": lambda v: number(v) and v > 0,
+        "every": lambda v: number(v) and v > 0,
+        "again": lambda v: number(v) and v > 0,
+        "new_token": lambda v: isinstance(v, bool),
+        "position": lambda v: isinstance(v, list) and len(v) == 2 and all(number(x) for x in v),
+        "settings": proper,
+    }
+    wrong = [k for k in rules if answer.get(k) is not None and not rules[k](answer[k])]
+    if wrong:
+        log.error("ignored in the server's answer, because it is not right: %s", ", ".join(wrong))
+    return {k: answer[k] for k in rules if answer.get(k) is not None and k not in wrong}
 
 
 class Meter:
@@ -92,7 +127,7 @@ class Uplink:
         self.last_contact, self.problem, self.deployment, self.heard = None, "", "", {}
         self.live_dropped, self.not_before = 0, 0.0
         # 2.8: what a receiver waits for that is not accepted. See not_accepted() and renew().
-        self.joining, self.ask_again, self.offered, self.wrong = None, 0.0, "", set()
+        self.joining, self.ask_again, self.wrong = None, 0.0, set()
         self.tries, self.retry_at = {}, {}  # for reports that fail by themselves
         self.meter = Meter(cfg.rec_dir)
         try:
@@ -101,9 +136,24 @@ class Uplink:
         except OSError:
             self.losses = 0
         self.threads = [
-            threading.Thread(target=f, daemon=True, name=f.__name__.strip("_"))
+            threading.Thread(
+                target=self._steady, args=(f,), daemon=True, name=f.__name__.strip("_")
+            )
             for f in (self._live, self._heartbeat, self._upload)
         ]
+
+    def _steady(self, work):
+        """3.0: runs the work of a thread. An unexpected error is logged, and the work begins again.
+
+        Args:
+            work: The method. It returns when the program ends.
+        """
+        while not self.stopping.is_set():
+            try:
+                return work()
+            except Exception:
+                log.exception("unexpected error, going on in 5 seconds")
+                self.stopping.wait(5)
 
     def session(self):
         """Makes an HTTP session that logs in with this site's token.
@@ -118,6 +168,8 @@ class Uplink:
                 "User-Agent": "rino/" + __version__,
             }
         )
+        # 3.0: a redirect could lead anywhere. The server never sends one to a receiver.
+        s.max_redirects = 0
         s.auth = self.sign  # 2.8: at each request, because the token can change
         if self.cfg.ca_file:
             s.verify = self.cfg.ca_file
@@ -139,28 +191,39 @@ class Uplink:
     def renew(self, session):
         """2.8: makes a new token, because a Super Admin asked for it on the website.
 
-        The one before works for a while longer, so a lost answer does no harm: the next heartbeat asks
-        again, and then the same new token is offered.
+        3.0: it is on the disk before the server hears of it. The present one works until the server has
+        seen the new one in use. So a crash or a lost answer at any point only means another try.
 
         Args:
             session: The requests session to use.
         """
-        c = self.cfg
-        if not self.offered:
-            self.offered = joining.new_token()
+        c, d = self.cfg, joining.read(self.cfg.rec_dir)
+        new = d["offered"] if d else ""
+        other = d["other"] if d else ""
+        if not new:
+            new = joining.new_token()
+            joining.write(c.rec_dir, c.token, other, c.token_in_file, new)
         r = session.post(
             c.url + "/api/v1/token",
-            json={"token_sha256": joining.token_hash(self.offered)},
+            json={"token_sha256": joining.token_hash(new)},
             timeout=10,
         )
-        if r.status_code != 200:
-            log.warning("the server did not take a new token: %s %s", r.status_code, r.text[:200])
-            self.offered = "" if r.status_code < 500 else self.offered
-            return
-        # First on the disk, then in use. If the power fails in between, the one before still works.
-        joining.write(c.rec_dir, self.offered, c.token, c.token_in_file)
-        c.token, self.offered = self.offered, ""
-        log.info("this receiver has a new token, as asked for on the website")
+        if r.status_code == 200:
+            joining.write(c.rec_dir, new, c.token, c.token_in_file)
+            c.token = new
+            self.beat.set()  # the next heartbeat uses it, which finishes the change
+            log.info("this receiver has a new token, as asked for on the website")
+        elif r.status_code == 409:  # the server will never take this one
+            joining.write(c.rec_dir, c.token, other, c.token_in_file)
+            log.warning("the server did not take the new token: %s", r.text[:200])
+        else:
+            log.warning("the new token is offered again later: %s", r.status_code)
+
+    def settle(self):
+        """3.0: the server accepts the token in use. If that is the offered one, it is now the present one."""
+        c, d = self.cfg, joining.read(self.cfg.rec_dir)
+        if d and d["offered"] and c.token == d["offered"]:
+            joining.write(c.rec_dir, c.token, d["token"], c.token_in_file)
 
     def not_accepted(self, session):
         """2.8: the server does not know this token. Finds out why, and asks to join if nobody did.
@@ -174,7 +237,8 @@ class Uplink:
         if self.remote:  # the file may have changed since this program started
             c.token_in_file = joining.in_settings(self.remote.path) or c.token_in_file
         d = joining.read(c.rec_dir)
-        for token in [joining.present(c.rec_dir, c.token_in_file), *([d["other"]] if d else [])]:
+        more = [d["offered"], d["other"]] if d else []
+        for token in [joining.present(c.rec_dir, c.token_in_file), *more]:
             if token and token != c.token and token not in self.wrong:
                 self.wrong = {*self.wrong, c.token}
                 c.token = token
@@ -202,6 +266,10 @@ class Uplink:
                 )
             else:
                 log.warning("the server did not take the request to join: %s", r.text[:200])
+                if r.status_code == 403:  # 3.0: only invited receivers may ask
+                    why = "invite"
+        elif why == "unknown" and (self.joining or {}).get("state") == "invite":
+            why = "invite"  # asked a moment ago
         self.joining = {
             "state": why or "waiting",
             "text": joining.WORDS.get(why, "Not accepted yet"),
@@ -269,7 +337,7 @@ class Uplink:
             },
         )
         r.raise_for_status()
-        answer = r.json()
+        answer = sound(r.json())
         self.last_contact, self.deployment = time.time(), str(answer.get("deployment") or "")[:60]
         self.fit_limit(answer.get("max_upload_mb"))
         return answer
@@ -315,6 +383,7 @@ class Uplink:
                 answer = self.heartbeat(s)
                 self._set_online(True)
                 self.joining, self.wrong = None, set()
+                self.settle()
                 if answer.get("new_token") is True:
                     self.renew(s)
                 if self.remote:
@@ -323,8 +392,8 @@ class Uplink:
                 if self.remote and isinstance(answer.get("settings"), dict):
                     self.remote.receive(answer["settings"], self.beat.set)
                 # 2.7: the server says how often. It counts the heartbeats for the uptime.
-                every = min(max(float(answer.get("every") or HEARTBEAT_S), 5), 60)
-                wait = min(max(float(answer.get("again") or every), 2), every)
+                every = min(max(answer.get("every", HEARTBEAT_S), 5), 60)
+                wait = min(max(answer.get("again", every), 2), every)
                 if any(not d["ok"] for d in self.status()):
                     wait = min(wait, 3)
             except requests.RequestException as e:
@@ -593,15 +662,27 @@ class Uplink:
             k = self.put_file(s, u + "/keyup", base + ".keyup")
             if k.status_code >= 400:
                 return k, "keyup"
+        # 3.0: something that the server waits for and that is not here any more is a loss, and no success.
+        expected = rec["iq_samples"] and iq == "wanted" and not held
+        if answer.get("keyup") == "wanted" and not os.path.exists(base + ".keyup"):
+            self.note_loss(base, "the key-up was missing at the upload")
+        if expected and not size:
+            self.note_loss(base, "the IQ file was missing at the upload")
         if iq == "deleted" or held or not rec["iq_samples"] or not size:
             return r, "report"
-        with open(base + ".sigmf-meta", "rb") as fh:
-            meta = fh.read()
+        try:
+            with open(base + ".sigmf-meta", "rb") as fh:
+                meta = fh.read()
+        except FileNotFoundError:
+            meta = None
+            self.note_loss(base, "the description was missing at the upload")
         # The IQ of the whole signal.
         if iq != "stored":
             r = self.put_file(s, u + "/iq", data)
             if r.status_code >= 400:
                 return r, "iq"
+        if meta is None:
+            return r, "iq"
         # 3. The description, in SigMF format.
         return s.put(u + "/meta", data=meta, timeout=15), "meta"
 
@@ -618,8 +699,13 @@ class Uplink:
             except OSError:
                 pass
 
-    def _lose(self, base, why):
-        """Deletes something that never reached the server, and says so in the journal of losses."""
+    def note_loss(self, base, why):
+        """Writes into the journal of losses that something never reached the server.
+
+        Args:
+            base: Path of the recording without its ending.
+            why: The reason, for people.
+        """
         self.losses += 1
         name = os.path.basename(base)
         log.error("LOST before its upload: %s (%s)", name, why)
@@ -628,6 +714,10 @@ class Uplink:
                 fh.write(json.dumps({"time": round(time.time()), "id": name, "why": why}) + "\n")
         except OSError as e:
             log.error("cannot write losses.log: %s", e)
+
+    def _lose(self, base, why):
+        """Deletes something that never reached the server, and says so in the journal of losses."""
+        self.note_loss(base, why)
         self._delete(base)
 
     def clean(self):
@@ -743,6 +833,8 @@ def explain(e):
         The text.
     """
     text = str(e)
+    if isinstance(e, requests.TooManyRedirects):
+        return "the server sends this receiver to another address. That is not followed: check url in receiver.conf"
     if "CERTIFICATE_VERIFY_FAILED" in text:
         return "the server's TLS certificate is not trusted (see ca_file in receiver.conf)"
     code = getattr(getattr(e, "response", None), "status_code", None)

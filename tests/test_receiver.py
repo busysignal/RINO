@@ -268,6 +268,9 @@ def test_all_sdrs_at_once(tmp_path, count):
     plan = [("sdr1", 441_625_000, FS), ("sdr2", 144_610_000, FS), ("sdr3", 441_625_000, 2400000)][
         :count
     ]
+    # The pretend signal must not lie across the edge of its period.
+    while 990 < time.time() % 1000:
+        time.sleep(0.5)
     now = time.time()
     opts = {
         "sim_period": "1000",

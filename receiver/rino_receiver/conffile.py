@@ -26,7 +26,7 @@ import tempfile
 HEAD = re.compile(r"^\[([^\]]+)\]")
 LINE = re.compile(r"^(#?)([a-z][a-z0-9_]*) *[=:](.*)$", re.I)
 NOTE = "#~ "
-SECRET = ("token", "password")
+SECRET = ("token", "password", "invite")
 # Options that only one kind of SDR has. For others they are in the file, but nobody is asked about them.
 ONLY = {"lna_gain": "hackrf", "vga_gain": "hackrf", "amp": "hackrf", "antenna": "soapy"}
 

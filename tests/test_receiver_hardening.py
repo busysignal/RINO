@@ -257,6 +257,9 @@ def test_cr013_power_cut(tmp_path):
 
 def test_cr013_killed_for_real(tmp_path):
     """The whole program, killed without warning in the middle of a recording, and started again."""
+    # The pretend signal must not lie across the edge of its period.
+    while 900 < time.time() % 1000 and (time.time() + 80) % 1000 < 90:
+        time.sleep(0.5)
     now = time.time()
     (tmp_path / "r.conf").write_text(
         f"[site]\nid=T-1\nlatitude=1\nlongitude=1\n[server]\nurl=http://127.0.0.1:1\ntoken=x\n[recording]\n"
@@ -447,7 +450,7 @@ def test_cr022_support_bundle_has_no_secrets(tmp_path):
     cfg = conf(tmp_path, "https://rino.example.org")
     u = uplink.Uplink(cfg, lambda: [])
     name, data = tools.support_bundle(cfg, u.health())
-    assert name.startswith("RINO_20") and name.endswith("_v2.8.0_support_receiver.tar.gz")
+    assert name.startswith("RINO_20") and name.endswith("_v3.0.0_support_receiver.tar.gz")
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         text = "".join(tar.extractfile(m).read().decode() for m in tar)
     for private in (cfg.token, "40.812", "Secret Hill", "example.org", "T-1"):

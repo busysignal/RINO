@@ -78,7 +78,7 @@ class Config:
     tile_attribution: str
     bloom: float
     heartbeat_keep_days: float
-    join: bool  # 2.1: clients may ask to join
+    join: str  # 2.1: who may ask to join. 3.0: "invited", "open" (everybody) or "no"
     status_page: str  # 2.1: auto, login or local
     log_keep_days: float
     trust_days: float  # 2.6: browsers that need no code from the authenticator app
@@ -87,6 +87,7 @@ class Config:
     logout_minutes: float  # 2.2: without activity for this long, a user is logged out. 0 = never
     brand: dict  # 2.2: the three parts of the heading: mark, title and name of the deployment
     warnings: list = field(default_factory=list)
+    alert_email: bool = False  # 3.0: Super Admins get security alerts by email
     join_email: bool = True  # 2.8: Super Admins get an email when a client asks to join
     new_channels: str = ""  # 2.8: what new receivers usually listen to
     installer_url: str = ""
@@ -146,8 +147,23 @@ TUNED = {
     ("receivers", "clock_limit_seconds"): ("db", "CLOCK_LIMIT_S", 2.0, 0.1, 60, 1),
     ("receivers", "silent_seconds"): ("app", "STALE_S", 20.0, 15, 600, 1),
     ("receivers", "uploads_per_site"): ("app", "UPLOADS_PER_SITE", 3, 1, 20, 1),
+    ("receivers", "uploads_all"): ("app", "UPLOADS_ALL", 16, 1, 200, 1),
+    ("receivers", "upload_idle_seconds"): ("app", "UPLOAD_IDLE_S", 60.0, 5, 600, 1),
+    ("receivers", "upload_min_kb"): ("app", "UPLOAD_RATE", 8.0, 0.5, 1000, 1000),
     ("receivers", "hot_celsius"): ("health", "HOT_C", 80.0, 40, 110, 1),
     ("receivers", "queue_hours"): ("health", "QUEUE_S", 1.0, 0.1, 720, 3600),
+    ("receivers", "invite_days"): ("enroll", "INVITE_DAYS", 7.0, 0.04, 90, 1),
+    ("receivers", "requests_per_second"): ("watch", "SITE_RATE", 20.0, 1, 1000, 1),
+    ("receivers", "requests_at_once"): ("watch", "SITE_BURST", 200, 20, 10000, 1),
+    ("receivers", "wrong_tokens_minute"): ("watch", "FAILS", 30, 5, 10000, 1),
+    ("receivers", "wrong_tokens_minute_address"): (
+        "watch",
+        "FAILS_ADDRESS",
+        300,
+        10,
+        100000,
+        1,
+    ),
     ("receivers", "join_wait_days"): ("enroll", "WAIT_DAYS", 7.0, 1, 90, 1),
     ("receivers", "join_waiting"): ("enroll", "MOST_WAITING", 50, 1, 1000, 1),
     ("receivers", "join_per_hour"): ("enroll", "ADDRESS_ASKS", 20, 1, 1000, 1),
@@ -155,6 +171,8 @@ TUNED = {
     ("receivers", "token_overlap_hours"): ("enroll", "OVERLAP_S", 24.0, 1, 168, 3600),
     ("receivers", "join_per_hour_all"): ("enroll", "ALL_ASKS", 200, 1, 10000, 1),
     ("network", "write_queue"): ("app", "WRITE_QUEUE", 300, 20, 10000, 1),
+    ("network", "read_queue"): ("app", "READ_QUEUE", 300, 20, 10000, 1),
+    ("network", "door_queue"): ("app", "DOOR_QUEUE", 100, 10, 10000, 1),
     ("network", "media_queue"): ("app", "MEDIA_QUEUE", 4, 1, 50, 1),
     ("network", "open_maps"): ("app", "STREAMS", 300, 10, 10000, 1),
     ("network", "open_maps_address"): ("app", "STREAMS_PER_ADDRESS", 30, 1, 10000, 1),
@@ -179,7 +197,7 @@ KNOWN = {
     "network": "listen port tls_cert tls_key log_format",
     "storage": "directory max_upload_mb keep_days max_gb site_max_gb min_free_gb archive_gb archive_days",
     "receivers": "position_tolerance_m heartbeat_keep_days join offline_minutes join_email new_channels installer_url",
-    "logging": "keep_days",
+    "logging": "keep_days alert_email",
     "map": "style circle_show circle_miles circle_color circle_width circle_fill tile_url attribution bloom",
     "access": "login_required mfa lab_without_app public_url shared_password_days logout_minutes trust_days",
     "email": "enabled host port security username password from",
@@ -415,7 +433,7 @@ def _load(path):
         circle_show=yes("map", "circle_show", True),
         circle_color=get("map", "circle_color", "").lower(),
         bloom=num("map", "bloom", 1.3),
-        join=yes("receivers", "join", True),
+        join=get("receivers", "join", "invited").lower(),
         status_page=get("website", "status_page", "auto").lower(),
         heartbeat_keep_days=num("receivers", "heartbeat_keep_days", 30),
         log_keep_days=num("logging", "keep_days", 400),
@@ -457,6 +475,18 @@ def _load(path):
         raise ValueError("[backup] folder must be a path such as /var/backups/rino")
     if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", c.backup_time):
         raise ValueError("[backup] time must be a time of day such as 03:20")
+    if c.join in ("yes", "on", "true", "1"):
+        # 3.0: before, this meant that everybody could ask. Now only who was invited can.
+        c.join = "invited"
+        c.warnings.append(
+            "[receivers] join = yes now means that only invited receivers can ask to join. For everybody, as "
+            "before 3.0: join = open"
+        )
+    elif c.join in ("off", "false", "0"):
+        c.join = "no"
+    if c.join not in ("no", "invited", "open"):
+        raise ValueError("[receivers] join must be invited, open or no")
+    c.alert_email = yes("logging", "alert_email", False)
     c.join_email = yes("receivers", "join_email", True)
     c.new_channels = get("receivers", "new_channels", "441.625:162.2, 144.61:162.2")
     try:

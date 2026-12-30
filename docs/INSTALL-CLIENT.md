@@ -6,22 +6,24 @@ A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC
 
 | | Super Admin, on the website | Operator, at the site |
 |---|---|---|
-| 1 | **Admin** page, **Add a receiver:** enters site ID, name and frequencies, and sends the line that appears to the operator. It holds no secret | |
+| 1 | **Admin** page, **Add a receiver:** enters site ID, name and frequencies, and sends the line that appears to the operator. It holds an invitation, which works once and for 7 days | |
 | 2 | | Runs the line, confirms position and SDRs. Two or three questions |
 | 3 | Gets an email, if email is set up. Sees the client under **Clients that ask to join** | Reads out the code, such as `K7J5-XRBC`. It is in the installer and on the client's status page |
 | 4 | Clicks **Accept**, compares the code, checks the position on the map and corrects it if needed | Is done. The client connects by itself |
 
-The operator can also start without that line: section 2.
+**Since 3.0 the server lets in only invited receivers,** unless a Super Admin allows everybody to ask (Admin page, **Access**). So use the line. It also makes sure that the installer is the right one: it names the release, and the installer runs only if its checksum fits.
 
 ## 1. Before you begin
 
-- The **server** is installed and runs 2.1.0 or later. You know its address: a domain name on the internet, or an IP address in a lab.
+- The **server** is installed and runs 3.0.0 or later. You know its address: a domain name on the internet, or an IP address in a lab.
 - The **SDRs** are plugged in, each with its antenna. The installer finds RTL-SDR, Nooelec and HackRF by itself.
 - You know the **position** of the antenna.
 - A **Super Admin** can be reached, to compare the code and accept the client. That takes one click. It need not be at once: a request waits for 7 days.
 - Nothing needs to be opened toward the client from the internet. It connects to the server on 443/TCP.
 
 ## 2. Install
+
+**Paste the line from the Admin page.** Without it, for example to try the installer:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
@@ -44,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--id`, `--name`, `--position`, `--sim` | Answers in advance: they are not asked again |
 | `--channels 441.625:162.2,144.61:162.2` | What to listen to: one frequency and tone for each SDR |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.8.0` | This release, not the newest |
+| `--release v3.0.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -68,11 +70,11 @@ A Super Admin opens the **Admin** page and clicks **Accept**. The page shows the
 
 **If the server cannot be reached during the installation,** nothing has to be done: the client registers by itself as soon as it can. A request waits for 7 days, and the client then asks again.
 
-**If the request was refused, or the token was revoked:** the client's status page says so. It then does not ask by itself. On the client: `sudo rino-receiver --join`. After a revoked token it makes a new one.
+**If the request was refused, or the token was revoked:** the client's status page says so. It then does not ask by itself. On the client: `sudo rino-receiver --join`. After a revoked token, or if the page says **Needs an invitation**, a Super Admin makes an invitation under **Add a receiver**, with the same site ID. Then `sudo rino-receiver --join --invite CODE`. The client makes a new token by itself.
 
 **A corrected position** counts on the server. `receiver.conf` keeps what the operator entered, with a note above it. Correct it there when you are at the site.
 
-**Accept only what you are installing yourself.** Anybody who reaches the server can send a request, but its code is then another one. The token itself is never sent or shown; the server gets only its hash.
+**Accept only what you are installing yourself.** Somebody else who has the invitation could use it before the operator does, but the code is then another one. The token itself is never sent or shown; the server gets only its hash.
 
 What was found and chosen is noted in `/var/log/rino-install.log`, without the token.
 
@@ -94,10 +96,10 @@ What was found and chosen is noted in `/var/log/rino-install.log`, without the t
 For scripts. All connected SDRs are used: serial numbers that begin with 70CM and 2M get their band, others the first free one.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --yes --server rino.example.org --id NORTH-01 --name "Hilltop" --position=40.949,-73.094 --invite K7QF-2MXA-LQ4T-WBCD
 ```
 
-Then accept the client on the Admin page. `--sim` sets up pretend radios. Only for many computers that are set up by a script, without anybody to accept them: `--token TOKEN` uses a token that was made on the server with `sudo rino-ctl receiver add SITE`. It can then be read in the command line and its history.
+The invitation comes from **Add a receiver**, or from `sudo rino-ctl receiver invite NORTH-01`. Then accept the client on the Admin page. `--sim` sets up pretend radios. Only for many computers that are set up by a script, without anybody to accept them: `--token TOKEN` uses a token that was made on the server with `sudo rino-ctl receiver add SITE`. It can then be read in the command line and its history.
 
 ## 4. The status page
 

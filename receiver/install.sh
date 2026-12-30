@@ -15,6 +15,7 @@
 #   sudo bash install.sh --yes --server rino.example.org --id NORTH-01 --position=40.949,-73.094
 #       --name "Hilltop"   name on the map          --token TOKEN   instead of making one and asking to join
 #       --channels 441.625:162.2,144.61:162.2   what to listen to: one frequency and tone for each SDR
+#       --invite CODE      the invitation from a Super Admin, which the line of the website holds
 #       --sim              pretend radios instead of SDRs
 #
 #   --fingerprint AA:BB:..   with --lab: the server's fingerprint, instead of comparing it by eye
@@ -43,7 +44,7 @@ RELEASES=/opt/rino/releases
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' rino_receiver/__init__.py)
 STAMP=$(date +%Y%m%dT%H%M%S)
 SOAPY="" DRY="" YES="" ROLLBACK="" LAB="" SERVER="" PRINT=""
-SETUP="" ID="" NAME="" POSITION="" TOKEN="" CHANNELS="" SIM="" # 2.1: answers for the assistant, wizard.py
+SETUP="" ID="" NAME="" POSITION="" TOKEN="" INVITE="" CHANNELS="" SIM="" # 2.1: answers for the assistant, wizard.py
 for f in rino_receiver/__init__.py receiver.conf.example rino-receiver.service; do
     [ -r "$f" ] || fail "$f is missing next to install.sh. Install with:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash"
 done
@@ -76,6 +77,10 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --position=*) POSITION="${1#*=}" ;;
+        --invite) # 3.0: the invitation, from the line of the website
+            INVITE="${2:-}"
+            shift
+            ;;
         --channels) # 2.8: what to listen to, from the line of the website: 441.625:162.2,144.61:162.2
             CHANNELS="${2:-}"
             shift
@@ -278,7 +283,7 @@ if [ -n "$ASK" ]; then
     [ -z "$LAB" ] || MORE+=(--ca "$CA_FILE")
     [ -z "$YES" ] || MORE+=(--auto)
     [ -z "$SIM" ] || MORE+=(--sim)
-    wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id "$ID" --name "$NAME" \
+    wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id "$ID" --name "$NAME" --invite "$INVITE" \
         --position="$POSITION" --token "$TOKEN" --channels "$CHANNELS" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
         || { [ $? = 4 ] && NO_SDR=1; } || exit 1
 fi
@@ -349,6 +354,16 @@ fi
 echo "== Installing Ubuntu packages"
 apt-get update -q
 apt-get install -y -q python3 python3-numpy python3-requests openssl rtl-sdr hackrf
+# 3.0: a HackRF brings 4 to 5 times as many samples. With OpenBLAS (44 MB) filtering them needs about a quarter.
+# Sections of SDRs that are turned off do not count.
+USED=${DRAFT:-$CONF}
+if [ -r "$USED" ] && awk '
+    /^\[/ { if (hack && on) found = 1; hack = 0; on = 1 }
+    /^driver *= *hackrf/ { hack = 1 }
+    /^enabled *= *(no|off|false|0)/ { on = 0 }
+    END { exit !(found || hack && on) }' "$USED"; then
+    apt-get install -y -q libopenblas0-pthread
+fi
 [ -z "$SOAPY" ] || apt-get install -y -q python3-soapysdr soapysdr-tools soapysdr-module-all
 # Site clocks must agree, so that reports of one transmission can be matched up.
 timedatectl set-ntp true || echo "Note: could not turn on automatic time. Check 'timedatectl'."
@@ -403,7 +418,7 @@ fi
 if [ -n "$OLD_VERSION" ] && [ -e $CONF ]; then
     install -d -o root -g rino -m 750 /etc/rino/old
     cp -p $CONF "/etc/rino/old/receiver_${OLD_VERSION}_$STAMP.conf"
-    find /etc/rino/old -name 'receiver_*.conf' -printf '%T@ %p\n' | sort -n | head -n -20 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+    find /etc/rino/old -name 'receiver_*.conf' -printf '%T@ %p\n' | sort -n | head -n -3 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 fi
 
 # Runs the program that writes settings files.
@@ -494,6 +509,17 @@ case " $* " in
     *" --support-bundle "*)        # only root can read the log
         journalctl -u rino-receiver -n 500 --no-pager -o short-iso 2>/dev/null \
             | RINO_LOG=stdin runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
+    *" --invite"[=\ ]*)            # 3.0: only root can write receiver.conf
+        last=""
+        for word; do
+            case "$last$word" in
+                --invite=*) code=${word#--invite=} ;;
+                "--invite "*) code=$word ;;
+            esac
+            if [ "$word" = --invite ]; then last="--invite "; else last=""; fi
+        done
+        /usr/bin/python3 -m rino_receiver.wizard invite /etc/rino/receiver.conf "${code:-}" || exit 1
+        exec runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
     *) exec runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
 esac
 EOF
@@ -501,6 +527,8 @@ chmod 755 /usr/local/bin/rino-receiver
 
 # 2.1.2: the command that updates from GitHub
 if [ -r ../rino-update.sh ]; then install -m 755 ../rino-update.sh /usr/local/bin/rino-update; fi
+# 3.0: the keys that must have signed the next release. This one was checked already.
+if grep -qs '^rino-release ssh-' ../release-keys; then install -m 644 ../release-keys /etc/rino/release-keys; fi
 
 # Ubuntu's TV driver grabs RTL-SDR dongles unless it is blocked.
 echo "blacklist dvb_usb_rtl28xxu" >/etc/modprobe.d/rino-rtlsdr.conf
@@ -536,7 +564,11 @@ elif [ -n "$DRAFT" ]; then
     case $JOINED in
         0) echo "Done. This client is running and reports to the server." ;;
         3) echo "Done. This client is running. It reports as soon as a Super Admin has accepted it." ;;
-        *) echo "Installed and running, but it could not ask to join. When the server can be reached:  sudo rino-receiver --join" ;;
+        *)
+            echo "Installed and running, but it could not ask to join. The reason is above."
+            echo "  When that is solved:  sudo rino-receiver --join"
+            echo "  With an invitation from a Super Admin:  sudo rino-receiver --join --invite CODE"
+            ;;
     esac
     echo "  Settings:             $CONF"
     echo "  Log of this setup:    /var/log/rino-install.log"

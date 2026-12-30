@@ -4,7 +4,7 @@ RINO uses numbers of three parts, **X.Y.Z**. The server and the receivers of one
 
 | Part | Changes when |
 |---|---|
-| X | Older receivers or databases can no longer be used without a conversion |
+| X | Older receivers or databases can no longer be used without a conversion, or the rules of access change so that people have to do something in another way |
 | Y | Functions are added or behavior changes. The notes in CHANGELOG.md say what to do |
 | Z | Corrections, and changes to documents, installers or checks |
 

@@ -1,4 +1,4 @@
-# RINO 2.8.0 - Repeater Input Network Observatory
+# RINO 3.0.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -297,7 +297,7 @@ sudo rino-ctl user add alice --admin --email alice@example.org
 
 Log in at `https://rino.example.org`, scan the QR code, enter the code, and save the recovery codes. Then click **Admin**, and add everybody else there. See section 6, "Users and access".
 
-Then add the receivers. On the **Admin** page, **Add a receiver** makes one line for the operator, who runs it and confirms position and SDRs (section 4). The receiver then waits under **Clients that ask to join**. Click **Accept**, compare the code with the one that the operator sees, and check the position on the map. **You never have to send a token to an operator.** Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
+Then add the receivers. On the **Admin** page, **Add a receiver** makes one line for the operator, who runs it and confirms position and SDRs (section 4). The receiver then waits under **Clients that ask to join**. Click **Accept**, compare the code with the one that the operator sees, and check the position on the map. The line holds an invitation, which works once and for 7 days. **You never have to send a token to an operator.** Details: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md), section 3.
 
 **Set up backups now:** see [docs/OPERATIONS.md](docs/OPERATIONS.md), section 3.
 
@@ -514,7 +514,7 @@ There are three roles, a shared password, and a link that shows only the map:
 
 **The shared password** gives read only access to anybody who has it, without a user name. A Super Admin makes it on the Admin page; it is shown only once. It ends after 30 days at the latest, and everybody who used it is then logged out. **Renew** makes a new one and ends the old one at once. On the main page, people click "I have a shared password without a user name". The log shows when and from which address it was used, but it cannot show by whom: for people who come regularly, make an account.
 
-**The link to the map** is for people who shall see the map without any login. A Super Admin makes it on the Admin page, or with `sudo rino-ctl map-link new`. It looks like `https://YOUR-SERVER/#map=KEY`, is shown only once, and works until it is ended or replaced; all maps opened with it then close. Such a visitor sees the sites that are online with their names, which frequency each of them receives at the moment, and nothing else: no recordings, no list of transmissions, no signal strength, no notes, no other page. **The positions are rounded to about half a mile,** so that nobody finds the antenna's house with them. The Admin page lists every network address that opened the map, how often and when, and each opening is in the log (loading the page again within 10 minutes makes no new entry). Whoever gets the link can pass it on, so make a new one from time to time.
+**The link to the map** is for people who shall see the map without any login. A Super Admin makes it on the Admin page, or with `sudo rino-ctl map-link new`. It looks like `https://YOUR-SERVER/#map=KEY`, and is shown only once. **You choose each time how long it works, and whether visitors see the names of the sites** or only "Site 1", "Site 2". It can also be ended or replaced at any time; all maps opened with it then close. A link from before 3.0 has no end, and the Health section reminds you of it. Such a visitor sees the sites that are online, which frequency each of them receives at the moment, and nothing else: no recordings, no list of transmissions, no signal strength, no notes, no other page. **The positions are rounded to about half a mile,** so that nobody finds the antenna's house with them. The Admin page lists every network address that opened the map, how often and when, and each opening is in the log (loading the page again within 10 minutes makes no new entry). Whoever gets the link can pass it on, so make a new one from time to time.
 
 **Automatic logout.** People are logged out after 60 minutes without a click, key or touch, in all their tabs together. One minute before, the page asks whether they are still there. A Super Admin changes the time on the Admin page under **Access**: up to 1440 minutes, or 0 for never. An open map alone does not count as activity. For a screen that always shows the map, use the link to the map: it is never logged out by this.
 
@@ -536,7 +536,7 @@ There are three roles, a shared password, and a link that shows only the map:
 
 Write your own text for "About this page" in `server.conf`, under `[website] about`, and restart the server. Everybody on the internet can read it, so do not put anything private in it.
 
-**Authenticator app codes (MFA).** Super Admins and Super Users always need an app; read only users decide for themselves, unless you choose "Required for everyone" on the Admin page. Users set it up on their Account page: scan the QR code, enter the code shown, and save the 10 recovery codes. After that, each login asks for a code, and so do changes of the password, email address or recovery codes. Each code works once. Users who must have an app but do not yet are taken to the setup first. It needs a correct clock on the server and the phone.
+**Authenticator app codes (MFA).** Super Admins and Super Users always need an app; read only users decide for themselves, unless you choose "Required for everyone" on the Admin page. Users set it up on their Account page: scan the QR code, enter the code shown, and save the 10 recovery codes. After that, each login asks for a code, and so do changes of the password, email address or recovery codes. Each code works once. **Important changes on the Admin page need a code once after each login,** also in a browser that is trusted for 30 days: users, receivers and tokens, map link, shared password, the rules for logging in, and the radio settings of receivers. Users who must have an app but do not yet are taken to the setup first. It needs a correct clock on the server and the phone.
 
 **In lab mode** ([docs/LAB.md](docs/LAB.md)) nobody has to use an app, unless you install with `--with-app` or choose "Required for everyone". As soon as the server gets a domain name, the app is required again, also for people who are logged in.
 
@@ -626,11 +626,13 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | Test email | `sudo rino-ctl email-test ADDRESS` |
 | Sites | `sudo rino-ctl receiver list`, `receiver approve ID`, `receiver quarantine ID --reason TEXT`, `receiver remove ID` |
 | Clients that ask to join | `sudo rino-ctl receiver waiting`, `receiver accept ID CODE` |
-| Lock a site out | `sudo rino-ctl receiver revoke ID`. A new token: docs/OPERATIONS.md, section 5 |
+| Shut a site out for a while, and let it back in | `sudo rino-ctl receiver isolate ID --reason WHY`, `receiver release ID` |
+| Invite a receiver | `sudo rino-ctl receiver invite ID --days 7` |
+| Lock a site out for good | `sudo rino-ctl receiver revoke ID`. A new token: docs/OPERATIONS.md, section 5 |
 | The log: who did what, from where | `sudo rino-ctl audit`, `audit --verify`, `audit --json` |
 | Uptime, events and settings of receivers | `sudo rino-ctl device list`, `device events ID`, `device settings ID` |
 | Shared password | `sudo rino-ctl shared-password new`, `status`, `end` |
-| Link to the map without a login, and who opened it | `sudo rino-ctl map-link new`, `status`, `end` |
+| Link to the map without a login, and who opened it | `sudo rino-ctl map-link new --days 30 --no-names`, `status`, `end` |
 | At a site: settings in use, their history, back to the file | `sudo rino-receiver --show-config`, `--remote-log`, `--remote-reset` |
 | Check settings before a restart | `sudo rino-ctl check-config`, `sudo rino-receiver --check-config` |
 | Back up, check and restore | `sudo rino-backup create`, `verify FILE`, `restore FILE`: see docs/OPERATIONS.md |
@@ -681,7 +683,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | Files named `.rejected` at a site | The server refused them. See docs/OPERATIONS.md, section 2. |
 | The service does not start after a change of the settings | `sudo rino-ctl check-config` or `sudo rino-receiver --check-config` names the line. |
 | A recording folder on another disk is refused | Set `directory`, then run `sudo rino-update client`: it gives the service access. |
-| "does not accept this site id and token" | The client is not accepted yet, or its token was revoked. The client's status page says which, and shows the code. If it was refused or revoked: `sudo rino-receiver --join` at the site. Then a Super Admin accepts it. |
+| "does not accept this site id and token" | The client is not accepted yet, or its token was revoked. The client's status page says which, and shows the code. If it was refused: `sudo rino-receiver --join` at the site. If it was revoked, or needs an invitation: a Super Admin makes one under **Add a receiver**, then `sudo rino-receiver --join --invite CODE`. Then a Super Admin accepts it. |
 | "No supported devices found" | Check the USB cable and port, and restart the PC once after installing. |
 | "no RTL-SDR with the serial number ... is connected" | The message names the dongles that are connected. Often the serial number was changed after the installation, or the new one was too long for the dongle: section 4.2. Run `sudo rino-update client --setup` and choose them, or enter the number after `device =` in `receiver.conf`. |
 | "in use by another program" | Stop the service before `--check` or `--calibrate`: `sudo systemctl stop rino-receiver`. |
@@ -698,7 +700,9 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Each person has their own password, stored only as a salted scrypt hash. Ten wrong passwords for an account from one address, or 30 from everywhere, block further attempts for 15 minutes; the account's owner can still log in from an address used before. Eight wrong authenticator codes block that user's codes. The counts survive a restart.
 - Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
 - Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
-- A client can ask to join without a login. That changes nothing until a Super Admin accepts it, after comparing a code. The server gets only a hash of the token. `join = no` turns it off.
+- Only a client with an invitation can ask to join. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
+- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.0.0 there are no keys yet, so nothing is checked.**
+- Changes are accepted only from the server's own pages. Receivers and addresses have limits, and a receiver that behaves can always get through. The Health section counts what was refused.
 - The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
 - Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).
 - Receivers fetch their settings over the connection they open themselves. No port is open at a site. Only the radio settings can be changed, never the software, the server address or the token. **Whoever takes over a Super Admin's account can still make sites deaf,** so keep these accounts few. The change would be in the log, beside the map, and at the site.

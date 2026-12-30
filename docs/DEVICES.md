@@ -21,7 +21,6 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 **New device**
 
 1. On the Admin page, **Add a receiver** makes a line for the operator. The operator plugs in the SDRs, logs in to the device, and runs it.
-
 2. It finds the SDRs, asks for the position, makes its own token, and shows a code. The client now waits for approval.
 3. On the Admin page, click **Accept**, compare the code, and check the position on the map. From now on its settings can be changed from the dashboard.
 
@@ -31,7 +30,7 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 
 RINO does not install software on devices from the dashboard, and cannot restart the computer there. That is on purpose: somebody who takes over the server must not be able to run programs at every site. Use SSH for it.
 
-**Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. The client registers there by itself: accept it on the new server's Admin page.
+**Point a device at another server:** `sudo rino-update client --server rino.example.org`, or `--lab SERVER-IP`. The rest of its settings stays. Since 3.0 it needs an invitation of the new server: `--invite CODE`. Then accept it on the new server's Admin page.
 
 **Length of recordings since 2.5:** 5 minutes instead of 3. The update changes `max_seconds = 180` in `receiver.conf` to 300; any other value stays. **If the settings of a client were ever changed from the dashboard, those count, still with 180 seconds.** Then open the client on the Devices page, set **Longest recording in seconds** to 300, and send it.
 

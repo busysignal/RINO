@@ -7,11 +7,15 @@
 # It asks for everything it needs. Answers in advance go after "-s --":
 #   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash -s -- --server rino.example.org
 #
-#   --release v2.8.0    this release instead of the newest one
+#   --release v3.0.0    this release instead of the newest one
+#   --unsigned "why"    also if its signature is missing or wrong. This is logged
 # All other options go to receiver/install.sh, which explains them. To update:  sudo rino-update
 #
 # install-server.sh and install-client.sh are the same program for two purposes. Change both together.
 set -euo pipefail
+
+# 3.0: the keys that sign releases. The same as in the file release-keys.
+RELEASE_KEYS=""
 
 # Gets a release and runs the installer in it. It is called on the last line, so that half a download does
 # nothing.
@@ -19,7 +23,7 @@ set -euo pipefail
 # Arguments: those of the command line
 main() {
     local ROLE=receiver
-    local REPO=${RINO_REPO:-busysignal/RINO} HERE WANT="" ARGS=() URL TAG DEST PART
+    local REPO=${RINO_REPO:-busysignal/RINO} HERE WANT="" UNSIGNED="" ARGS=() URL TAG DEST PART
 
     # Stops with a message.
     # Arguments: the reason
@@ -30,12 +34,55 @@ main() {
         echo "STOPPED: $*" >&2
         exit 1
     }
+    # 3.0: looks whether a release is what the project has signed, before anything of it runs. The same in
+    # rino-update.sh, install-client.sh and install-server.sh; a test compares them.
+    # Globals: RELEASE_KEYS, the keys that this program came with; UNSIGNED, the reason to go on all the same
+    # Arguments: folder of the release, its tag
+    # Outputs: what was found
+    # Returns: 0 if it may be installed, else ends the program
+    check_release() {
+        local KEYS PROBLEM="" NAMES
+        # The keys of the first installation count. Only a release that they accept can change them.
+        KEYS=$(grep -hs '^rino-release ssh-' /etc/rino/release-keys || printf '%s\n' "$RELEASE_KEYS" | grep '^rino-release ssh-' || true)
+        if [ -z "$KEYS" ]; then
+            echo "Note: this release has no signature to check, because the project has no release keys yet."
+            return 0
+        fi
+        command -v ssh-keygen >/dev/null || { apt-get update -q && apt-get install -y -q openssh-client; }
+        NAMES=$(cd "$1" && find . -path ./.git -prune -o ! -type d -print | sed 's#^\./##' | grep -vx -e MANIFEST -e MANIFEST.sig | LC_ALL=C sort)
+        if [ ! -f "$1/MANIFEST" ] || [ ! -f "$1/MANIFEST.sig" ]; then
+            PROBLEM="it is not signed"
+        elif ! ssh-keygen -Y verify -f <(printf '%s\n' "$KEYS") -I rino-release -n rino-release -s "$1/MANIFEST.sig" <"$1/MANIFEST" >/dev/null 2>&1; then
+            PROBLEM="its signature is not from RINO's release keys"
+        elif [ "$(head -n 1 "$1/MANIFEST")" != "RINO $2" ]; then
+            PROBLEM="its signature is for $(head -n 1 "$1/MANIFEST")"
+        elif [ "$NAMES" != "$(sed '1d; s/^[0-9a-f]*  //' "$1/MANIFEST" | LC_ALL=C sort)" ]; then
+            PROBLEM="files were added or are missing"
+        elif ! (cd "$1" && sed 1d MANIFEST | sha256sum -c --quiet --strict >/dev/null 2>&1); then
+            PROBLEM="files were changed"
+        fi
+        if [ -z "$PROBLEM" ]; then
+            echo "The signature of $2 is right, and so are all its files."
+        elif [ -n "$UNSIGNED" ]; then
+            echo "WARNING: $2 is installed although $PROBLEM. Reason given: $UNSIGNED"
+            logger -t rino-update -p auth.warning "$2 installed by ${SUDO_USER:-root} although $PROBLEM. Reason: $UNSIGNED" || true
+            printf '%s %s %s, by %s: %s\n' "$(date -Is)" "$2" "$PROBLEM" "${SUDO_USER:-root}" "$UNSIGNED" >>/var/log/rino-unsigned.log
+        else
+            fail "$2 is NOT installed: $PROBLEM. Nothing of it was run. Ask the project. If you know why, and still want it:  --unsigned \"your reason\""
+        fi
+    }
+
     [ "$(id -u)" = 0 ] || fail "please run it with sudo."
     while [ $# -gt 0 ]; do
         case "$1" in
             --release)
                 WANT="${2:-}"
-                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v2.8.0."
+                [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "--release needs a release such as v3.0.0."
+                shift 2
+                ;;
+            --unsigned)
+                UNSIGNED="${2:-}"
+                [ -n "$UNSIGNED" ] || fail "--unsigned needs a reason, for the log."
                 shift 2
                 ;;
             *)
@@ -84,8 +131,9 @@ main() {
         mv "$PART/rino" "$DEST"
         rmdir "$PART"
     fi
+    check_release "$DEST" "$TAG"
     # With "curl | bash" the input is this script, so questions are asked at the terminal, if there is one.
-    if [ ! -t 0 ] && { : </dev/tty; } 2>/dev/null; then
+    if { : </dev/tty; } 2>/dev/null; then
         exec bash "$DEST/$ROLE/install.sh" ${ARGS[@]+"${ARGS[@]}"} </dev/tty
     fi
     exec bash "$DEST/$ROLE/install.sh" ${ARGS[@]+"${ARGS[@]}"} </dev/null

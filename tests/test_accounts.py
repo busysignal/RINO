@@ -143,7 +143,10 @@ def scenario(tmp_path, test, **conf):
         )
         application_ = srv.app()
         srv.routes = list(application_.router.routes())
-        async with TestServer(application_) as server, ClientSession() as http:
+        async with (
+            TestServer(application_) as server,
+            ClientSession(headers={"X-RINO": "1"}) as http,
+        ):
             base = str(server.make_url("")).rstrip("/")
             srv.mail_got, srv.base, srv.http, srv.tx = mail.got, base, http, tx
             await test(srv, lambda: Person(srv))
