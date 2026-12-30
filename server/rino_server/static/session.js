@@ -1,6 +1,6 @@
 "use strict";
-// Shared by all pages that need a login: the check before changes, logging out, and logging out by
-// itself after a time without activity (2.2).
+// Shared by all pages that need a login: the check before changes, logging out, logging out by
+// itself after a time without activity (2.2), and the menu and tables on phones (2.4).
 
 /**
  * Asks for the password again, and for a code if the user has an authenticator app. Resolves when
@@ -178,3 +178,42 @@ for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"])
   );
 setInterval(watchTime, 1000);
 active();
+
+// ---- 2.4: the menu, where the buttons of the heading are on phones ----
+
+/**
+ * Opens or closes the menu of the heading.
+ *
+ * @param {boolean} open
+ */
+function showMenu(open) {
+  $("nav").classList.toggle("open", open);
+  $("menu").setAttribute("aria-expanded", String(open));
+}
+
+$("menu").onclick = () => showMenu(!$("nav").classList.contains("open"));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#nav, #menu")) showMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") showMenu(false);
+});
+
+// ---- 2.4: tables on phones ----
+
+/**
+ * Writes the heading of its column into every cell of a table. On a phone, style.css shows each row
+ * as an entry of its own, with these words before the values.
+ *
+ * @param {HTMLTableElement} table
+ */
+function nameCells(table) {
+  const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent);
+  for (const row of table.querySelectorAll("tbody tr"))
+    if (row.children.length === heads.length)
+      [...row.children].forEach((td, i) => {
+        td.dataset.label = heads[i];
+      });
+}
+for (const table of document.querySelectorAll(".scroll table"))
+  new MutationObserver(() => nameCells(table)).observe(table, {childList: true});

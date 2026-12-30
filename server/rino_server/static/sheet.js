@@ -1,7 +1,6 @@
 "use strict";
 // 2.4: the map page on phones. The panel becomes a sheet at the bottom edge that is pulled up over the
-// map, its lists become tabs, and the buttons of the heading go into a menu. On computers nothing
-// here changes the page. The same sizes are in style.css: change both together.
+// map, and its lists become tabs. On computers nothing here changes the page. The same sizes are in style.css: change both together.
 
 const SHEET = matchMedia("(max-width: 540px), (max-width: 760px) and (min-height: 501px)"),
   LYING = matchMedia("(min-width: 541px) and (max-height: 500px)"), // a phone on its side
@@ -71,16 +70,6 @@ function showTab(name) {
   for (const b of $("tabs").children)
     b.setAttribute("aria-pressed", String(b.id === "tab-" + name));
   $("panel").scrollTop = 0;
-}
-
-/**
- * Opens or closes the menu of the heading.
- *
- * @param {boolean} open
- */
-function showMenu(open) {
-  $("nav").classList.toggle("open", open);
-  $("menu").setAttribute("aria-expanded", String(open));
 }
 
 /** Arranges the page for this size of screen: at the start, and when the phone is turned. */
@@ -153,15 +142,6 @@ $("grip").addEventListener("keydown", (e) => {
   else if (e.key === "Enter" || e.key === " ") setSheet(step === "closed" ? "half" : "closed");
   else return;
   e.preventDefault();
-});
-
-// ---- the menu ----
-$("menu").onclick = () => showMenu(!$("nav").classList.contains("open"));
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("#nav, #menu")) showMenu(false);
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") showMenu(false);
 });
 
 // ---- start ----

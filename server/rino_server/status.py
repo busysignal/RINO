@@ -214,9 +214,12 @@ def page(f):
 
     clients = (
         "".join(
-            f"<tr><td><b>{e(c['site'])}</b></td><td><span class='dot {'idle' if c['online'] else 'off'}'></span> "
-            f"{'Online' if c['online'] else 'Offline'}</td><td>{ago(c['last_contact'], now)}</td>"
-            f"<td>{c['sdrs_working']} of {c['sdrs_set_up']}</td><td>{e(c['version'] or 'unknown')}"
+            f"<tr><td data-label='Site'><b>{e(c['site'])}</b></td>"
+            f"<td data-label='State'><span class='dot {'idle' if c['online'] else 'off'}'></span> "
+            f"{'Online' if c['online'] else 'Offline'}</td>"
+            f"<td data-label='Last contact'>{ago(c['last_contact'], now)}</td>"
+            f"<td data-label='SDRs working'>{c['sdrs_working']} of {c['sdrs_set_up']}</td>"
+            f"<td data-label='Release'>{e(c['version'] or 'unknown')}"
             + (" (another release)" if c["version"] and c["version"] != f["version"] else "")
             + "</td></tr>"
             for c in f["clients"]
@@ -224,7 +227,7 @@ def page(f):
         or "<tr><td colspan=5>None yet</td></tr>"
     )
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Status - {
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Status - {
         e(f["deployment"])
     }</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/static/style.css">

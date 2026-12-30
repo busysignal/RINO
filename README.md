@@ -1,4 +1,4 @@
-# RINO 2.4.0 - Repeater Input Network Observatory
+# RINO 2.4.1 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -456,6 +456,7 @@ and open the address it prints. It runs a private server and five simulated rece
 - **The boxes on the map are short.** Tap a dot to see everything about that site.
 - **Menu** has the other pages and **Log out**. The small square beside the name of the server is light blue while the connection works, and orange when it is lost.
 - **On its side,** the phone shows the lists beside the map.
+- **Devices, Admin, Account and the status pages** fit phones, too. Each row of a table is an entry of its own there, with the name of the column before the value.
 
 It is made for the present versions of Safari on iPhone and iPad, and of Chrome and Firefox on Android. It needs at least iOS 16.4.
 

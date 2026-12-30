@@ -2,6 +2,20 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.4.1 - 2026-12-29
+
+Only the server's pages changed. Clients work as in 2.4.0.
+
+### New
+
+- **All other pages fit phones:** main page, About, login, Account, Devices, Admin and the status page of the server. They have the same menu as the map.
+- **Tables** no longer scroll sideways on phones: each row is an entry of its own, with the name of the column before the value.
+- Buttons and fields are large enough for a finger, and iPhones no longer enlarge the page when a field is touched.
+
+### Not yet
+
+- Tested with Chrome at the sizes of phones, not on real phones, and not with Safari or Firefox.
+
 ## 2.4.0 - 2026-12-29
 
 Only the server's map page changed. Clients work as in 2.3.2.
