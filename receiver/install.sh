@@ -283,8 +283,8 @@ if [ -n "$ASK" ]; then
     [ -z "$LAB" ] || MORE+=(--ca "$CA_FILE")
     [ -z "$YES" ] || MORE+=(--auto)
     [ -z "$SIM" ] || MORE+=(--sim)
-    wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id "$ID" --name "$NAME" --invite "$INVITE" \
-        --position="$POSITION" --token "$TOKEN" --channels "$CHANNELS" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
+    wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id="$ID" --name="$NAME" --invite="$INVITE" \
+        --position="$POSITION" --token="$TOKEN" --channels="$CHANNELS" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
         || { [ $? = 4 ] && NO_SDR=1; } || exit 1
 fi
 

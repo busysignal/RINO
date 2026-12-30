@@ -281,6 +281,14 @@ def test_an_invitation_reaches_the_settings(tmp_path):
         assert "runuser -u rino" in r.stdout
 
 
+def test_answers_may_begin_with_a_dash():
+    """One token in 64 does. The setup assistant took it for an option."""
+    text = open(os.path.join(ROOT, "receiver/install.sh")).read()
+    a = text.index("wizard ask --conf")
+    call = text[a : text.index("||", a)]
+    assert '--token="$TOKEN"' in call and '--name="$NAME"' in call and '--invite="$INVITE"' in call
+
+
 # ---- S6: a code once in each login ----
 
 

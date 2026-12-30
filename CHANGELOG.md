@@ -45,6 +45,7 @@ Each point with its test: [docs/SECURITY-REVIEW-3.0.md](docs/SECURITY-REVIEW-3.0
 - **CR-055: changes are accepted only from the server's own pages.**
 - **CR-040, 048: limits** for each receiver and for wrong tokens, and a line of their own for receivers, so that neither pages nor attacks hold up heartbeats.
 - **CR-070:** the server's program has fewer rights in the system, and open joining is shown as an alert.
+- **A token or name that began with a dash stopped the client's installer.**
 - **An installer that was started from a file did not ask its questions.** Only `curl | sudo bash` did.
 
 ### Less load
