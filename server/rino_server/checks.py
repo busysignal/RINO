@@ -1,5 +1,6 @@
 """Strict checks of what receivers and browsers send. Every problem becomes a clear 400."""
 
+import json
 import math
 import re
 
@@ -18,6 +19,33 @@ def bad(what):
         An exception to raise: HTTP 400.
     """
     return web.HTTPBadRequest(text=what)
+
+
+def description(body, guid, iq_rate):
+    """3.0: checks the SigMF description of a recording. File, report and database must name it alike.
+
+    Args:
+        body: The bytes that came.
+        guid: GUID in the report, or None.
+        iq_rate: Samples a second in the report.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
+    try:
+        meta = json.loads(body)
+    except (ValueError, RecursionError):
+        raise bad("the description is not JSON") from None
+    about = meta.get("global") if isinstance(meta, dict) else None
+    if not isinstance(about, dict) or not all(
+        isinstance(meta.get(k), list) and all(isinstance(x, dict) for x in meta[k])
+        for k in ("captures", "annotations")
+    ):
+        raise bad("the description is not in SigMF format")
+    if about.get("core:datatype") != "ci16_le" or about.get("core:sample_rate") != iq_rate:
+        raise bad("the description does not fit the report")
+    if guid and about.get("rino:guid") not in (None, guid):
+        raise bad("the GUID in the description is not that of the report")
 
 
 def number(v, name, lo, hi, required=False, whole=False):

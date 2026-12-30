@@ -363,7 +363,9 @@ def test_export_and_results_go_round(tmp_path):
         a, b = await heard(sites, 0, 1), await heard(sites, 0, 2, 900)
         body = bytes(range(250)) * 4
         assert (await sites[0].iq(a[0], body))[0] == 200
-        meta = json.dumps({"global": {"core:geolocation": {"coordinates": [-73.04321, 40.81234]}}})
+        about = {"core:datatype": "ci16_le", "core:sample_rate": 24000}
+        about["core:geolocation"] = {"coordinates": [-73.04321, 40.81234]}
+        meta = json.dumps({"global": about, "captures": [], "annotations": []})
         assert (await sites[0]("PUT", f"reception/{a[0]}/meta", meta.encode()))[0] == 200
         x = (
             await boss("/api/analysis/export", {"iq": "ticked", "iq_ids": [a[0]], "part_mb": 30})

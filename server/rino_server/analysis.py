@@ -916,7 +916,7 @@ class Analysis:
         if size is None or size > IMPORT_BYTES:
             raise checks.bad(f"The file is larger than {IMPORT_BYTES // 1000} kB.")
         try:
-            b = json.loads(await request.content.read(IMPORT_BYTES + 1))
+            b = json.loads(await self.whole_body(request, IMPORT_BYTES))
         except (ValueError, RecursionError):
             raise checks.bad("This is not a results file: it is not JSON.") from None
         body = check_results(b)

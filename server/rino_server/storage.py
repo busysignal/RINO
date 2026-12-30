@@ -1,6 +1,7 @@
 """IQ recordings on disk: admission, limits, safe storing, recovery and streaming."""
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -68,28 +69,62 @@ class Storage:
             sum(r["n"] for r in rows if r["old"]),
         )
 
+    def stage(self, site, size):
+        """3.0: reserves room on the disk for an upload that is still to be checked. Deletes nothing.
+
+        An upload may use a part of the reserve for a moment: when it is good, admit() makes room.
+
+        Args:
+            site: Site ID of the receiver.
+            size: Size in bytes.
+
+        Raises:
+            Full: If it can never fit, or the disk is full.
+        """
+        with self.lock:
+            waiting = sum(self.reserved.values())
+            free = shutil.disk_usage(self.dir).free
+            if (
+                size > min(self.budget, self.site_budget)
+                or free - waiting - size < self.min_free / 4
+            ):
+                self.counts["refused"] += 1
+                raise Full("there is no room for this recording")
+            self.reserved[site] = self.reserved.get(site, 0) + size
+
     def admit(self, db, site, size):
-        """Reserves room for an upload. If there is none, the oldest recordings go to the archive.
+        """Makes room for an upload that is complete and good. The oldest recordings go to the archive.
 
         Recordings that are marked as possible interference go last. The archive is a second, smaller
         space, where recordings wait some days for a last download before they are deleted.
 
-        Runs on the single writer thread, so parallel uploads cannot share the same room.
-        Returns the ids whose files must be removed once the transaction is committed.
+        3.0: called only when the upload has been checked, in the same transaction that takes it over. So a
+        damaged upload never costs a good recording.
+
+        Args:
+            db: Open database connection, in a transaction.
+            site: Site ID of the receiver.
+            size: Size in bytes. The file is on the disk already.
+
+        Returns:
+            The ids whose files must be removed once the transaction is committed.
+
+        Raises:
+            Full: If there is no room.
         """
         with self.lock:
-            waiting, mine = sum(self.reserved.values()), self.reserved.get(site, 0)
+            waiting = sum(self.reserved.values()) - size  # what others still have to write
         used, _, archive = self.usage(db)
         total, here = sum(used.values()), used.get(site, 0)
         moved = []
 
         def over_site():
             """Returns whether the site would use more than its share."""
-            return here + mine + size > self.site_budget
+            return here + size > self.site_budget
 
         def over_all():
             """Returns whether all sites together have no room."""
-            return total + waiting + size > self.budget
+            return total + size > self.budget
 
         for only, over in ((site, over_site), (None, over_all)):
             if not over():
@@ -115,10 +150,7 @@ class Storage:
             )
         # The archive has a limit, too, and the disk must keep its reserve.
         free = shutil.disk_usage(self.dir).free - waiting - self.min_free
-        gone = self._shrink(db, archive - self.archive_budget, size - free)
-        with self.lock:
-            self.reserved[site] = self.reserved.get(site, 0) + size
-        return gone
+        return self._shrink(db, archive - self.archive_budget, -free)
 
     @staticmethod
     def _oldest(db, where, site=None):
@@ -248,14 +280,50 @@ class Storage:
     # ---- storing ----------------------------------------------------------
 
     def commit(self, tmp, path):
-        """Gives a finished temporary file its real name, so that it survives a power cut."""
+        """Gives a finished temporary file its real name, so that it survives a power cut.
+
+        Args:
+            tmp: The temporary file.
+            path: Its name from now on.
+
+        Raises:
+            FileExistsError: If there is another file with that name. It stays.
+        """
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        os.replace(tmp, path)
+        # 3.0: never over a file that is there. link() fails then, while a rename would replace it.
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            if file_sha256(tmp) != file_sha256(path):
+                raise
+        except OSError as e:  # a file system without links
+            if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EMLINK):
+                raise
+            if os.path.exists(path):
+                raise FileExistsError(path) from None
+            os.replace(tmp, path)
+            return
+        os.remove(tmp)
         fd = os.open(os.path.dirname(path), os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+    def take(self, tmp, path):
+        """3.0: like commit(), for a file that the database has just promised this name.
+
+        If something else is there, the database knows nothing of it. It is set aside, and not lost.
+
+        Args:
+            tmp: The temporary file.
+            path: Its name from now on.
+        """
+        try:
+            self.commit(tmp, path)
+        except FileExistsError:
+            os.replace(path, f"{path}.unowned-{time.time():.0f}")
+            self.commit(tmp, path)
 
     def reconcile(self, db):
         """At start: finishes or undoes what a crash interrupted. Returns what it found."""

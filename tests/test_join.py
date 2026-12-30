@@ -685,6 +685,9 @@ def test_28_only_who_was_asked_can_change_a_token(tmp_path):
         ] in (200, 409)
         for _ in range(2):  # the answer was lost, and the client asks again
             assert (await client("/api/v1/token", new, **me))[0] == 200
+        # 3.0: the change is finished when the client uses the new one, not before.
+        assert (await boss("/api/admin"))[1]["renew"] == ["A-1"]
+        store.finish_token(srv.db, "A-1", store.hash_token("n" * 43), enroll.OVERLAP_S)
         assert (await boss("/api/admin"))[1]["renew"] == []
         # A login that is not fresh has to be confirmed.
         srv.db.execute("UPDATE sessions SET verified=0")

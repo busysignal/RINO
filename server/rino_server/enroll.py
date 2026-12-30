@@ -311,7 +311,7 @@ class Enroll:
     async def take_token(self, request):
         """2.8: a client has made a new token, because the website asked for it.
 
-        The one before goes on working for a while, so nothing is lost when the answer is.
+        The change is finished when the client uses it: see offer_token() in db.py.
 
         Args:
             request: The HTTP request, signed in with the present token.
@@ -327,15 +327,13 @@ class Enroll:
             Args:
                 db: Open database connection.
             """
-            now = db.execute("SELECT token FROM receivers WHERE site_id=?", (site,)).fetchone()
-            if now["token"] == token:
-                return  # asked again after a lost answer
-            if not renewal(db, site):
+            r = db.execute(
+                "SELECT token, next_token FROM receivers WHERE site_id=?", (site,)
+            ).fetchone()
+            if token not in (r["token"], r["next_token"]) and not renewal(db, site):
                 raise Problem("Nobody has asked for a new token.", 409)
-            if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token,)).fetchone():
+            if not store.offer_token(db, site, token):
                 raise Problem("This token was used before.", 409)
-            store.set_receiver_token(db, site, f"receiver {site}", token, OVERLAP_S)
-            db.execute("UPDATE receivers SET renew=NULL WHERE site_id=?", (site,))
 
         await self.write(work)
         return web.json_response({"ok": True})

@@ -39,7 +39,7 @@ jobs:
           /usr/bin/python3 -m coverage run --source=server/rino_server,receiver/rino_receiver -m pytest -q tests
           /usr/bin/python3 -m coverage report | tee -a "$GITHUB_STEP_SUMMARY"
       - if: matrix.os == 'ubuntu-22.04'       # only the receiver is supported here
-        run: /usr/bin/python3 -m pytest -q tests/test_receiver.py tests/test_receiver_hardening.py tests/test_status.py tests/test_conffile.py
+        run: /usr/bin/python3 -m pytest -q tests/test_receiver.py tests/test_receiver_hardening.py tests/test_status.py tests/test_conffile.py tests/test_security_s1.py tests/test_filter.py
 
   install:
     # A real installation with systemd and nginx: fresh, repeated, broken and rolled back.

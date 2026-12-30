@@ -218,6 +218,8 @@ COLUMNS = (
     ("receivers", "said_lat", "REAL"),
     ("receivers", "said_lon", "REAL"),
     ("receivers", "renew", "REAL"),
+    # 3.0. next_token: hash of a token that the client has offered, but not yet used.
+    ("receivers", "next_token", "TEXT"),
     ("receptions", "print_at", "REAL"),
     # mark: '', 'ok' or 'interference'. archived: since when it waits for a last download.
     ("receptions", "mark", "TEXT NOT NULL DEFAULT ''"),
@@ -531,6 +533,25 @@ def receiver_token_ok(db, site_id, token):
     return bool(row)
 
 
+def token_lives(db, site_id, token_hash):
+    """3.0: is this token still good at this moment? Asked inside the transaction that stores something.
+
+    A request can take minutes. If its token was revoked meanwhile, nothing of it is stored.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        token_hash: Hash of the token that came with the request.
+    """
+    return bool(
+        db.execute(
+            """SELECT 1 FROM receiver_tokens t JOIN receivers r ON r.site_id=t.site_id
+            WHERE t.token=? AND t.site_id=? AND t.revoked=0 AND (t.expires IS NULL OR t.expires>?)""",
+            (token_hash, site_id, time.time()),
+        ).fetchone()
+    )
+
+
 def new_receiver_token(db, site_id, actor, overlap_s=0, expires=None):
     """Makes a token.
 
@@ -556,7 +577,10 @@ def set_receiver_token(db, site_id, actor, token_hash, overlap_s=0, expires=None
         "INSERT INTO receiver_tokens(token,site_id,created,expires) VALUES(?,?,?,?)",
         (token_hash, site_id, now, expires),
     )
-    db.execute("UPDATE receivers SET token=? WHERE site_id=?", (token_hash, site_id))
+    db.execute(
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
+        (token_hash, site_id),
+    )
     audit(
         db,
         actor,
@@ -564,6 +588,69 @@ def set_receiver_token(db, site_id, actor, token_hash, overlap_s=0, expires=None
         site_id,
         f"old tokens {'valid for %g more hours' % (overlap_s / 3600) if overlap_s else 'revoked'}"
         + (f", ends {time.strftime('%Y-%m-%d', time.gmtime(expires))}" if expires else ""),
+    )
+
+
+def offer_token(db, site_id, token_hash):
+    """3.0: a client offers a new token. It works from now on, and so does the present one.
+
+    The change is finished by finish_token(), when the client has used the new one. So a lost answer or a
+    crash on either side can never lock it out.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        token_hash: Hash of the new token.
+
+    Returns:
+        False if this token cannot be used, because it was used before.
+    """
+    r = db.execute(
+        "SELECT token, next_token FROM receivers WHERE site_id=?", (site_id,)
+    ).fetchone()
+    if token_hash in (r["token"], r["next_token"]):
+        return True  # offered again after a lost answer
+    if db.execute("SELECT 1 FROM receiver_tokens WHERE token=?", (token_hash,)).fetchone():
+        return False
+    if r["next_token"]:  # the client has lost the one that it offered before
+        db.execute("UPDATE receiver_tokens SET revoked=1 WHERE token=?", (r["next_token"],))
+    db.execute(
+        "INSERT INTO receiver_tokens(token,site_id,created) VALUES(?,?,?)",
+        (token_hash, site_id, time.time()),
+    )
+    db.execute("UPDATE receivers SET next_token=? WHERE site_id=?", (token_hash, site_id))
+    audit(db, f"receiver {site_id}", "new token offered", site_id)
+    return True
+
+
+def finish_token(db, site_id, used, overlap_s):
+    """3.0: called with each heartbeat. The first one with the new token finishes the change.
+
+    Args:
+        db: Open database connection.
+        site_id: Site ID of the receiver.
+        used: Hash of the token that came with this heartbeat.
+        overlap_s: How long the tokens before go on working.
+    """
+    r = db.execute("SELECT next_token FROM receivers WHERE site_id=?", (site_id,)).fetchone()
+    if not r["next_token"] or r["next_token"] != used:
+        return
+    end = time.time() + overlap_s
+    db.execute(
+        """UPDATE receiver_tokens SET expires=MIN(COALESCE(expires, ?), ?)
+        WHERE site_id=? AND revoked=0 AND token<>?""",
+        (end, end, site_id, used),
+    )
+    db.execute(
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
+        (used, site_id),
+    )
+    audit(
+        db,
+        f"receiver {site_id}",
+        "token changed",
+        site_id,
+        f"the one before works for {overlap_s / 3600:g} more hours",
     )
 
 
@@ -577,7 +664,7 @@ def revoke_receiver(db, site_id, actor):
     """
     db.execute("UPDATE receiver_tokens SET revoked=1 WHERE site_id=?", (site_id,))
     db.execute(
-        "UPDATE receivers SET token=? WHERE site_id=?",
+        "UPDATE receivers SET token=?, next_token=NULL, renew=NULL WHERE site_id=?",
         ("revoked-" + secrets.token_hex(8), site_id),
     )
     audit(db, actor, "all tokens revoked", site_id)
@@ -766,6 +853,7 @@ def receivers(db):
             "said_lat",
             "said_lon",
             "renew",
+            "next_token",
         ):
             del r[k]
         r["sdrs"], r["health"] = json.loads(r["sdrs"] or "[]"), json.loads(r["health"] or "{}")

@@ -93,21 +93,23 @@ def read(folder):
         folder: [recording] directory.
 
     Returns:
-        {"token", "other", "replaces"}, or None. "other" is the token before, "replaces" the hash of what
-        stood in receiver.conf.
+        {"token", "other", "replaces", "offered"}, or None. "other" is the token before, "replaces" the hash
+        of what stood in receiver.conf. 3.0: "offered" is a new token that the server may know already.
     """
     try:
         with open(os.open(path(folder), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as fh:
             d = json.loads(fh.read(4000))
         keys = ("token", "other", "replaces")
         if all(isinstance(d[k], str) for k in keys) and GOOD.fullmatch(d["token"]):
-            return d
+            offered = d.get("offered")
+            good = isinstance(offered, str) and GOOD.fullmatch(offered)
+            return {**{k: d[k] for k in keys}, "offered": offered if good else ""}
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
 
 
-def write(folder, token, other, in_file):
+def write(folder, token, other, in_file, offered=""):
     """Writes token.json, readable only for the service.
 
     Args:
@@ -115,15 +117,29 @@ def write(folder, token, other, in_file):
         token: The token that counts.
         other: The one before, or nothing.
         in_file: The token in receiver.conf at this moment.
+        offered: 3.0: a new token that is about to be offered to the server.
     """
     target = path(folder)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     fd = os.open(target + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with open(fd, "w") as fh:
-        json.dump({"token": token, "other": other, "replaces": token_hash(in_file)}, fh)
+        json.dump(
+            {
+                "token": token,
+                "other": other,
+                "replaces": token_hash(in_file),
+                "offered": offered,
+            },
+            fh,
+        )
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(target + ".tmp", target)
+    fd = os.open(os.path.dirname(target), os.O_RDONLY)  # so that it survives a power cut
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def present(folder, in_file):

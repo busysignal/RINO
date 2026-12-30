@@ -683,10 +683,22 @@ def write(text, a, sdrs):
 # ---- joining the server ----
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """3.0: a redirect would take the token along to another server."""
+
+    def redirect_request(self, *args):
+        """Follows none. The answer then counts as a refusal.
+
+        Args:
+            args: Not used.
+        """
+        return None
+
+
 def call(url, ca, path, body=None, headers=None):
     """Returns (status, answer). A server that cannot be reached raises OSError."""
     trust = ssl.create_default_context(cafile=ca or None)
-    hands = [urllib.request.HTTPSHandler(context=trust)] + (
+    hands = [urllib.request.HTTPSHandler(context=trust), NoRedirect] + (
         [urllib.request.ProxyHandler({})] if ca else []
     )
     r = urllib.request.Request(

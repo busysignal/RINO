@@ -351,6 +351,12 @@ offline_minutes = 2.5
 
 # Uploads of one site at the same time
 #uploads_per_site = 3
+# ... and of all sites together. Others are asked to come back in a moment.
+#uploads_all = 16
+# An upload is ended when nothing comes for this many seconds, or when it is
+# slower than this many kB a second in the end. The receiver tries it again.
+#upload_idle_seconds = 60
+#upload_min_kb = 8
 
 # Warnings: the temperature of a receiver's computer in degrees Celsius, and
 # hours that recordings wait for their upload.

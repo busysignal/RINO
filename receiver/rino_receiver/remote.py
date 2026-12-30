@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 
@@ -117,6 +118,23 @@ def _read(path):
     except (OSError, ValueError) as e:
         log.error("%s cannot be read: %s", path, e)
         return None
+
+
+def proper(order):
+    """3.0: does an order for new settings have the right form? What is in it is checked later.
+
+    Args:
+        order: What the server sent.
+    """
+    return (
+        isinstance(order, dict)
+        and isinstance(order.get("revision"), int)
+        and not isinstance(order["revision"], bool)
+        and 0 < order["revision"] < 10**9
+        and isinstance(order.get("sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", order["sha256"]) is not None
+        and isinstance(order.get("settings"), dict)
+    )
 
 
 class History:
@@ -330,7 +348,7 @@ class Remote:
         Works on a thread of its own, so heartbeats go on. `tell` is called when there is something
         to report.
         """
-        if not self.busy.acquire(blocking=False):
+        if not proper(order) or not self.busy.acquire(blocking=False):
             return
         if (
             order["revision"] <= self.current["revision"]

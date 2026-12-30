@@ -38,6 +38,13 @@ MEDIA_QUEUE = 4  # audio, estimates and downloads that may wait for a free place
 MAX_AUDIO_BYTES = 80e6  # about 14 minutes of IQ
 STREAMS, STREAMS_PER_ADDRESS = 300, 30
 UPLOADS_PER_SITE = 3
+UPLOADS_ALL = 16  # 3.0: of all sites together
+UPLOAD_IDLE_S = 60  # an upload from which nothing comes for this long is ended
+UPLOAD_RATE = 8000  # bytes in a second that an upload must reach in the end
+
+
+OTHER = "a different recording is stored already. The original was kept"
+META_BYTES = 65536  # largest description
 
 
 class Busy(web.HTTPServiceUnavailable):
@@ -87,6 +94,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         self.media_waiting = 0
         self.downloads = asyncio.Semaphore(4)
         self.uploading = {}
+        self.receiving = set()  # 3.0: (recording, kind) that are being received now
         self.listeners = {}  # queue of each open map -> (address, session, whether a viewer)
         self.tasks = set()  # emails on their way
         self.areas = {}  # finished location estimates, by their readings
@@ -97,6 +105,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             "errors": 0,
             "refused_busy": 0,
             "conflicts": 0,
+            "uploads_too_slow": 0,
         }
         self.strangers = {}  # addresses that tried a wrong receiver token, and when
         self.load_settings(self.db)
@@ -258,7 +267,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                         why = await self.read(enroll.state, site, store.hash_token(token))
                         return fail("unknown site id or token", 401, state=why)
                     raise web.HTTPUnauthorized(text="unknown site id or token")
-                request["site"] = site
+                request["site"], request["token"] = site, store.hash_token(token)
             else:
                 await self.authorize(request)
             # No other website may act in the name of a user.
@@ -495,6 +504,61 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             raise web.HTTPBadRequest(text="expected a JSON object")
         return body
 
+    async def chunks(self, request, limit):
+        """3.0: gives the body of a request piece by piece, and ends one that takes too long.
+
+        Args:
+            request: The HTTP request.
+            limit: Most bytes that may come.
+
+        Yields:
+            The pieces.
+
+        Raises:
+            HTTPRequestTimeout: If nothing comes for a while, or all of it is far too slow.
+            HTTPRequestEntityTooLarge: If more comes than allowed.
+        """
+        loop, got = asyncio.get_running_loop(), 0
+        end = loop.time() + 60 + limit / UPLOAD_RATE
+        while True:
+            try:
+                left = min(UPLOAD_IDLE_S, end - loop.time())
+                part = await asyncio.wait_for(request.content.read(1 << 18), max(left, 0.001))
+            except (TimeoutError, asyncio.TimeoutError):
+                self.metrics["uploads_too_slow"] += 1
+                raise web.HTTPRequestTimeout(
+                    text="the upload is too slow", headers={"Connection": "close"}
+                ) from None
+            if not part:
+                return
+            got += len(part)
+            if got > limit:
+                raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=got)
+            yield part
+
+    async def whole_body(self, request, limit):
+        """3.0: reads the whole body. One read() alone gives only what has arrived so far.
+
+        Args:
+            request: The HTTP request.
+            limit: Most bytes that may come.
+        """
+        return b"".join([part async for part in self.chunks(request, limit)])
+
+    @staticmethod
+    def still_allowed(db, request):
+        """3.0: called in the transaction that stores something: the token may have been revoked meanwhile.
+
+        Args:
+            db: Open database connection.
+            request: The HTTP request.
+
+        Raises:
+            HTTPUnauthorized: If the token is not good any more.
+        """
+        if not store.token_lives(db, request["site"], request["token"]):
+            raise web.HTTPUnauthorized(text="unknown site id or token")
+
     async def heartbeat(self, request):
         """A receiver checks in. The answer can carry new settings for it: see devices.py."""
         site = request["site"]
@@ -507,6 +571,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 db: Open database connection.
             """
             before = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
+            self.still_allowed(db, request)
+            store.finish_token(db, site, request["token"], enroll.OVERLAP_S)
             changed = store.save_heartbeat(db, site, h, self.cfg.position_tolerance_m)
             devices.record_heartbeat(db, site, before, h, store.ADDRESS.get())
             r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
@@ -548,6 +614,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             Args:
                 db: Open database connection.
             """
+            self.still_allowed(db, request)
             # A site that has never sent a heartbeat has no position yet.
             if (
                 db.execute("SELECT lat FROM receivers WHERE site_id=?", (site,)).fetchone()["lat"]
@@ -606,6 +673,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             Args:
                 db: Open database connection.
             """
+            self.still_allowed(db, request)
             row = db.execute(
                 "SELECT guid FROM receptions WHERE id=? AND site_id=?", (rx_id, site)
             ).fetchone()
@@ -630,7 +698,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         """
         site, rx_id, kind = request["site"], request.match_info["id"], request.match_info["kind"]
         size, digest = request.content_length, request.headers.get("X-SHA256", "")
-        limit = self.cfg.max_upload_mb * 1e6 if kind != "meta" else 65536
+        limit = self.cfg.max_upload_mb * 1e6 if kind != "meta" else META_BYTES
         # Is there room for it, and does the report exist?
         if size is None:
             raise web.HTTPLengthRequired(text="Content-Length is needed")
@@ -645,7 +713,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             raise web.HTTPNotFound(text="unknown reception")
         path = self.storage.path(rx_id)
         if kind == "meta":
-            return await self.upload_meta(request, path, row["guid"])
+            return await self.upload_meta(request, path, row)
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise web.HTTPBadRequest(text="X-SHA256 is needed")
         # It must fit the final report.
@@ -659,20 +727,23 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         state, known = row[kind + "_state"], row[kind + "_sha256"]
         # Sent once more: fine if it is the same, a conflict if not.
         if state == "deleted" or state == "stored" and known in (digest, None):
-            await self.drain(request)
+            await self.drain(request, size)
             return web.json_response({"ok": True, kind: state})
         if state == "stored":
-            await self.write(
-                store.add_conflict, rx_id, site, kind, {"sha256": digest, "size": size}
-            )
-            self.metrics["conflicts"] += 1
-            await self.drain(request)
-            raise web.HTTPConflict(
-                text="a different recording is stored already. The original was kept"
-            )
-        # One site cannot use up all connections.
+            await self.other_one(site, rx_id, kind, digest, size)
+            await self.drain(request, size)
+            raise web.HTTPConflict(text=OTHER)
+        # One site cannot use up all connections, and all sites together not the whole server. 3.0: and
+        # each file is received only once at a time.
+        me = (rx_id, kind)
         if self.uploading.get(site, 0) >= UPLOADS_PER_SITE:
             raise Busy("too many uploads from this site at once")
+        if sum(self.uploading.values()) >= UPLOADS_ALL:
+            self.metrics["refused_busy"] += 1
+            raise Busy("too many uploads at once")
+        if me in self.receiving:
+            raise Busy("this recording is being received already")
+        self.receiving.add(me)
         self.uploading[site] = self.uploading.get(site, 0) + 1
         try:
             return await self.receive_iq(
@@ -680,9 +751,26 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             )
         finally:
             self.uploading[site] -= 1
+            self.receiving.discard(me)
+
+    async def other_one(self, site, rx_id, kind, digest, size):
+        """Notes that something else came for a recording that is stored already.
+
+        Args:
+            site: Site ID of the receiver.
+            rx_id: ID of the reception.
+            kind: "iq" or "keyup".
+            digest: SHA-256 of what came.
+            size: Its size in bytes.
+        """
+        await self.write(store.add_conflict, rx_id, site, kind, {"sha256": digest, "size": size})
+        self.metrics["conflicts"] += 1
 
     async def receive_iq(self, request, site, rx_id, path, size, digest, tx, kind="iq"):
-        """Receives the IQ, or the key-up, into a temporary file, checks it, and gives it its name.
+        """Receives the IQ, or the key-up, into a temporary file, checks it, and takes it over.
+
+        3.0: only a file that is complete and good makes room for itself. Whether it may be stored is
+        decided in one transaction, together with that.
 
         Args:
             request: The HTTP request.
@@ -695,88 +783,172 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             kind: "iq" or "keyup". Its columns in the database begin with the same word.
         """
         try:
-            # Reserve the space, which can cost older recordings.
-            gone = await self.write(self.storage.admit, site, size)
+            self.storage.stage(site, size)
         except Full as e:
-            log.error("upload from %s refused: %s", site, e)
-            raise web.HTTPInsufficientStorage(
-                text=str(e), headers={"Retry-After": "600"}
-            ) from None
-        tmp = None
+            raise self.no_room(site, e) from None
+        loop, tmp, handed = asyncio.get_running_loop(), None, False
         try:
-            await self.media(self.storage.remove_files, gone)
             # Write and check at the same time.
             fd, tmp = tempfile.mkstemp(dir=self.storage.dir, prefix=".upload-")
             got, check = 0, hashlib.sha256()
-            loop = asyncio.get_running_loop()
             with os.fdopen(fd, "wb") as fh:
-                async for chunk in request.content.iter_chunked(1 << 18):
+                async for chunk in self.chunks(request, size):
                     got += len(chunk)
-                    if got > size:
-                        raise web.HTTPBadRequest(text="more data than announced")
                     check.update(chunk)
                     await loop.run_in_executor(None, fh.write, chunk)
                 await loop.run_in_executor(None, lambda: (fh.flush(), os.fsync(fh.fileno())))
             if got != size or check.hexdigest() != digest:
                 raise web.HTTPUnprocessableEntity(text="the upload was damaged, please retry")
-
-            # In this order, a crash at any point can be finished or undone at the next start.
-            def announce(db):
-                """Notes that the file is about to get its name.
-
-                Args:
-                    db: Open database connection.
-                """
-                db.execute(
-                    f"UPDATE receptions SET {kind}_state='committing', {kind}_sha256=? WHERE id=?",
-                    (digest, rx_id),
-                )
-
-            def done(db):
-                """Notes that the file is there.
-
-                Args:
-                    db: Open database connection.
-                """
-                db.execute(
-                    f"UPDATE receptions SET {kind}_state='stored', {kind}_bytes=? WHERE id=?",
-                    (size, rx_id),
-                )
-
-            await self.write(announce)
-            await loop.run_in_executor(
-                None, self.storage.commit, tmp, path + (DATA if kind == "iq" else KEYUP)
+            # From here on it is finished, also if the client goes away: a task of its own, which also
+            # cleans up behind itself.
+            job = asyncio.ensure_future(
+                self.take_over(request, rx_id, path, size, digest, tmp, kind)
             )
-            await self.write(done)
+            tmp, handed = None, True
+            self.tasks.add(job)
+            job.add_done_callback(self.tasks.discard)
+            await asyncio.shield(job)
+        except Full as e:
+            raise self.no_room(site, e) from None
         except OSError as e:
             log.error("cannot store a recording: %s", e)
             raise web.HTTPInsufficientStorage(text="the server could not write the file") from None
         finally:
             # Whatever happened: free the reserved space, and leave no scraps.
-            self.storage.release(site, size)
-            if tmp:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(tmp)
+            if not handed:
+                self.let_go(site, size, tmp)
         await self.publish_tx(tx)
         return web.json_response({"ok": True, kind: "stored"})
 
-    async def upload_meta(self, request, path, guid):
+    def let_go(self, site, size, tmp):
+        """Frees the space that an upload had reserved, and removes its temporary file.
+
+        Args:
+            site: Site ID of the receiver.
+            size: Size in bytes.
+            tmp: The temporary file, or None.
+        """
+        self.storage.release(site, size)
+        if tmp:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(tmp)
+
+    @staticmethod
+    def no_room(site, why):
+        """Makes the answer to an upload for which there is no room.
+
+        Args:
+            site: Site ID of the receiver.
+            why: The reason.
+        """
+        log.error("upload from %s refused: %s", site, why)
+        return web.HTTPInsufficientStorage(text=str(why), headers={"Retry-After": "600"})
+
+    async def take_over(self, request, rx_id, path, size, digest, tmp, kind):
+        """3.0: stores a checked file, and cleans up in any case.
+
+        Args:
+            request: The HTTP request.
+            rx_id: ID of the reception.
+            path: Path of the recording without its ending.
+            size: Size in bytes.
+            digest: Its SHA-256.
+            tmp: The temporary file.
+            kind: "iq" or "keyup".
+        """
+        try:
+            await self.make_original(request, rx_id, path, size, digest, tmp, kind)
+        finally:
+            self.let_go(request["site"], size, tmp)
+
+    async def make_original(self, request, rx_id, path, size, digest, tmp, kind):
+        """3.0: makes a checked file the one original of a recording.
+
+        In this order, a crash at any point can be finished or undone at the next start.
+
+        Args:
+            request: The HTTP request.
+            rx_id: ID of the reception.
+            path: Path of the recording without its ending.
+            size: Size in bytes.
+            digest: Its SHA-256.
+            tmp: The temporary file.
+            kind: "iq" or "keyup".
+        """
+        site = request["site"]
+
+        def announce(db):
+            """Makes room, and notes that the file is about to get its name.
+
+            Args:
+                db: Open database connection.
+
+            Returns:
+                (the state before, IDs of recordings that had to go).
+            """
+            self.still_allowed(db, request)
+            row = db.execute(
+                f"SELECT {kind}_state AS state, {kind}_sha256 AS sha FROM receptions WHERE id=?",
+                (rx_id,),
+            ).fetchone()
+            if not row:
+                raise web.HTTPNotFound(text="unknown reception")
+            if row["state"] in ("stored", "committing", "deleted"):
+                same = row["state"] == "deleted" or row["sha"] == digest
+                return "same" if same else "other", []
+            gone = self.storage.admit(db, site, size)
+            db.execute(
+                f"UPDATE receptions SET {kind}_state='committing', {kind}_sha256=?, {kind}_bytes=? WHERE id=?",
+                (digest, size, rx_id),
+            )
+            return "", gone
+
+        def settle(db, state, n):
+            """Notes how it ended.
+
+            Args:
+                db: Open database connection.
+                state: "stored", or nothing if it could not be stored.
+                n: Its size in bytes.
+            """
+            db.execute(
+                f"UPDATE receptions SET {kind}_state=?, {kind}_bytes=? WHERE id=?",
+                (state, n, rx_id),
+            )
+
+        before, gone = await self.write(announce)
+        if before == "other":
+            await self.other_one(site, rx_id, kind, digest, size)
+            raise web.HTTPConflict(text=OTHER)
+        if before == "same":
+            return
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                None, self.storage.take, tmp, path + (DATA if kind == "iq" else KEYUP)
+            )
+        except OSError:
+            await self.write(settle, "", 0)
+            raise
+        await self.write(settle, "stored", size)
+        if gone:
+            await asyncio.get_running_loop().run_in_executor(None, self.storage.remove_files, gone)
+
+    async def upload_meta(self, request, path, row):
         """Takes the SigMF description of a recording.
 
         Args:
             request: The HTTP request.
             path: Path of the recording without its ending.
-            guid: GUID in the report, or None.
+            row: The reception.
         """
-        body = await request.content.read(65537)
-        try:
-            meta = json.loads(body)
-        except ValueError:
-            raise web.HTTPBadRequest(text="the description is not JSON") from None
-        # File, report and database must name the recording alike.
-        about = meta.get("global") if isinstance(meta, dict) else None
-        if guid and isinstance(about, dict) and about.get("rino:guid") not in (None, guid):
-            raise web.HTTPBadRequest(text="the GUID in the description is not that of the report")
+        body = await self.whole_body(request, META_BYTES)
+        if len(body) != request.content_length:
+            raise web.HTTPUnprocessableEntity(text="the upload was damaged, please retry")
+        if row["end"] is None and not row["incomplete"]:
+            raise web.HTTPConflict(text="send the final report first")
+        checks.description(body, row["guid"], row["iq_rate"])
+        if row["iq_state"] == "deleted":  # its files are gone, so nothing new begins
+            return web.json_response({"ok": True, "meta": "deleted"})
 
         def save():
             """Writes it, unless there is one.
@@ -784,31 +956,40 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             Returns:
                 False if there is a different one.
             """
-            if os.path.exists(path + META):
-                with open(path + META, "rb") as fh:
-                    return fh.read() == body
             fd, tmp = tempfile.mkstemp(dir=self.storage.dir, prefix=".upload-")
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(body)
-                fh.flush()
-                os.fsync(fh.fileno())
-            self.storage.commit(tmp, path + META)
-            return True
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(body)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                self.storage.commit(tmp, path + META)
+                return True
+            except FileExistsError:
+                return False
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(tmp)
 
-        if not await asyncio.get_running_loop().run_in_executor(None, save):
+        await self.read(self.still_allowed, request)
+        try:
+            saved = await asyncio.get_running_loop().run_in_executor(None, save)
+        except OSError as e:
+            log.error("cannot store a description: %s", e)
+            raise web.HTTPInsufficientStorage(text="the server could not write the file") from None
+        if not saved:
             raise web.HTTPConflict(
                 text="a different description is stored already. The original was kept"
             )
         return web.json_response({"ok": True})
 
-    @staticmethod
-    async def drain(request):
+    async def drain(self, request, size):
         """Reads and drops a body that is not needed, so that the answer arrives.
 
         Args:
             request: The HTTP request.
+            size: Its size in bytes.
         """
-        async for _ in request.content.iter_chunked(1 << 18):
+        async for _ in self.chunks(request, size):
             pass
 
     # ---- people -----------------------------------------------------------
