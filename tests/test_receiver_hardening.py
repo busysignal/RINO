@@ -257,6 +257,9 @@ def test_cr013_power_cut(tmp_path):
 
 def test_cr013_killed_for_real(tmp_path):
     """The whole program, killed without warning in the middle of a recording, and started again."""
+    # The pretend signal must not lie across the edge of its period.
+    while 900 < time.time() % 1000 and (time.time() + 80) % 1000 < 90:
+        time.sleep(0.5)
     now = time.time()
     (tmp_path / "r.conf").write_text(
         f"[site]\nid=T-1\nlatitude=1\nlongitude=1\n[server]\nurl=http://127.0.0.1:1\ntoken=x\n[recording]\n"
