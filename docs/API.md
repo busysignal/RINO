@@ -4,7 +4,7 @@ Everything goes over HTTPS to `/api/v1/`, with the headers `X-Site-ID: SITE-01` 
 
 Fields marked * are needed. Unknown fields are ignored. A field with a wrong type or value gives **400** with a text that names it, and nothing is changed.
 
-## POST /api/v1/heartbeat, every 15 seconds
+## POST /api/v1/heartbeat, every 15 seconds, or as the answer says
 
 | Field | Meaning |
 |---|---|

@@ -22,6 +22,7 @@ from . import db as store
 from .accounts import Problem, fail
 
 WAIT_DAYS, MOST_WAITING = 7, 50
+ADDRESS_ASKS, ALL_ASKS = 20, 200  # requests in an hour, from one address and from all
 SITE_RE = re.compile(r"[A-Z0-9][A-Z0-9-]{1,31}")
 
 
@@ -147,8 +148,8 @@ class Enroll:
             )
         address = store.ADDRESS.get()
         await self.limit(
-            ("join " + self.client_address(request), 20, 3600),
-            ("join all", 200, 3600),
+            ("join " + self.client_address(request), ADDRESS_ASKS, 3600),
+            ("join all", ALL_ASKS, 3600),
             text="Too many requests. Try again in an hour.",
         )
         b = await self.json_body(request)
@@ -156,8 +157,8 @@ class Enroll:
         if not SITE_RE.fullmatch(site) or not re.fullmatch(r"[0-9a-f]{64}", token):
             raise web.HTTPBadRequest(text="site or token_sha256 is wrong")
         sdrs = b.get("sdrs") or []
-        if not isinstance(sdrs, list) or len(sdrs) > 3:
-            raise web.HTTPBadRequest(text="sdrs must be a list of at most 3")
+        if not isinstance(sdrs, list) or len(sdrs) > store.MAX_SDRS:
+            raise web.HTTPBadRequest(text="sdrs must be a list of at most " + str(store.MAX_SDRS))
         e = {
             "site_id": site,
             "token": token,

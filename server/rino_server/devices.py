@@ -95,7 +95,7 @@ def check_settings(b, limits=None, max_upload_mb=None):
         not isinstance(b, dict)
         or not isinstance(b.get("sdrs"), dict)
         or not isinstance(b.get("recording"), dict)
-        or not 1 <= len(b["sdrs"]) <= 3
+        or not 1 <= len(b["sdrs"]) <= store.MAX_SDRS
     ):
         raise checks.bad("the settings are not complete")
     out = {

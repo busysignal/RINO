@@ -15,6 +15,7 @@ import time
 
 from aiohttp import web
 
+from . import accounts
 from . import db as store
 from .accounts import Problem, count_attempts, fail, forgive_attempt
 
@@ -180,7 +181,7 @@ class MapLink:
             Returns:
                 The token of the new session, None if the key is wrong, or False after too many.
             """
-            if not count_attempts(db, [(attempt, 20, 900)]):
+            if not count_attempts(db, [(attempt, 20, accounts.WINDOW_S)]):
                 return False
             row = present_link(db)
             if not row or not hmac.compare_digest(row["hash"], store.hash_token(key)):
@@ -201,7 +202,7 @@ class MapLink:
 
         token = await self.write(work)
         if token is False:
-            return fail("Too many attempts. Try again in 15 minutes.", 429)
+            return fail(accounts.too_many("attempts"), 429)
         if not token:
             await self.write(store.audit, "unknown", "login failed", "map link")
             return fail("This link does not work any more. Ask for a new one.", 401)

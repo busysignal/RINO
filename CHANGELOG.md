@@ -2,6 +2,28 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.7.0 - 2026-12-30
+
+### Read this before you update
+
+- **Updates no longer change any value in your settings files.** Until now, two updates replaced old default values (`max_gb`, `max_seconds`). From now on, new default values are only offered.
+- The file from before the update is kept in `/etc/rino/old`.
+
+### New: settings files that are always complete
+
+- **Every option is in `server.conf` and `receiver.conf`, with its explanation.** Each update writes the file in the new layout, keeps all your values and comments, and adds what is new, commented out. The update offers new options and new default values, to accept or to keep yours.
+- **Settings changed on the website are noted in the file,** above the line that they replace, on the server and on the clients.
+- **71 values that were fixed in the programs are options now.** Server: protection against guessing passwords, times for links and codes, heartbeat, warnings, limits, matching, estimated areas, the links to source code and club, and the backup. Client: detection of signals and tones, key-up, analysis, memory, number of SDRs, status page. All have limits, and without a change everything works as before.
+- `sudo rino-ctl conf` and `sudo rino-receiver --options` list every option, its value, and where it comes from.
+- `antenna` and the options of the pretend radio, which existed but were not in the file, are explained there.
+- A release in which an option is missing from the files is stopped by the tests. GitHub now also updates real installations of 2.2.0, 2.5.0 and 2.6.1 to the new version, back, and forward again.
+
+### Corrected
+
+- **The rule for a single dongle from 2.6.1 did not work after a normal installation,** because the unused `[sdr2]` in the file was counted. It does now.
+- That rule did not know that `driver = nooelec` is an RTL-SDR too, and could have used the wrong one of two dongles.
+- `--rollback` to a client that refuses newer sections of the settings file brings its own settings file back.
+
 ## 2.6.1 - 2026-12-30
 
 Only the client changed. The server works as in 2.6.0.

@@ -67,11 +67,12 @@ def _log_cdf(z):
     return np.log(np.where(z >= 0, 1 - tail, tail) + 1e-300)
 
 
-def posterior(heard, silent, exponent, spread, reach_km, cells=CELLS):
+def posterior(heard, silent, exponent, spread, reach_km, cells=None):
     """heard: [(lat, lon, level_db)], silent: [(lat, lon, threshold_db)].
 
     Returns (latitudes, longitudes, probability of each square).
     """
+    cells = cells or CELLS
     lats = np.array([s[0] for s in heard + silent], float)
     lons = np.array([s[1] for s in heard + silent], float)
     mid = float(np.mean(lats[: len(heard)]))

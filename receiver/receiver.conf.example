@@ -7,6 +7,13 @@
 #  After a change:
 #     sudo rino-receiver --check
 #     sudo systemctl restart rino-receiver
+#
+#  An option such as  #name = value  is turned off: remove the # to use it.
+#  Until then RINO works with its default, which is the value shown there
+#  unless the line above it says otherwise. Each update adds the options that
+#  are new and keeps all your values. Lines with #~ are notes that RINO makes
+#  itself, for example when a setting was changed on the website. All options
+#  with the values in use:   sudo rino-receiver --options
 # =====================================================================
 
 
@@ -47,6 +54,18 @@ clock = auto
 status_page = yes
 status_port = 8443
 status_allow = local
+# Visitors of that page at the same time, and days until its certificate ends
+#status_visitors = 16
+#certificate_days = 820
+# Where the links at the bottom of that page lead to. They start with https://
+#source_url = https://github.com/busysignal/RINO
+#club_url = https://www.SuffolkCountyRadioClub.org
+#club_short_url = https://scrc.io
+
+# Most SDRs that this receiver may use: 1 to 8. More than 3 need a server with
+# version 2.7 or later, and a computer that is fast enough. Check that with
+#    sudo rino-receiver --benchmark
+#max_sdrs = 3
 
 
 # ---------------------------------------------------------------------
@@ -85,6 +104,10 @@ ca_file =
 # no = this receiver uses only this file.
 allow = yes
 
+# New settings must work within this many seconds (20 to 600). Otherwise the
+# earlier ones come back by themselves.
+#trial_seconds = 45
+
 
 # ---------------------------------------------------------------------
 #  RECORDING - the IQ files
@@ -113,6 +136,17 @@ local_max_gb = 10
 # into. "sudo rino-receiver --requeue" sends them again.
 rejected_keep_days = 30
 
+# The beginning of each signal is also recorded at the full width of the SDR,
+# for its fingerprint: this many seconds before and after it appears, and
+# about this many samples per second. Use the same values at all sites. 2 bytes
+# are needed for each sample: 1 MB for 2 seconds.
+#keyup_before_seconds = 0.5
+#keyup_after_seconds = 1.5
+#keyup_rate = 240000
+
+# Memory for each SDR, in MB, for moments in which the processor is busy.
+#buffer_mb = 48
+
 # text, or json for log collectors (one object per line).
 log_format = text
 
@@ -132,6 +166,57 @@ cellular = no
 # are on the map at once in any case.
 daily_limit_gb = 5
 
+# An upload that failed is tried again after half a minute, then after longer and
+# longer pauses, up to this many minutes.
+#retry_minutes = 60
+
+# Fingerprints wait this many days for a server that does not take them yet.
+#results_keep_days = 30
+
+
+# ---------------------------------------------------------------------
+#  DETECTION - when a signal counts. The same for all SDRs
+#
+#  The values fit narrow FM repeaters. squelch_db and ctcss_tolerance, which are
+#  set for each SDR below, matter more.
+# ---------------------------------------------------------------------
+[detection]
+
+# A drop-out that is shorter than this many seconds does not end a reception.
+#hang_seconds = 0.5
+
+# With report_without_tone = yes: wait this many seconds for a tone first.
+#tone_wait_seconds = 1.5
+
+# How clean a CTCSS tone must be: 0.1 to 0.95. Lower = weak signals are
+# recognized more often, and so are wrong ones.
+#tone_purity = 0.45
+
+# Weakest CTCSS tone that counts, in Hz of deviation. Usual are 500 to 800.
+#tone_deviation_hz = 120
+
+# A signal that goes on is refreshed on the map after this many seconds.
+#update_seconds = 2
+
+# --calibrate looks for the radio this far to both sides, in kHz: 10 to 100.
+#calibrate_khz = 40
+
+
+# ---------------------------------------------------------------------
+#  ANALYSIS - the fingerprints, made in the background
+# ---------------------------------------------------------------------
+[analysis]
+
+# The analysis pauses while the processor is hotter than this, in degrees
+# Celsius.
+#max_temperature = 75
+
+# Longest time for one recording, in minutes. After it the analysis gives up.
+#max_minutes = 15
+
+# Recordings that wait longer than this many days are not analyzed any more.
+#queue_days = 30
+
 
 # ---------------------------------------------------------------------
 #  SDR 1 - 70 cm repeater input
@@ -141,6 +226,7 @@ daily_limit_gb = 5
 # ---------------------------------------------------------------------
 [sdr1]
 
+# no = this SDR is not used.
 enabled = yes
 
 # rtlsdr = RTL-SDR USB dongles, including the Nooelec NESDR series
@@ -198,6 +284,28 @@ ppm = 0
 # saved. Airspy R2: 2500000 with iq_rate 25000.
 sample_rate = auto
 iq_rate = 24000
+
+# --- Only for driver = hackrf. Explained under SDR 3 ---
+#lna_gain = 24
+#vga_gain = 30
+#amp = no
+
+# --- Only for driver = soapy ---
+# Name of the antenna socket, if the SDR has several, such as RX or LNAW.
+#antenna =
+
+# --- Only for driver = sim, the pretend radio ---
+# A signal every so many seconds, how long it lasts, and when the first comes
+#sim_period = 30
+#sim_length = 8
+#sim_delay = 5
+# Its tone in Hz, and how strong it is in dB
+#sim_tone = 162.2
+#sim_snr = 25
+# Several different transmitters that take turns: 0 = one plain signal, up to 4
+#sim_radios = 0
+# Frequency error of the pretend SDR, in ppm
+#sim_error = 0
 
 
 # ---------------------------------------------------------------------

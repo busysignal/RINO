@@ -759,6 +759,7 @@ FINAL = (
 # Added in 1.8. Rows of earlier versions hold nothing here to compare with.
 FINAL_NEW = ("iq_samples", "lost_ms", "incomplete", "clock_synced", "clock_error_ms")
 CLOCK_LIMIT_S = 2.0
+MAX_SDRS = 8  # that one receiver may have. Its own settings allow 3 unless they are changed
 
 
 def time_problem(r, now, site_clock_error):

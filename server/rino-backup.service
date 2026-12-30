@@ -4,6 +4,6 @@ ConditionPathExists=/etc/rino/backup.passphrase
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/rino-backup create --keep 7
+ExecStart=/usr/local/bin/rino-backup create --scheduled
 Nice=10
 IOSchedulingClass=idle

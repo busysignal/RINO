@@ -8,6 +8,7 @@ Copy this for each release, fill it in, and keep it with the release files.
 |---|---|---|
 | | Every change has an issue, a test and an independent review | |
 | | Version in both `__init__.py` files and README, entry in CHANGELOG.md | |
+| | `python3 tools/confknown.py` was run, and every new option is explained in the example file | |
 | | All checks pass (`ci.yml`) | |
 | | New advisories assessed in docs/DEPENDENCIES.md | |
 | | Staging server: fresh installation and update from the version before | |

@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
-from . import about
+from . import about, conffile
 from . import db as store
 
 log = logging.getLogger("accounts")
@@ -66,6 +66,11 @@ MIN_PASSWORD = 10
 NAME_RE = re.compile(r"[A-Za-z0-9._@-]{1,64}")
 EMAIL_RE = re.compile(r"[^@\s<>,;:\"\\]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}")
 RESET_S, INVITE_S = 30 * 60, 48 * 3600
+# 2.7: these, like most values in capitals, can be changed in server.conf. See TUNED in config.py.
+CODE_S = 300  # time to enter the code of the authenticator app
+WINDOW_S = 900  # attempts are counted for this long
+PAIR_TRIES, ACCOUNT_TRIES, ADDRESS_TRIES = 10, 30, 60  # logins: name and address, name, address
+CODE_TRIES, RESET_TRIES = 8, 5
 
 
 # ---- authenticator app codes (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds) ----
@@ -117,6 +122,28 @@ def extra_pages(role):
     if role in ("admin", "superuser"):
         return [{"path": "/analysis", "name": "Signal Analysis"}]
     return []
+
+
+def page_file(name):
+    """Makes the answer that sends a page. Its footer has the addresses from server.conf.
+
+    Args:
+        name: Name of the file in the static folder.
+    """
+    path = os.path.join(STATIC, name)
+    if not name.endswith(".html") or not about.changed():
+        return web.FileResponse(path)
+    with open(path, encoding="utf-8") as fh:
+        return web.Response(text=about.with_links(fh.read()), content_type="text/html")
+
+
+def too_many(what):
+    """Says that somebody must wait.
+
+    Args:
+        what: What there were too many of.
+    """
+    return f"Too many {what}. Try again in {max(round(WINDOW_S / 60), 1)} minutes."
 
 
 def _number(lo, hi):
@@ -564,7 +591,7 @@ class Accounts:
         Args:
             name: Name of the file.
         """
-        return web.FileResponse(os.path.join(STATIC, name))
+        return page_file(name)
 
     async def to_front(self, request):
         """Sends visitors of the old login address to the main page.
@@ -589,6 +616,28 @@ class Accounts:
             except ValueError as e:
                 log.warning("ignoring a stored setting: %s", e)
         self.overrides = found
+        # 2.7: written down, so that server.conf can show what is used instead of its own values.
+        try:
+            conffile.tell(self.cfg.website_path, self.for_the_file(found))
+        except OSError as e:
+            log.warning("%s cannot be written: %s", self.cfg.website_path, e)
+
+    @staticmethod
+    def for_the_file(found):
+        """Returns settings from the website under their names in server.conf.
+
+        Args:
+            found: {name: value} from the database.
+        """
+        out = {}
+        for key, value in found.items():
+            section = {"offline_minutes": "receivers"}.get(
+                key, "map" if key.startswith("circle") else "access"
+            )
+            text = ("yes" if value else "no") if isinstance(value, bool) else str(value)
+            if text:
+                out[f"{section}.{key}"] = text
+        return out
 
     def setting(self, key):
         """Returns a setting: from the Admin page, or else from server.conf.
@@ -768,7 +817,7 @@ class Accounts:
             return str(ipaddress.ip_network((ip, 64), strict=False))
         return str(ip)
 
-    async def limit(self, *rules, text="Too many attempts. Try again in 15 minutes."):
+    async def limit(self, *rules, text=""):
         """Counts an attempt, and refuses it if there were too many.
 
         Args:
@@ -778,6 +827,7 @@ class Accounts:
         Raises:
             Problem: If there were too many.
         """
+        text = text or too_many("attempts")
         if not await self.write(count_attempts, [(k, n, s) for k, n, s in rules]):
             raise Problem(text, 429)
 
@@ -826,7 +876,7 @@ class Accounts:
             from .maplink import VIEWER_S
 
             return VIEWER_S
-        return 300 if stage == "mfa" else self.cfg.session_hours * 3600
+        return CODE_S if stage == "mfa" else self.cfg.session_hours * 3600
 
     # ---- logging in -------------------------------------------------------
 
@@ -882,15 +932,18 @@ class Accounts:
             # Many people may share one address, so its limit is generous. The limit for guessing
             # one account from many addresses leaves out addresses that logged in to it before:
             # so an attacker cannot lock out its owner.
-            rules = [("from " + addr, 60, 900), (f"pair {account} {addr}", 10, 900)]
+            rules = [
+                ("from " + addr, ADDRESS_TRIES, WINDOW_S),
+                (f"pair {account} {addr}", PAIR_TRIES, WINDOW_S),
+            ]
             if not known:
-                rules.append(("account " + account, 30, 900))
+                rules.append(("account " + account, ACCOUNT_TRIES, WINDOW_S))
             return count_attempts(db, rules) and [k for k, _, _ in rules], find(db, name)
 
         # Count the attempt first, so that many at once cannot slip through.
         keys, row = await self.write(begin)
         if not keys:
-            return fail("Too many attempts. Try again in 15 minutes.", 429)
+            return fail(too_many("attempts"), 429)
         # Unknown and disabled names take the same time to check.
         ok = await self.hashing(
             store.check_password, password, row["password"] if row else store.DUMMY
@@ -960,7 +1013,7 @@ class Accounts:
         code, key = b.get("code"), "mfa " + s["name"].lower()
         days = self.cfg.trust_days if b.get("trust") is True else 0
         secret = secrets.token_urlsafe(32)
-        await self.limit((key, 8, 900), text="Too many codes. Try again in 15 minutes.")
+        await self.limit((key, CODE_TRIES, WINDOW_S), text=too_many("codes"))
 
         def work(db):
             """Checks the code, and changes the short session for a full one.
@@ -1021,7 +1074,7 @@ class Accounts:
             r"[\s-]", "", str((await self.json_body(request)).get("password", ""))[:100]
         ).lower()
         key = "shared " + self.client_address(request)
-        await self.limit((key, 10, 900))
+        await self.limit((key, PAIR_TRIES, WINDOW_S))
 
         def work(db):
             """Checks the shared password, and opens a session that ends with it at the latest.
@@ -1200,8 +1253,8 @@ class Accounts:
             return fail("Resets by email are turned off. Ask an administrator.", 403)
         who = str((await self.json_body(request)).get("who", "")).strip()[:200]
         await self.limit(
-            ("forgot " + self.client_address(request), 5, 900),
-            text="Too many requests. Try again in 15 minutes.",
+            ("forgot " + self.client_address(request), RESET_TRIES, WINDOW_S),
+            text=too_many("requests"),
         )
 
         def work(db):
@@ -1253,8 +1306,8 @@ class Accounts:
         b = await self.json_body(request)
         password, digest = str(b.get("password", "")), store.hash_token(str(b.get("token", "")))
         await self.limit(
-            ("token " + self.client_address(request), 20, 900),
-            text="Too many requests. Try again in 15 minutes.",
+            ("token " + self.client_address(request), 20, WINDOW_S),
+            text=too_many("requests"),
         )
         if problem := weak(password):
             return fail(problem)
@@ -1393,7 +1446,7 @@ class Accounts:
             return fail("Turn on the authenticator app first.", 409)
         # The password again, and a new code: an unattended screen or a stolen password is not
         # enough.
-        await self.limit((key, 8, 900))
+        await self.limit((key, CODE_TRIES, WINDOW_S))
         if not await self.hashing(
             store.check_password, str(b.get("current", ""))[:1000], s["password"]
         ):
@@ -1487,7 +1540,7 @@ class Accounts:
             key: What to count wrong codes under.
         """
         me, code = s["name"], re.sub(r"\s", "", code)
-        await self.limit((key, 8, 900))
+        await self.limit((key, CODE_TRIES, WINDOW_S))
 
         def work(db):
             """Checks the code, and turns the app on.
@@ -1816,7 +1869,7 @@ class Accounts:
         to = request["session"]["email"]
         if not to:
             return fail("Enter your own email address on the Account page first.")
-        await self.limit(("mailtest", 5, 900), text="Too many tests. Try again in 15 minutes.")
+        await self.limit(("mailtest", 5, WINDOW_S), text=too_many("tests"))
         if error := await self.mail(to, f"{self.mark()}: test", "Email from RINO works.\n"):
             return fail(f"The email could not be sent: {error}", 502)
         return web.json_response({"ok": True, "to": to})

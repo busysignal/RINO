@@ -19,7 +19,7 @@ from aiohttp import web
 
 from . import __version__, checks, devices
 from . import db as store
-from .accounts import Accounts, Problem, extra_pages, fail
+from .accounts import Accounts, Problem, extra_pages, fail, page_file
 from .analysis import Analysis
 from .audio import iq_to_wav
 from .devices import Devices
@@ -518,6 +518,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             "ok": True,
             "time": time.time(),
             "max_upload_mb": self.cfg.max_upload_mb,
+            "every": devices.TICK_S,  # 2.7: seconds between two heartbeats
             "deployment": self.mark(),
         }
         if command:
@@ -810,7 +811,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         # A viewer of the map link can still log in here.
         if s and s["stage"] != "mfa" and s["role"] != "viewer":
             raise web.HTTPFound("/map" if s["stage"] == "full" else "/account")
-        return web.FileResponse(os.path.join(STATIC, "login.html"))
+        return page_file("login.html")
 
     async def theme(self, request):
         """The colors from server.conf, as CSS variables that style.css uses."""

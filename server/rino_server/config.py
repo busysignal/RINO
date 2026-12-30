@@ -6,6 +6,8 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from . import conffile
+
 
 # The name of a deployment. A colon would confuse authenticator apps. install.sh has the same rule.
 NAME = r"[A-Za-z0-9]([A-Za-z0-9 .-]{0,28}[A-Za-z0-9])?"
@@ -85,11 +87,86 @@ class Config:
     logout_minutes: float  # 2.2: without activity for this long, a user is logged out. 0 = never
     brand: dict  # 2.2: the three parts of the heading: mark, title and name of the deployment
     warnings: list = field(default_factory=list)
+    tuned: dict = field(default_factory=dict)  # 2.7: options that replace fixed values, see TUNED
+    backup_folder: str = "/var/backups/rino"
+    backup_keep: int = 7
+    backup_recordings: bool = True
+    backup_time: str = "03:20"
 
     @property
     def db_path(self):
         """Path of the database."""
         return self.data_dir + "/rino.db"
+
+    @property
+    def website_path(self):
+        """Path of the file that says which settings were changed on the website."""
+        return self.data_dir + "/website-settings.json"
+
+
+# 2.7: options that replace fixed values of the program. See conffile.tuned() for what the columns mean.
+DAY = 86400
+TUNED = {
+    ("website", "source_url"): (
+        "about",
+        "REPOSITORY",
+        "https://github.com/busysignal/RINO",
+        0,
+        0,
+        None,
+    ),
+    ("website", "club_url"): (
+        "about",
+        "CLUB_SITE",
+        "https://www.SuffolkCountyRadioClub.org",
+        0,
+        0,
+        None,
+    ),
+    ("website", "club_short_url"): ("about", "CLUB_SHORT", "https://scrc.io", 0, 0, None),
+    ("website", "notice_days"): ("devices", "NOTICE_S", 14.0, 0, 365, DAY),
+    ("access", "min_password"): ("accounts", "MIN_PASSWORD", 10, 8, 128, 1),
+    ("access", "recheck_minutes"): ("accounts", "RECENT_S", 15.0, 1, 240, 60),
+    ("access", "code_minutes"): ("accounts", "CODE_S", 5.0, 1, 30, 60),
+    ("access", "reset_minutes"): ("accounts", "RESET_S", 30.0, 5, 1440, 60),
+    ("access", "invite_hours"): ("accounts", "INVITE_S", 48.0, 1, 720, 3600),
+    ("access", "attempt_minutes"): ("accounts", "WINDOW_S", 15.0, 1, 1440, 60),
+    ("access", "login_attempts"): ("accounts", "PAIR_TRIES", 10, 3, 100, 1),
+    ("access", "login_attempts_account"): ("accounts", "ACCOUNT_TRIES", 30, 5, 1000, 1),
+    ("access", "login_attempts_address"): ("accounts", "ADDRESS_TRIES", 60, 5, 10000, 1),
+    ("access", "code_attempts"): ("accounts", "CODE_TRIES", 8, 3, 50, 1),
+    ("access", "reset_attempts"): ("accounts", "RESET_TRIES", 5, 1, 50, 1),
+    ("access", "map_link_days"): ("maplink", "VIEWER_S", 30.0, 1, 365, DAY),
+    ("access", "map_link_log_minutes"): ("maplink", "OPENED_AGAIN_S", 10.0, 0, 1440, 60),
+    ("receivers", "heartbeat_seconds"): ("devices", "TICK_S", 15, 5, 60, 1),
+    ("receivers", "second_check_seconds"): ("devices", "SECOND_CHECK_S", 10.0, 0, 600, 1),
+    ("receivers", "clock_limit_seconds"): ("db", "CLOCK_LIMIT_S", 2.0, 0.1, 60, 1),
+    ("receivers", "silent_seconds"): ("app", "STALE_S", 20.0, 15, 600, 1),
+    ("receivers", "uploads_per_site"): ("app", "UPLOADS_PER_SITE", 3, 1, 20, 1),
+    ("receivers", "hot_celsius"): ("health", "HOT_C", 80.0, 40, 110, 1),
+    ("receivers", "queue_hours"): ("health", "QUEUE_S", 1.0, 0.1, 720, 3600),
+    ("receivers", "join_wait_days"): ("enroll", "WAIT_DAYS", 7.0, 1, 90, 1),
+    ("receivers", "join_waiting"): ("enroll", "MOST_WAITING", 50, 1, 1000, 1),
+    ("receivers", "join_per_hour"): ("enroll", "ADDRESS_ASKS", 20, 1, 1000, 1),
+    ("receivers", "join_per_hour_all"): ("enroll", "ALL_ASKS", 200, 1, 10000, 1),
+    ("network", "write_queue"): ("app", "WRITE_QUEUE", 300, 20, 10000, 1),
+    ("network", "media_queue"): ("app", "MEDIA_QUEUE", 4, 1, 50, 1),
+    ("network", "open_maps"): ("app", "STREAMS", 300, 10, 10000, 1),
+    ("network", "open_maps_address"): ("app", "STREAMS_PER_ADDRESS", 30, 1, 10000, 1),
+    ("network", "max_audio_mb"): ("app", "MAX_AUDIO_BYTES", 80.0, 5, 2000, 1e6),
+    ("storage", "warn_percent"): ("health", "FULL", 80.0, 10, 100, 0.01),
+    ("location", "times_apart_seconds"): ("db", "SPREAD_S", 3.0, 0.5, 60, 1),
+    ("location", "level_at_1km_db"): ("locate", "LEVEL_1KM", 45.0, 0, 120, 1),
+    ("location", "level_spread_db"): ("locate", "LEVEL_SPREAD", 12.0, 1, 40, 1),
+    ("location", "margin_km"): ("locate", "MARGIN_KM", 30.0, 5, 300, 1),
+    ("location", "grid_cells"): ("locate", "CELLS", 160, 40, 400, 1),
+    ("analysis", "suggest_score"): ("match", "SUGGEST", 0.8, 0.5, 0.99, 1),
+    ("analysis", "chance"): ("match", "CHANCE", 0.05, 0.001, 0.5, 1),
+    ("analysis", "model_limit"): ("match", "MODEL_MOST", 1.6, 0.1, 20, 1),
+    ("analysis", "sdr_error_ppm"): ("match", "SDR_PPM", 0.5, 0.05, 20, 1),
+    ("analysis", "page_size"): ("analysis", "PAGE", 100, 10, 1000, 1),
+    ("analysis", "heard_again_days"): ("analysis", "NOTICE_S", 7.0, 0, 365, DAY),
+}
 
 
 KNOWN = {
@@ -103,7 +180,13 @@ KNOWN = {
     "email": "enabled host port security username password from",
     "location": "enabled min_sites distance_exponent spread_db reach_miles",
     "colors": " ".join(COLORS),
+    "analysis": "",
+    "backup": "folder keep recordings time",
 }
+for _section, _name in TUNED:
+    KNOWN[_section] = f"{KNOWN[_section]} {_name}".strip()
+# What the server uses without the line, where server.conf.example shows something else.
+MISSING = {"email.host": "", "email.from": "", "access.public_url": ""}
 # setting: (section, name in the file, lowest, highest)
 LIMITS = {
     "port": ("network", "port", 1, 65535),
@@ -121,6 +204,7 @@ LIMITS = {
     "heartbeat_keep_days": ("receivers", "heartbeat_keep_days", 30, 400),
     "log_keep_days": ("logging", "keep_days", 90, 3650),
     "access_days": ("access", "shared_password_days", 1, 30),
+    "backup_keep": ("backup", "keep", 0, 10000),
     "bloom": ("map", "bloom", 0, 3),
     "mail_port": ("email", "port", 1, 65535),
     "locate_min_sites": ("location", "min_sites", 3, 50),
@@ -328,6 +412,21 @@ def _load(path):
         tile_url=get("map", "tile_url", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
         tile_attribution=get("map", "attribution", "© OpenStreetMap contributors"),
     )
+    # 2.7: options that replace fixed values, and the backup.
+    c.tuned = conffile.tuned(lambda section, name: get(section, name, ""), TUNED)
+    c.backup_folder = get("backup", "folder", "/var/backups/rino").rstrip("/")
+    c.backup_keep = num("backup", "keep", 7, int)
+    c.backup_recordings = yes("backup", "recordings", True)
+    c.backup_time = get("backup", "time", "03:20")
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", c.backup_folder):
+        raise ValueError("[backup] folder must be a path such as /var/backups/rino")
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", c.backup_time):
+        raise ValueError("[backup] time must be a time of day such as 03:20")
+    beat = c.tuned.get(("devices", "TICK_S"), 15)
+    if c.offline_minutes * 60 < 2 * beat:
+        raise ValueError(
+            "[receivers] offline_minutes must be at least twice as long as heartbeat_seconds"
+        )
     # Typing errors in names are reported, but do not stop the server.
     for section in cp.sections():
         if section not in KNOWN:

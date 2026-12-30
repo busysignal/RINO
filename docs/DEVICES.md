@@ -61,7 +61,7 @@ Frequencies of one radio must lie close together: about 190 kHz with an RTL-SDR.
 | Step | What it means |
 |---|---|
 | **Ordered** | Saved as a new revision with your name, network address, reason and a SHA-256 checksum. It can never be edited. Until the receiver has it, you can cancel it |
-| **Sent** | The receiver fetched it with its heartbeat, at most 15 seconds later |
+| **Sent** | The receiver fetched it with its heartbeat, normally at most 15 seconds later |
 | **First check** | The receiver tested the settings, restarted its radios, and reported what they are *really running*. The server compared that value by value, and the checksum |
 | **Confirmed** | At least 10 seconds later, a second report matched again and every radio works |
 
@@ -102,7 +102,7 @@ Two independent records are kept, one on the server and one at the site. They ho
 
 ## 5. Uptime, heartbeats and reboots
 
-Each receiver checks in every 15 seconds. The server counts these heartbeats in slots of 5 minutes and keeps them for 30 days (`[receivers] heartbeat_keep_days`, up to 400).
+Each receiver checks in every 15 seconds (`[receivers] heartbeat_seconds`, 5 to 60; receivers before 2.7 stay at 15, and their uptime is then shown wrongly). The server counts these heartbeats in slots of 5 minutes and keeps them for 30 days (`[receivers] heartbeat_keep_days`, up to 400).
 
 - **Uptime** is the share of heartbeats that arrived. One missed heartbeat in 5 minutes is not counted. Only time during which the server itself was running is measured, so a server that was off lowers nobody's uptime. Days are UTC days.
 - **Offline** is a receiver after 2.5 minutes without a heartbeat. A Super Admin changes this for all receivers at the bottom of the Devices page (0.5 to 60 minutes), or in `server.conf` under `[receivers] offline_minutes`; the page wins. It decides everywhere: on the map, in the lists, on the status page, in the alerts and in the events.

@@ -12,6 +12,11 @@ from . import __version__, build, devices
 from . import db as store
 
 
+FULL = 0.8  # share of the space from which on a warning is shown
+HOT_C = 80  # temperature of a receiver's computer from which on a warning is shown
+QUEUE_S = 3600  # recordings that wait longer than this for their upload are worth a warning
+
+
 class Health:
     """The part of the server that watches itself. Mixed into Server."""
 
@@ -155,7 +160,7 @@ class Health:
         # First the server itself.
         if disk.free < self.storage.min_free * 1.5:
             out.append(f"The disk is nearly full: {gb(disk.free)} free.")
-        if flagged > self.storage.budget * 0.8:
+        if flagged > self.storage.budget * FULL:
             out.append(
                 f"Recordings marked as possible interference use {gb(flagged)} of {gb(self.storage.budget)}. "
                 "When nothing else is left, the oldest of them go to the archive. Download what you want to keep."
@@ -200,13 +205,13 @@ class Health:
                     f"{name} has been offline for {(now - s['last_seen']) / 60:.0f} minutes."
                 )
                 continue
-            if (h.get("temperature_c") or 0) >= 80:
+            if (h.get("temperature_c") or 0) >= HOT_C:
                 out.append(
                     f"{name}: the computer is hot ({h['temperature_c']:.0f} °C). Improve its cooling."
                 )
             if h.get("clock_synced") is False or abs(s["clock_error"] or 0) > store.CLOCK_LIMIT_S:
                 out.append(f"{name}: the clock is not reliable.")
-            if (h.get("queue_oldest_s") or 0) > 3600:
+            if (h.get("queue_oldest_s") or 0) > QUEUE_S:
                 out.append(
                     f"{name}: {h['queue_pending']:.0f} recordings wait for upload, the oldest for "
                     f"{h['queue_oldest_s'] / 3600:.0f} hours."

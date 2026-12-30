@@ -40,6 +40,9 @@ LOCAL = [
 ]
 VISITORS = 16  # connections at once
 CERT_DAYS = 820
+REPOSITORY = "https://github.com/busysignal/RINO"
+CLUB_SITE = "https://www.SuffolkCountyRadioClub.org"
+CLUB_SHORT = "https://scrc.io"
 
 
 # ---- facts about this computer ----
@@ -412,10 +415,10 @@ def page(f):
         "Loads itself again every 10 seconds. <a href='/status.json'>The same as JSON</a></footer>"
         # 2.3: the same footer as on the server's pages, see about.py there.
         '<footer id="copyright">Copyright 2026-2027 Suffolk County Radio Club - '
-        f'<a href="https://www.SuffolkCountyRadioClub.org" {NEW_TAB}>www.SuffolkCountyRadioClub.org</a> | '
-        f'<a href="https://scrc.io" {NEW_TAB}>SCRC.IO</a> | '
+        f'<a href="{e(CLUB_SITE)}" {NEW_TAB}>www.SuffolkCountyRadioClub.org</a> | '
+        f'<a href="{e(CLUB_SHORT)}" {NEW_TAB}>SCRC.IO</a> | '
         f'<a href="{e(c["server"])}/about">About RINO</a> | '
-        f'<a href="https://github.com/busysignal/RINO" {NEW_TAB}>Source code</a></footer>'
+        f'<a href="{e(REPOSITORY)}" {NEW_TAB}>Source code</a></footer>'
         "</body></html>"
     )
     return "".join(out)

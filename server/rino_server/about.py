@@ -18,6 +18,25 @@ CLUB_SHORT = "https://scrc.io"
 NEW_TAB = 'target="_blank" rel="noopener noreferrer"'
 
 
+FIXED = (REPOSITORY, CLUB_SITE, CLUB_SHORT)  # as they stand in the page files
+
+
+def changed():
+    """2.7: returns whether server.conf has other addresses than the page files."""
+    return FIXED != (REPOSITORY, CLUB_SITE, CLUB_SHORT)
+
+
+def with_links(text):
+    """Puts the addresses from server.conf into a page.
+
+    Args:
+        text: The page.
+    """
+    for old, new in zip(FIXED, (REPOSITORY, CLUB_SITE, CLUB_SHORT)):
+        text = text.replace(f'href="{old}"', f'href="{html.escape(new)}"')
+    return text
+
+
 def footer(about="/about"):
     """Writes the footer: copyright, the club, and the way to this page and to the source code.
 
@@ -29,10 +48,10 @@ def footer(about="/about"):
     """
     return (
         '<footer id="copyright">Copyright 2026-2027 Suffolk County Radio Club - '
-        f'<a href="{CLUB_SITE}" {NEW_TAB}>www.SuffolkCountyRadioClub.org</a> | '
-        f'<a href="{CLUB_SHORT}" {NEW_TAB}>SCRC.IO</a> | '
+        f'<a href="{html.escape(CLUB_SITE)}" {NEW_TAB}>www.SuffolkCountyRadioClub.org</a> | '
+        f'<a href="{html.escape(CLUB_SHORT)}" {NEW_TAB}>SCRC.IO</a> | '
         f'<a href="{html.escape(about)}">About RINO</a> | '
-        f'<a href="{REPOSITORY}" {NEW_TAB}>Source code</a></footer>'
+        f'<a href="{html.escape(REPOSITORY)}" {NEW_TAB}>Source code</a></footer>'
     )
 
 
@@ -121,11 +140,11 @@ def page(brand, club):
 <section>
   <h2>How it was built, and how your club can use it</h2>
   <p>RINO was built with Claude Code, by Anthropic. It is being released on the
-  <a href="{REPOSITORY}" {NEW_TAB}>Suffolk County Radio Club GitHub</a> as open source under the MIT
+  <a href="{html.escape(REPOSITORY)}" {NEW_TAB}>Suffolk County Radio Club GitHub</a> as open source under the MIT
   License, so that other clubs can use it and adapt it to their needs.</p>
-  <p><a href="{REPOSITORY}" {NEW_TAB}>RINO on GitHub</a> |
-  <a href="{CLUB_SITE}" {NEW_TAB}>Suffolk County Radio Club</a> |
-  <a href="{CLUB_SHORT}" {NEW_TAB}>SCRC.IO</a></p>
+  <p><a href="{html.escape(REPOSITORY)}" {NEW_TAB}>RINO on GitHub</a> |
+  <a href="{html.escape(CLUB_SITE)}" {NEW_TAB}>Suffolk County Radio Club</a> |
+  <a href="{html.escape(CLUB_SHORT)}" {NEW_TAB}>SCRC.IO</a></p>
 </section>
 </div>
 {footer()}

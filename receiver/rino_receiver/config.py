@@ -6,9 +6,9 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from . import clock
+from . import clock, conffile
 
-MAX_SDRS = 3
+MAX_SDRS = 3  # unless [site] max_sdrs says something else
 # driver: (default sample rate, the sample rates the hardware accepts)
 RATES = {
     "rtlsdr": (240000, [(225001, 300000), (900001, 2400000)]),
@@ -83,6 +83,7 @@ class Config:
     sdrs: list
     rejected_keep_days: float = 30
     log_format: str = "text"
+    tuned: dict = field(default_factory=dict)  # 2.7: options that replace fixed values, see TUNED
     warnings: list = field(default_factory=list)
     remote_allow: bool = True
     status_page: bool = True  # 2.0.2: see status.py
@@ -200,7 +201,58 @@ KNOWN = {
     "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
     "remote": "allow",
     "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
-    "sample_rate iq_rate lna_gain vga_gain amp antenna",
+    "sample_rate iq_rate lna_gain vga_gain amp antenna sim_period sim_length sim_delay sim_tone sim_snr "
+    "sim_radios sim_error",
+    "detection": "",
+    "analysis": "",
+}
+# 2.7: options that replace fixed values of the program. See conffile.tuned() for what the columns mean.
+TUNED = {
+    ("site", "status_visitors"): ("status", "VISITORS", 16, 2, 200, 1),
+    ("site", "certificate_days"): ("status", "CERT_DAYS", 820, 30, 3650, 1),
+    ("site", "source_url"): (
+        "status",
+        "REPOSITORY",
+        "https://github.com/busysignal/RINO",
+        0,
+        0,
+        None,
+    ),
+    ("site", "club_url"): (
+        "status",
+        "CLUB_SITE",
+        "https://www.SuffolkCountyRadioClub.org",
+        0,
+        0,
+        None,
+    ),
+    ("site", "club_short_url"): ("status", "CLUB_SHORT", "https://scrc.io", 0, 0, None),
+    ("remote", "trial_seconds"): ("remote", "START_S", 45.0, 20, 600, 1),
+    ("recording", "keyup_before_seconds"): ("monitor", "KEYUP_BEFORE", 0.5, 0.1, 2, 20),
+    ("recording", "keyup_after_seconds"): ("monitor", "KEYUP_AFTER", 1.5, 0.5, 5, 20),
+    ("recording", "keyup_rate"): ("monitor", "KEYUP_RATE", 240000, 48000, 480000, 1),
+    ("recording", "buffer_mb"): ("sources", "MAX_BUFFER", 48.0, 8, 1000, 1e6),
+    ("upload", "retry_minutes"): ("uplink", "RETRY_S", 60.0, 1, 1440, 60),
+    ("upload", "results_keep_days"): ("uplink", "KEEP_PRINTS_S", 30.0, 1, 365, 86400),
+    ("detection", "hang_seconds"): ("monitor", "HANG_S", 0.5, 0.05, 5, 1),
+    ("detection", "tone_wait_seconds"): ("monitor", "NO_TONE_AFTER_S", 1.5, 0.5, 10, 1),
+    ("detection", "tone_purity"): ("monitor", "MIN_PURITY", 0.45, 0.1, 0.95, 1),
+    ("detection", "tone_deviation_hz"): ("monitor", "MIN_TONE_DEV", 120.0, 20, 1000, 1),
+    ("detection", "update_seconds"): ("monitor", "UPDATE_S", 2.0, 0.5, 10, 1),
+    ("detection", "calibrate_khz"): ("tools", "SEARCH_HZ", 40.0, 10, 100, 1000),
+    ("analysis", "max_temperature"): ("analysis", "HOT_C", 75.0, 40, 110, 1),
+    ("analysis", "max_minutes"): ("analysis", "LONGEST_S", 15.0, 1, 240, 60),
+    ("analysis", "queue_days"): ("analysis", "KEEP_S", 30.0, 1, 365, 86400),
+}
+for _section, _name in TUNED:
+    KNOWN[_section] = f"{KNOWN[_section]} {_name}".strip()
+KNOWN["site"] += " max_sdrs"
+# What the receiver uses without the line, where receiver.conf.example shows something else.
+MISSING = {
+    "sdr.gain": "auto",
+    "sdr.driver": "rtlsdr",
+    "sdr.enabled": "yes",
+    "site.name": "the site's ID",
 }
 
 
@@ -254,7 +306,7 @@ def _build(cp):
     sdrs = []
     for section in cp.sections():
         if not re.fullmatch(r"sdr\d+", section):
-            if section not in ("site", "server", "recording", "remote", "upload"):
+            if section not in KNOWN:
                 raise ConfigError(f"unknown section [{section}]")
             continue
         s = cp[section]
@@ -326,8 +378,11 @@ def _build(cp):
     # All SDRs together: how many, and no two for the same device.
     if not sdrs:
         raise ConfigError("no SDR is enabled: add an [sdr1] section")
-    if len(sdrs) > MAX_SDRS:
-        raise ConfigError(f"at most {MAX_SDRS} SDRs are supported on one receiver")
+    most = cp.getint("site", "max_sdrs", fallback=MAX_SDRS)
+    if not 1 <= most <= 8:
+        raise ConfigError("[site] max_sdrs must be from 1 to 8")
+    if len(sdrs) > most:
+        raise ConfigError(f"at most {most} SDRs are allowed here: [site] max_sdrs")
     seen = set()
     for s in sdrs:
         if s.driver != "sim":
@@ -338,14 +393,16 @@ def _build(cp):
                     "there with enabled = no"
                 )
             seen.add((s.driver, s.device))
-    # One that is turned off counts too: what is connected could be that one, on another antenna.
-    drivers = [
-        cp[x].get("driver", "rtlsdr").strip().lower()
-        for x in cp.sections()
-        if re.fullmatch(r"sdr\d+", x)
-    ]
+    # One that is turned off counts too, if it has a serial number: what is connected could be that one,
+    # on another antenna. Without a number it is only a section that nobody uses.
+    dongles = 0
+    for x in cp.sections():
+        if re.fullmatch(r"sdr\d+", x):
+            kind = cp[x].get("driver", "rtlsdr").strip().lower()
+            used = cp[x].getboolean("enabled", fallback=True) or cp[x].get("device", "").strip()
+            dongles += bool(kind in ("rtlsdr", "nooelec", "rtl-sdr") and used)
     for s in sdrs:
-        s.alone = s.driver == "rtlsdr" and drivers.count("rtlsdr") == 1
+        s.alone = s.driver == "rtlsdr" and dongles == 1
 
     def rec(key, default, lo, hi):
         """Reads a number from [recording].
@@ -372,7 +429,7 @@ def _build(cp):
         f"[{s}] {k} is not a known setting and is ignored"
         for s in cp.sections()
         for k in cp[s]
-        if k not in KNOWN["sdr" if s.startswith("sdr") else s].split() and not k.startswith("sim_")
+        if k not in KNOWN["sdr" if s.startswith("sdr") else s].split()
     ]
     log_format = cp.get("recording", "log_format", fallback="text").strip().lower()
     if log_format not in ("text", "json"):
@@ -400,11 +457,15 @@ def _build(cp):
         raise ConfigError(
             "[site] status_allow: the status page has no login, so only private networks are possible"
         )
+    values = conffile.tuned(
+        lambda section, name: cp.get(section, name, fallback="").strip(), TUNED
+    )
     # 2.6: a site on mobile data can have a daily limit.
     limit = cp.getfloat("upload", "daily_limit_gb", fallback=5)
     if limit != 0 and not 0.05 <= limit <= 10000:
         raise ConfigError("[upload] daily_limit_gb must be 0 (no limit) or at least 0.05")
     return Config(
+        tuned=values,
         cellular=cp.getboolean("upload", "cellular", fallback=False),
         daily_limit_gb=limit,
         status_page=cp.getboolean("site", "status_page", fallback=True),

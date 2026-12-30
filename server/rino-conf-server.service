@@ -1,0 +1,18 @@
+# Notes in server.conf which values the website replaces. Only comments are written. It runs as root, because the
+# server itself must not be able to change its settings file.
+[Unit]
+Description=Notes the website's settings in server.conf
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/opt/rino/server PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m rino_server.settings note --conf /etc/rino/server.conf --website @WEBSITE@
+WorkingDirectory=/
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/rino
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER

@@ -23,7 +23,9 @@ from .remote import system
 from .status import temperature
 
 log = logging.getLogger("uplink")
-HEARTBEAT_S = 15
+HEARTBEAT_S = 15  # unless the server asks for another time
+RETRY_S = 3600  # longest pause before a recording that failed is sent again
+KEEP_PRINTS_S = 30 * 86400  # for a server that does not take fingerprints
 FILES = (
     ".sigmf-data",
     ".sigmf-meta",
@@ -219,17 +221,19 @@ class Uplink:
                 log.warning("cannot reach the server: %s", why)
 
     def _heartbeat(self):
-        """Sends a heartbeat every 15 seconds, or sooner when there is news."""
-        s = self.session()
+        """Sends a heartbeat every 15 seconds, or as the server says, or sooner when there is news."""
+        s, every = self.session(), HEARTBEAT_S
         while not self.stopping.is_set():
-            wait = HEARTBEAT_S
+            wait = every
             try:
                 answer = self.heartbeat(s)
                 self._set_online(True)
                 # 2.0: the answer can carry new settings, and ask for the next heartbeat sooner.
                 if self.remote and isinstance(answer.get("settings"), dict):
                     self.remote.receive(answer["settings"], self.beat.set)
-                wait = min(max(float(answer.get("again") or wait), 2), HEARTBEAT_S)
+                # 2.7: the server says how often. It counts the heartbeats for the uptime.
+                every = min(max(float(answer.get("every") or HEARTBEAT_S), 5), 60)
+                wait = min(max(float(answer.get("again") or every), 2), every)
                 if any(not d["ok"] for d in self.status()):
                     wait = min(wait, 3)
             except requests.RequestException as e:
@@ -333,7 +337,7 @@ class Uplink:
             elif code in (422, 500):  # a problem with this one: the others go on
                 tries = self.tries[base] = self.tries.get(base, 0) + 1
                 log.warning("%s will be retried: %s %s", rec["id"], code, r.text[:200])
-                self.retry_at[base] = time.monotonic() + min(30 * 2**tries, 3600)
+                self.retry_at[base] = time.monotonic() + min(30 * 2**tries, RETRY_S)
             else:  # a problem with the server or this site's token
                 log.warning("uploads wait: %s %s", code, r.text[:200])
                 after = r.headers.get("Retry-After", "")
@@ -388,7 +392,7 @@ class Uplink:
                 self.drop_copy(base)
             elif r.status_code in (404, 405):
                 # A server before 2.6, or one that no longer knows this recording.
-                if time.time() - modified(path) > 30 * 86400:
+                if time.time() - modified(path) > KEEP_PRINTS_S:
                     os.remove(path)
                 self.retry_at[path] = time.monotonic() + 3600
             else:

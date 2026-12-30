@@ -9,10 +9,9 @@ import re
 import sys
 import time
 
-from . import __version__, config, db as store, enroll
+from . import __version__, accounts, conffile, config, db as store, enroll
 from .accounts import (
     EMAIL_RE,
-    MIN_PASSWORD,
     NAME_RE,
     ROLE_NAMES,
     ROLES,
@@ -36,7 +35,7 @@ def ask_password():
     if not sys.stdin.isatty():
         password = sys.stdin.readline().rstrip("\n")
     else:
-        password = getpass.getpass(f"Password (at least {MIN_PASSWORD} characters): ")
+        password = getpass.getpass(f"Password (at least {accounts.MIN_PASSWORD} characters): ")
         if getpass.getpass("Repeat it: ") != password:
             sys.exit("The passwords do not match.")
     if problem := weak(password):
@@ -142,6 +141,7 @@ def main():
     e.add_argument("address")
     s = sub.add_parser("settings", help="settings changed on the Admin page")
     s.add_argument("action", choices=["list", "reset"])
+    sub.add_parser("conf", help="every option, its value, and where the value comes from")
     sub.add_parser("check-config", help="check the settings, without starting anything")
     l = sub.add_parser("audit", help="who changed users, sites and settings")
     l.add_argument("--last", type=int, default=50)
@@ -175,7 +175,15 @@ def main():
         cfg = config.load(a.config)
     except Exception as e:
         sys.exit(f"Problem in {a.config}: {e}")
+    conffile.use("rino_server", cfg.tuned)  # 2.7: options that replace fixed values
     # Commands that do not need the database.
+    if a.what == "conf":
+        print(
+            "\n".join(
+                conffile.listing(conffile.read(a.config), conffile.from_website(cfg.website_path))
+            )
+        )
+        return
     if a.what == "serve":
         from .app import run
 

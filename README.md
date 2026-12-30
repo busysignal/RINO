@@ -1,4 +1,4 @@
-# RINO 2.6.1 - Repeater Input Network Observatory
+# RINO 2.7.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -49,11 +49,11 @@ These are the values the software is set up with.
 | Estimated areas (phase 2) | On, from 3 sites that heard the signal | `server.conf [location]` |
 | Map | Standard street map | `server.conf [map] style` |
 | Page colors | Blue, bright orange, white text | `server.conf [colors]` |
-| Server storage | 90 days or 20 GB, at most half for one site; flagged items are kept | `server.conf [storage]` |
+| Server storage | 25 GB, then an archive of 5 GB for 7 days; at most half for one site | `server.conf [storage]` |
 | Login lasts | 12 hours | `server.conf [website]` |
 | Web server and TLS | nginx, TLS 1.2 and 1.3, for the server's FQDN only | `/etc/nginx/sites-available/rino` |
 
-Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server settings are in `/etc/rino/server.conf`. Every setting is explained in the file itself.
+Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server settings are in `/etc/rino/server.conf`. **Every setting is in the file, with its explanation.** Those that you do not use are commented out. Updates add new ones and never change yours: [docs/OPERATIONS.md](docs/OPERATIONS.md), section 7.
 
 **You must set for each site:** `id`, `name`, `latitude`, `longitude`, `url`, `token`, and the `device` serial number of each SDR.
 
@@ -745,6 +745,7 @@ server/rino_server/
     support.py    support bundle
     audio.py      turns IQ into audio
     locate.py     estimated area of a transmitter
+    conffile.py   keeps the settings file complete (settings.py runs it; the receiver has the same)
     ctl.py        the rino-ctl command
     static/       web pages, the Leaflet and QR code libraries, and the font
 install-server.sh, install-client.sh   start here

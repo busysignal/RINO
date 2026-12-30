@@ -113,6 +113,21 @@ running() {
     done
 }
 
+# 2.7: an earlier version may refuse options that it does not know. Then the settings file comes back that it
+# had until it was replaced. The present one is kept, too.
+# Globals: CONF
+# Arguments: the folder of the program that will run
+fit_settings() {
+    local old was
+    (cd / && runuser -u rino -- env PYTHONPATH="$1" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m rino_receiver --check-config >/dev/null 2>&1) && return
+    old=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1/rino_receiver/__init__.py")
+    was=$(find /etc/rino/old -name "receiver_${old}_*.conf" 2>/dev/null | sort | tail -n 1)
+    [ -n "$was" ] || return 0
+    cp -p $CONF "/etc/rino/old/receiver_replaced_$(date +%Y%m%d%H%M%S).conf"
+    cp -p "$was" $CONF
+    echo "Version $old does not know all options of the present settings, so its own settings file is back: $was"
+}
+
 # Puts another version in place. The program only: settings and recordings stay as they are. receiver-last is
 # what ran until this update, receiver-before is the last other version.
 # Globals: RELEASES
@@ -126,6 +141,7 @@ go_back() {
     if [ -e "$before/rino-receiver.service" ]; then
         install -m 644 "$before/rino-receiver.service" /etc/systemd/system/rino-receiver.service
     fi
+    fit_settings "$before"
     systemctl daemon-reload
     systemctl restart rino-receiver || true
 }
@@ -135,7 +151,7 @@ if [ -n "$ROLLBACK" ]; then
     go_back before || fail "there is no earlier version in $RELEASES to go back to."
     ln -sfn "$NOW" "$RELEASES/receiver-before"
     running || fail "the earlier version does not run. See: journalctl -u rino-receiver"
-    echo "Now running: $(readlink /opt/rino/receiver). Settings and recordings were not touched."
+    echo "Now running: $(readlink /opt/rino/receiver). Recordings were not touched."
     exit 0
 fi
 
@@ -283,14 +299,6 @@ This will $WHAT on this receiver:
     can then no longer be used for watching TV. To undo: delete /etc/modprobe.d/rino-rtlsdr.conf
 EOF
 [ -z "$OLD_VERSION" ] || echo "  - if the new version does not run, the old one returns"
-# 2.5: recordings are 5 minutes long by default, no longer 3. Only the old default is changed, and only
-# in the first update from an earlier version, so that somebody can still choose 180 later.
-LONGER=
-if [ -n "$OLD_VERSION" ] && [ "$(printf '%s\n' "$OLD_VERSION" 2.5.0 | sort -V | head -n 1)" != 2.5.0 ] \
-    && grep -Eq '^max_seconds *= *180 *$' $CONF 2>/dev/null; then
-    LONGER=1
-    echo "  - the longest recording in $CONF goes from 180 to 300 seconds, the new default"
-fi
 [ -z "$SERVER" ] || echo "  - this receiver reports to https://$SERVER"
 if [ -n "$LAB" ]; then
     echo "  - LAB MODE, for testing only: this receiver reports to https://$LAB, and trusts the certificate authority with"
@@ -361,7 +369,7 @@ fi
 install -d "$RELEASES" /etc/rino
 NEW=$RELEASES/receiver-$VERSION-$STAMP
 install -d "$NEW"
-cp -R rino_receiver rino-receiver.service "$NEW/"
+cp -R rino_receiver rino-receiver.service receiver.conf.example "$NEW/"
 # 2.1: after "git clone" the build is written here. Packages have it already.
 if grep -q '"\$Format' "$NEW/rino_receiver/build.py" && BUILD=$(git log -1 --format='%h %cs' 2>/dev/null); then
     sed -i "s/\"\$Format:%h\$\"/\"${BUILD% *}\"/; s/\"\$Format:%cs\$\"/\"${BUILD#* }\"/" "$NEW/rino_receiver/build.py"
@@ -376,8 +384,20 @@ chmod -R a+rX,go-w /opt/rino
 if [ ! -e /etc/rino/receiver.conf ]; then
     install -m 640 -g rino receiver.conf.example /etc/rino/receiver.conf
 fi
+# The settings as they were are kept, for a look and for --rollback.
+if [ -n "$OLD_VERSION" ] && [ -e $CONF ]; then
+    install -d -o root -g rino -m 750 /etc/rino/old
+    cp -p $CONF "/etc/rino/old/receiver_${OLD_VERSION}_$STAMP.conf"
+    find /etc/rino/old -name 'receiver_*.conf' -printf '%T@ %p\n' | sort -n | head -n -20 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+fi
+
+# Runs the program that writes settings files.
+# Globals: NEW
+# Arguments: update, set or note, with its options
+# Returns: the status of that program
+settings() { PYTHONPATH="$NEW" PYTHONDONTWRITEBYTECODE=1 python3 -m rino_receiver.settings "$@"; }
 # Where to report to. The settings file as it was is kept beside it.
-if [ -n "$LAB$SERVER$DRAFT$LONGER" ]; then cp -p $CONF $CONF.before; fi
+if [ -n "$LAB$SERVER$DRAFT" ]; then cp -p $CONF $CONF.before; fi
 if [ -n "$LAB" ]; then
     install -m 644 "$NEW_CA" $CA_FILE
     TRUST=" $CA_FILE"
@@ -395,7 +415,6 @@ elif [ -n "$LAB$SERVER" ]; then
     sed -i -e "/^\[server\]/,/^\[/ { s#^url *=.*#url = https://$LAB$SERVER#; /^ca_file *=/d }" $CONF
     sed -i -e "/^\[server\]/,/^\[/ s#^url = .*#&\nca_file =$TRUST#" $CONF
 fi
-if [ -n "$LONGER" ]; then sed -i -E 's/^max_seconds *= *180 *$/max_seconds = 300/' $CONF; fi
 
 # Runs Python with the new program as the service's own user.
 # Globals: NEW
@@ -426,6 +445,17 @@ else
     rm -f "$DROPIN/recordings.conf"
     install -d -o rino -g rino -m 755 /var/lib/rino-receiver
 fi
+
+# 2.7: the settings file is written anew, with every option of this version and its explanation. What is set
+# stays. New options are commented out, and offered together with new default values.
+ASKING=()
+if [ -z "$YES" ] && [ -t 0 ]; then ASKING=(--ask); fi
+settings update --conf $CONF --example receiver.conf.example --known receiver.conf.known --website "$FOLDER/remote/website-settings.json" ${ASKING[@]+"${ASKING[@]}"} \
+    || echo "The settings file stays as it was. The new options are in $NEW/receiver.conf.example"
+# What is changed on the dashboard is noted in the settings file, by a small program with the right to do so.
+install -d -o rino -g rino -m 755 "$FOLDER/remote"
+sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.path >/etc/systemd/system/rino-conf-receiver.path
+sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.service >/etc/systemd/system/rino-conf-receiver.service
 
 # -----------------------------------------------------------------------------
 # 8. Switch over, and the commands
@@ -462,6 +492,7 @@ echo "blacklist dvb_usb_rtl28xxu" >/etc/modprobe.d/rino-rtlsdr.conf
 modprobe -r dvb_usb_rtl28xxu 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable -q rino-receiver
+systemctl enable -q --now rino-conf-receiver.path || true
 
 # -----------------------------------------------------------------------------
 # 9. Start it. What to say depends on how it was installed

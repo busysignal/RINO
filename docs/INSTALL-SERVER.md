@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v2.6.1` | This release, not the newest |
+| `--release v2.7.0` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -72,6 +72,8 @@ To allow only tokens made by hand, set `join = no` under `[receivers]` in `/etc/
 It shows no positions, addresses or names of users.
 
 ## 5. Later
+
+All options are in `/etc/rino/server.conf`, each with its explanation. An update adds new ones and keeps yours: [OPERATIONS.md](OPERATIONS.md), section 7.
 
 | | |
 |---|---|

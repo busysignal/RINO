@@ -48,7 +48,7 @@ sudo sh -c 'umask 077; head -c 24 /dev/urandom | base64 > /etc/rino/backup.passp
 sudo cat /etc/rino/backup.passphrase
 ```
 
-**Every night at about 03:20,** keeping the last 7:
+**Every night at about 03:20,** keeping the last 7. Folder, number, time and whether recordings are included are set in `server.conf` under `[backup]`; after changing the time, run `sudo rino-backup timer`. To turn it on:
 
 ```
 sudo systemctl enable --now rino-backup.timer
@@ -56,7 +56,7 @@ sudo systemctl enable --now rino-backup.timer
 
 **By hand:** `sudo rino-backup create`. With `--no-iq` it leaves out the recordings, and with `--to FOLDER` it writes elsewhere. The server keeps running. A backup with recordings needs as much space as `iq/`.
 
-Backups are in `/var/backups/rino`. **Copy them to another computer:** a backup on the same disk is lost with it. They hold the database, the recordings and `server.conf`, encrypted with AES-256. Logins are left out. TLS certificates are not in it: the installer gets a new one.
+Backups are in `/var/backups/rino`, or in `[backup] folder`. **Copy them to another computer:** a backup on the same disk is lost with it. They hold the database, the recordings and `server.conf`, encrypted with AES-256. Logins are left out. TLS certificates are not in it: the installer gets a new one.
 
 **Test it** every few months: `sudo rino-backup verify FILE` decrypts it, and checks every file and the database.
 
@@ -107,6 +107,23 @@ A bundle holds versions, settings without secrets, counts and the last 500 log l
 
 **If somebody got in:** disable the user (Admin page) or revoke the token, end the shared password, look at the revisions of all receivers, save `sudo rino-ctl audit --last 100000 --json` and `journalctl -u rino-server -u nginx` elsewhere, make a backup, and only then repair.
 
-## 7. Updating and going back
+## 7. The settings files
+
+**`/etc/rino/server.conf` and `/etc/rino/receiver.conf` always show every option, with its explanation.** Since 2.7, each update writes the file anew:
+
+- **What you have set stays exactly as it is.** It always wins over new default values. Your own comments stay too.
+- **New options are added, commented out:** `#name = value`. RINO works with its default until you remove the `#`. The note `#~ Since 2.7.0.` says when an option came.
+- **The update offers the new options and new default values,** to accept or to keep yours. With `--yes`, or without a terminal, nothing is asked and yours are kept.
+- **Settings changed on the website** are noted above the line that they replace: `#~ WEBSITE: 5 is used. It was set there, and replaces this line.` The note appears within seconds of the change, and goes away with it. If you have the file open in an editor at that moment, load it again.
+- The file from before each update is in `/etc/rino/old`. The last 20 are kept. They hold the token or the email password, so only root and RINO can read them.
+
+| | Server | Client |
+|---|---|---|
+| Every option, its value, and where it comes from | `sudo rino-ctl conf` | `sudo rino-receiver --options` |
+| Check the file | `sudo rino-ctl check-config` | `sudo rino-receiver --check-config` |
+
+**Fixed on purpose:** log entries younger than 90 days cannot be deleted; the arithmetic of the fingerprints is the same at all sites, because otherwise they could not be compared; and what server and clients have agreed on for their messages.
+
+## 8. Updating and going back
 
 `sudo rino-update server --dry-run` shows what would happen. An update copies the database first, and returns to the old version by itself if the new one does not start. To go back later: `sudo rino-update server --rollback`. **Go back when** people cannot log in, reports do not arrive, or the Health section shows errors that were not there before. Data stays as it is: see VERSIONING.md.

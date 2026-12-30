@@ -20,7 +20,7 @@ import os
 import threading
 import time
 
-from . import __version__
+from . import __version__, conffile
 from .config import ConfigError, load
 
 log = logging.getLogger("remote")
@@ -197,6 +197,15 @@ def system():
 # ---- settings ----
 
 
+def website_path(cfg):
+    """Returns the path of the file that says which settings came from the dashboard.
+
+    Args:
+        cfg: The settings in use.
+    """
+    return os.path.join(cfg.rec_dir, "remote", "website-settings.json")
+
+
 class Remote:
     """The settings from the dashboard, as this site keeps and uses them."""
 
@@ -238,6 +247,29 @@ class Remote:
                 "detail": str(e)[:300],
             }
 
+    def tell(self):
+        """2.7: writes down what the dashboard replaces, so that receiver.conf can show it."""
+        out = {}
+        if self.current["settings"] is not None and self.cfg.remote_allow:
+            now = effective(self.cfg)
+            for name, d in now["sdrs"].items():
+                out[f"{name}.frequency"] = ", ".join(
+                    f"{f / 1e6:.6g}" if f % 1000 == 0 else f"{f / 1e6:.6f}"
+                    for f, _ in d["channels"]
+                )
+                out[f"{name}.ctcss"] = ", ".join(f"{t:g}" for _, t in d["channels"])
+                out[f"{name}.gain"] = "auto" if d["gain"] is None else f"{d['gain']:g}"
+                out[f"{name}.report_without_tone"] = "yes" if d["report_without_tone"] else "no"
+                for key in ("squelch_db", "ppm"):
+                    out[f"{name}.{key}"] = f"{d[key]:g}"
+            out["recording.pre_seconds"] = f"{now['recording']['pre_s']:g}"
+            out["recording.max_seconds"] = f"{now['recording']['max_s']:g}"
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            conffile.tell(website_path(self.cfg), out)
+        except OSError as e:
+            log.warning("the notes for receiver.conf cannot be written: %s", e)
+
     def begin(self, runner):
         """Called when the radios are about to start. Finishes what a power cut interrupted."""
         self.runner = runner
@@ -246,6 +278,7 @@ class Remote:
         if trial:
             os.remove(os.path.join(self.folder, "trial.json"))
             self.fail(trial, "the receiver stopped while it was trying these settings")
+        self.tell()
 
     def report(self):
         """Goes with every heartbeat, so that the server can compare."""
@@ -359,6 +392,7 @@ class Remote:
             sha256=order["sha256"],
             running=effective(self.cfg),
         )
+        self.tell()
 
     def reset(self):
         """Goes back to the settings of receiver.conf. For --remote-reset, at the site."""
@@ -371,6 +405,8 @@ class Remote:
             revision=self.current["revision"],
             by=os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown",
         )
+        self.current = {**self.current, "settings": None}
+        self.tell()
         return True
 
 

@@ -6,6 +6,13 @@
 #  Lines that start with # are comments. After a change:
 #     sudo systemctl restart rino-server
 #
+#  An option such as  #name = value  is turned off: remove the # to use it.
+#  Until then RINO works with its default, which is the value shown there
+#  unless the line above it says otherwise. Each update adds the options that
+#  are new and keeps all your values. Lines with #~ are notes that RINO makes
+#  itself, for example when a setting was changed on the website. All options
+#  with the values in use:   sudo rino-ctl conf
+#
 #  Users and receivers are not in this file. Manage them with:
 #     sudo rino-ctl user add NAME
 #     sudo rino-ctl receiver add SITE-ID
@@ -53,6 +60,15 @@ session_hours = 12
 # are treated as the same transmission. (Overlapping reports always are.)
 group_window_seconds = 1.5
 
+# Changes of a receiver's settings are shown beside the map for this many days.
+#notice_days = 14
+
+# Where the links at the bottom of each page and on the About page lead to:
+# the source code, and the club's two addresses. They start with https://
+#source_url = https://github.com/busysignal/RINO
+#club_url = https://www.SuffolkCountyRadioClub.org
+#club_short_url = https://scrc.io
+
 
 # ---------------------------------------------------------------------
 #  ACCESS - who may see the website
@@ -92,6 +108,43 @@ logout_minutes = 60
 
 # Address of this website, used for links in emails. install.sh fills it in.
 public_url =
+
+# Shortest password allowed for a new one: 8 to 128 characters.
+#min_password = 10
+
+# Changes to users and sites need a login, or the password again, that is not
+# older than this many minutes: 1 to 240.
+#recheck_minutes = 15
+
+# Time to enter the code of the authenticator app after the password: 1 to 30
+# minutes.
+#code_minutes = 5
+
+# How long links in emails work: for a new password (minutes, 5 to 1440), and
+# invitations (hours, 1 to 720).
+#reset_minutes = 30
+#invite_hours = 48
+
+# --- Protection against guessing passwords ---
+# Attempts are counted for this many minutes (1 to 1440). More than the numbers
+# below are refused until then. Higher numbers make guessing easier.
+#attempt_minutes = 15
+# Logins to one name from one address
+#login_attempts = 10
+# Logins to one name from all addresses that are new for it
+#login_attempts_account = 30
+# Logins from one address: many people may share one
+#login_attempts_address = 60
+# Codes of the authenticator app, or changes to the own login, for one user
+#code_attempts = 8
+# "Forgot your password?" from one address
+#reset_attempts = 5
+
+# The secret link to the map: a browser that opened it can come back for this
+# many days (1 to 365), but never longer than the link works.
+#map_link_days = 30
+# Opening the map again within this many minutes makes no new entry in the log.
+#map_link_log_minutes = 10
 
 
 # ---------------------------------------------------------------------
@@ -184,6 +237,17 @@ tls_key =
 # text, or json for log collectors (one object per line).
 log_format = text
 
+# --- Limits that protect a small server. Raise them only on a larger one ---
+# Changes to the database that may wait. Above it, clients are told to come back.
+#write_queue = 300
+# Audio, estimates and downloads that may wait for a free place
+#media_queue = 4
+# Largest recording that can be played in the browser, in MB (80 is 14 minutes)
+#max_audio_mb = 80
+# Open maps, in total and from one address
+#open_maps = 300
+#open_maps_address = 30
+
 
 # ---------------------------------------------------------------------
 #  STORAGE - the database and uploaded IQ files
@@ -220,6 +284,10 @@ site_max_gb = 0
 # The receivers keep their recordings and try again later.
 min_free_gb = 2
 
+# Show a warning when recordings that are marked as possible interference use
+# this share of the space, in percent.
+#warn_percent = 80
+
 
 # ---------------------------------------------------------------------
 #  RECEIVERS
@@ -238,6 +306,13 @@ position_tolerance_m = 100
 # Nothing happens until a Super Admin accepts them on the Admin page.
 #   no = clients cannot ask. A token is then made on the Admin page
 join = yes
+# A request that nobody answers is forgotten after this many days, and no more
+# than this many can wait.
+#join_wait_days = 7
+#join_waiting = 50
+# Requests in one hour, from one address and from all together
+#join_per_hour = 20
+#join_per_hour_all = 200
 
 # Heartbeats and uptime are kept for this many days (30 to 400).
 heartbeat_keep_days = 30
@@ -246,6 +321,28 @@ heartbeat_keep_days = 30
 # (0.5 to 60). Receivers send one every 15 seconds. Offline receivers are not on
 # the map. This can also be changed on the Devices page, and that value then wins.
 offline_minutes = 2.5
+
+# How often receivers check in, in seconds: 5 to 60. The server tells them.
+# Receivers before 2.7 stay at 15, and their uptime is then shown wrongly.
+#heartbeat_seconds = 15
+
+# New radio settings are checked twice. This many seconds lie between.
+#second_check_seconds = 10
+
+# A clock that is wrong by more than this many seconds is reported, and the
+# times of that site are marked as uncertain.
+#clock_limit_seconds = 2
+
+# A signal of which nothing was heard for this many seconds counts as ended.
+#silent_seconds = 20
+
+# Uploads of one site at the same time
+#uploads_per_site = 3
+
+# Warnings: the temperature of a receiver's computer in degrees Celsius, and
+# hours that recordings wait for their upload.
+#hot_celsius = 80
+#queue_hours = 1
 
 
 # ---------------------------------------------------------------------
@@ -316,3 +413,69 @@ spread_db = 8
 # Transmitters are assumed to be more likely within about this many miles of the
 # middle of the network. Raise it if your sites are far apart.
 reach_miles = 8
+
+# Sites whose times for the same signal differ by more than this many seconds
+# may have heard different stations, and are not used together.
+#times_apart_seconds = 3
+
+# What is assumed about unknown transmitters: the usual level at 1 km in dB
+# above the noise, and how much it varies.
+#level_at_1km_db = 45
+#level_spread_db = 12
+
+# How far around the sites to search, in km, and how fine: squares along the
+# longer side. More squares need more time.
+#margin_km = 30
+#grid_cells = 160
+
+
+# ---------------------------------------------------------------------
+#  ANALYSIS - the Signal Analysis page. See docs/ANALYSIS.md
+#
+#  The numbers of the matching are assumptions until they were compared with
+#  test radios. Change them only with recordings whose transmitter you know.
+# ---------------------------------------------------------------------
+[analysis]
+
+# Matches are suggested from this score on: 0.5 to 0.99. Higher = fewer
+# suggestions, and fewer wrong ones.
+#suggest_score = 0.8
+
+# How often two transmissions come from the same transmitter, before anything is
+# measured: 0.05 = 5 of 100.
+#chance = 0.05
+
+# How much may count what all radios of one model have in common. Higher = radios
+# of the same model are put together more easily.
+#model_limit = 1.6
+
+# Uncertainty of an SDR's own frequency error in ppm, while it could not be
+# compared with other sites.
+#sdr_error_ppm = 0.5
+
+# Recordings shown at once: 10 to 1000.
+#page_size = 100
+
+# "Heard again" looks back this many days.
+#heard_again_days = 7
+
+
+# ---------------------------------------------------------------------
+#  BACKUP - see docs/OPERATIONS.md, section 3
+#
+#  Turn the daily backup on with:
+#     sudo systemctl enable --now rino-backup.timer
+# ---------------------------------------------------------------------
+[backup]
+
+# Folder for the backups. Best on another disk.
+#folder = /var/backups/rino
+
+# How many daily backups are kept. 0 = all.
+#keep = 7
+
+# no = leave out the recordings: small and quick.
+#recordings = yes
+
+# Time of the daily backup. After changing it:  sudo rino-backup timer
+#time = 03:20

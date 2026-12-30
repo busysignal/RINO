@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--setup` | Ask everything again |
 | `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.6.1` | This release, not the newest |
+| `--release v2.7.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -117,4 +117,4 @@ If the client uses ufw: `sudo ufw allow from 192.168.10.0/24 to any port 8443 pr
 
 ## 5. Update
 
-`sudo rino-update` ([GITHUB.md](GITHUB.md)), or the same `curl` line again. Server, settings and recordings stay. It asks nothing if the settings are complete and the SDRs in them are connected. If other SDRs are connected, it offers to choose them. Clients from before 2.0.2 have the status page after the update; to refuse it, set `status_page = no` first.
+`sudo rino-update` ([GITHUB.md](GITHUB.md)), or the same `curl` line again. Server, settings and recordings stay. New options are added to `receiver.conf`, commented out, and offered ([OPERATIONS.md](OPERATIONS.md), section 7). If other SDRs are connected, it offers to choose them. Clients from before 2.0.2 have the status page after the update; to refuse it, set `status_page = no` first.

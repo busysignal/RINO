@@ -295,6 +295,23 @@ def running():
     )
 
 
+def set_timer(when):
+    """Sets the time of the daily backup. It says nothing about whether the timer is on.
+
+    Args:
+        when: Time of day, such as 03:20.
+    """
+    folder = "/etc/systemd/system/rino-backup.timer.d"
+    os.makedirs(folder, exist_ok=True)
+    with open(folder + "/time.conf", "w") as fh:
+        fh.write(
+            "# Written by rino-backup timer for [backup] time\n"
+            f"[Timer]\nOnCalendar=\nOnCalendar=*-*-* {when}\n"
+        )
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    print(f"The daily backup is set to {when}, if it is turned on.")
+
+
 def main():
     """Runs the command rino-backup: create, verify or restore."""
     ap = argparse.ArgumentParser(
@@ -304,7 +321,10 @@ def main():
     ap.add_argument("--passphrase-file", default="/etc/rino/backup.passphrase")
     sub = ap.add_subparsers(dest="what", required=True)
     p = sub.add_parser("create", help="make a backup. The server keeps running")
-    p.add_argument("--to", default="/var/backups/rino", metavar="FOLDER")
+    p.add_argument("--to", metavar="FOLDER", help="instead of [backup] folder")
+    p.add_argument(
+        "--scheduled", action="store_true", help="use [backup] keep and recordings of server.conf"
+    )
     p.add_argument(
         "--no-iq", action="store_true", help="leave out the recordings: small and quick"
     )
@@ -314,6 +334,7 @@ def main():
         metavar="N",
         help="afterwards delete all but the newest N backups there",
     )
+    sub.add_parser("timer", help="set the daily time from [backup] time of server.conf")
     sub.add_parser("verify", help="check that a backup can be restored").add_argument("file")
     p = sub.add_parser("restore", help="put a backup in place of the present data")
     p.add_argument("file")
@@ -322,10 +343,14 @@ def main():
     a = ap.parse_args()
     began = time.monotonic()
     try:
+        if a.what == "timer":
+            return set_timer(config.load(a.config).backup_time)
         if a.what == "create":
-            target, m = create(
-                config.load(a.config), a.config, a.to, a.passphrase_file, not a.no_iq
-            )
+            cfg = config.load(a.config)
+            a.to = a.to or cfg.backup_folder
+            if a.scheduled:
+                a.keep, a.no_iq = cfg.backup_keep, not cfg.backup_recordings
+            target, m = create(cfg, a.config, a.to, a.passphrase_file, not a.no_iq)
             print(
                 f"{target}\n{os.path.getsize(target) / 1e6:.1f} MB, {len(m['iq']) // 2} recordings, "
                 f"{time.monotonic() - began:.0f} s"

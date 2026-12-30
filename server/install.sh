@@ -70,6 +70,21 @@ healthy() {
     return 1
 }
 
+# 2.7: an earlier version may refuse options that it does not know. Then the settings file comes back that it
+# had until it was replaced. The present one is kept, too.
+# Globals: CONF
+# Arguments: the folder of the program that will run
+fit_settings() {
+    local old was
+    (cd / && runuser -u rino -- env PYTHONPATH="$1" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m rino_server.ctl check-config >/dev/null 2>&1) && return
+    old=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1/rino_server/__init__.py")
+    was=$(find /etc/rino/old -name "server_${old}_*.conf" 2>/dev/null | sort | tail -n 1)
+    [ -n "$was" ] || return 0
+    cp -p $CONF "/etc/rino/old/server_replaced_$(date +%Y%m%d%H%M%S).conf"
+    cp -p "$was" $CONF
+    echo "Version $old does not know all options of the present settings, so its own settings file is back: $was"
+}
+
 # Puts another version in place. The program only: new data stays, and every version can read the present
 # database. server-last is what ran until this update, server-before is the last other version.
 # Globals: RELEASES
@@ -83,6 +98,7 @@ go_back() {
     if [ -e "$before/rino-server.service" ]; then
         install -m 644 "$before/rino-server.service" /etc/systemd/system/rino-server.service
     fi
+    fit_settings "$before"
     systemctl daemon-reload
     systemctl restart rino-server || true
 }
@@ -141,7 +157,7 @@ if [ -n "$ROLLBACK" ]; then
     go_back before || fail "there is no earlier version in $RELEASES to go back to."
     ln -sfn "$NOW" "$RELEASES/server-before" # so that a second --rollback returns here
     healthy || fail "the earlier version does not answer. See: journalctl -u rino-server"
-    echo "Now running: $(readlink /opt/rino/server). Users, settings and recordings were not touched."
+    echo "Now running: $(readlink /opt/rino/server). Users and recordings were not touched."
     exit 0
 fi
 
@@ -394,7 +410,7 @@ id rino >/dev/null 2>&1 || useradd --system --home /nonexistent --shell /usr/sbi
 install -d "$RELEASES" /etc/rino
 NEW=$RELEASES/server-$VERSION-$STAMP
 install -d "$NEW"
-cp -R rino_server rino-server.service "$NEW/"
+cp -R rino_server rino-server.service server.conf.example "$NEW/"
 # 2.1: after "git clone" the build is written here. Packages have it already.
 if grep -q '"\$Format' "$NEW/rino_server/build.py" && BUILD=$(git log -1 --format='%h %cs' 2>/dev/null); then
     sed -i "s/\"\$Format:%h\$\"/\"${BUILD% *}\"/; s/\"\$Format:%cs\$\"/\"${BUILD#* }\"/" "$NEW/rino_server/build.py"
@@ -414,51 +430,23 @@ fi
 if [ ! -e /etc/rino/server.conf ]; then
     install -m 640 -g rino server.conf.example /etc/rino/server.conf
 fi
-# Settings files from earlier versions lack the newer sections: add them with their comments.
-grep -q '^\[colors\]' /etc/rino/server.conf \
-    || {
-        echo
-        echo
-        sed -n '/^#  COLORS of the web pages/,/^search_area/p' server.conf.example
-    } >>/etc/rino/server.conf
-grep -q '^\[access\]' /etc/rino/server.conf \
-    || {
-        echo
-        echo
-        sed -n '/^#  ACCESS - /,/^from = /p' server.conf.example
-    } >>/etc/rino/server.conf
-sed -i "s#^public_url *=.*#public_url = https://$FQDN#" /etc/rino/server.conf
-if [ -n "$NAME" ]; then
-    sed -i -e '/^\[website\]/,/^\[[^w]/{/^name *=/d}' $CONF
-    sed -i "s/^\[website\] *$/&\nname = $NAME/" $CONF
-    grep -q "^name = $NAME$" $CONF || printf '\n[website]\nname = %s\n' "$NAME" >>$CONF
+# The settings as they were are kept, for a look and for --rollback.
+if [ -n "$OLD_VERSION" ] && [ -e $CONF ]; then
+    install -d -o root -g rino -m 750 /etc/rino/old
+    cp -p $CONF "/etc/rino/old/server_${OLD_VERSION}_$STAMP.conf"
+    find /etc/rino/old -name 'server_*.conf' -printf '%T@ %p\n' | sort -n | head -n -20 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 fi
-if [ -n "$CLUB" ]; then
-    sed -i -e '/^\[website\]/,/^\[[^w]/{/^club *=/d}' $CONF
-    sed -i "s/^\[website\] *$/&\nclub = $CLUB/" $CONF
-fi
-# 2.6: the new default is 25 GB for recordings, and an archive beside it. Only the old default is changed,
-# and only if the disk is large enough for both.
-if [ -n "$OLD_VERSION" ] && [ "$(printf '%s\n' "$OLD_VERSION" 2.6.0 | sort -V | head -n 1)" != 2.6.0 ] \
-    && [ "$(df -Pk "$(dirname /var/lib/rino)" | awk 'NR == 2 {print $2}')" -gt 40000000 ]; then
-    sed -i -E 's/^max_gb *= *20 *$/max_gb = 25/' $CONF
-fi
+
+# Runs the program that writes settings files.
+# Globals: NEW
+# Arguments: update, set or note, with its options
+# Returns: the status of that program
+settings() { PYTHONPATH="$NEW" PYTHONDONTWRITEBYTECODE=1 python3 -m rino_server.settings "$@"; }
+settings set --conf $CONF access public_url "https://$FQDN"
+[ -z "$NAME" ] || settings set --conf $CONF website name "$NAME"
+[ -z "$CLUB" ] || settings set --conf $CONF website club "$CLUB"
 # Outside a lab the app is required again. The program also checks this by itself.
-sed -i '/^lab_without_app *=/d' $CONF
-sed -i "s/^public_url = .*/&\nlab_without_app = ${APP:-no}/" $CONF
-grep -q '^\[location\]' /etc/rino/server.conf \
-    || {
-        echo
-        echo
-        sed -n '/^#  LOCATION - /,$p' server.conf.example
-    } >>/etc/rino/server.conf
-grep -q '^\[receivers\]' $CONF \
-    || {
-        echo
-        echo
-        echo "# ---------------------------------------------------------------------"
-        sed -n '/^#  RECEIVERS/,/^position_tolerance_m/p' server.conf.example
-    } >>$CONF
+settings set --conf $CONF access lab_without_app "${APP:-no}"
 
 # The new version reads the settings before it replaces the old one.
 # Up to version 1.7 administrators could go without an authenticator app.
@@ -541,6 +529,16 @@ chmod 755 /usr/local/bin/rino-ctl /usr/local/bin/rino-backup
 if [ -r ../rino-update.sh ]; then install -m 755 ../rino-update.sh /usr/local/bin/rino-update; fi
 install -m 644 rino-backup.service rino-backup.timer /etc/systemd/system/
 
+# 2.7: the settings file is written anew, with every option of this version and its explanation. What is set
+# stays. New options are commented out, and offered together with new default values.
+ASKING=()
+if [ -z "$YES" ] && [ -t 0 ]; then ASKING=(--ask); fi
+settings update --conf $CONF --example server.conf.example --known server.conf.known --website "$DATA/website-settings.json" ${ASKING[@]+"${ASKING[@]}"} \
+    || echo "The settings file stays as it was. The new options are in $NEW/server.conf.example"
+# What is changed on the website is noted in the settings file, by a small program with the right to do so.
+sed "s#@WEBSITE@#$DATA/website-settings.json#" rino-conf-server.path >/etc/systemd/system/rino-conf-server.path
+sed "s#@WEBSITE@#$DATA/website-settings.json#" rino-conf-server.service >/etc/systemd/system/rino-conf-server.service
+
 # -----------------------------------------------------------------------------
 # 9. Switch over. Until here the old version was running
 # -----------------------------------------------------------------------------
@@ -557,6 +555,8 @@ install -m 644 rino-server.service /etc/systemd/system/
 
 systemctl daemon-reload
 systemctl enable -q rino-server
+systemctl enable -q --now rino-conf-server.path || true
+rino-backup timer >/dev/null || true
 systemctl restart rino-server || true
 # Does it answer? If not, the old version comes back.
 if ! healthy; then

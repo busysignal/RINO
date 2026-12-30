@@ -468,10 +468,10 @@ def usual(sdrs, old):
     return out
 
 
-def choose(sdrs, old, auto):
+def choose(sdrs, old, auto, most=MAX_SDRS):
     """Which SDRs are used, and for what.
 
-    Returns [{driver, device, frequency, ctcss, ...}], at most three.
+    Returns [{driver, device, frequency, ctcss, ...}], at most as many as [site] max_sdrs says.
     """
     ready, by_hand = [s for s in sdrs if s["driver"]], [s for s in sdrs if not s["driver"]]
     print(f"\nSDRs found: {len(sdrs) or 'none'}")
@@ -488,8 +488,8 @@ def choose(sdrs, old, auto):
         )
     for i, s in enumerate(ready, 1):
         f, t = known[s["port"]]
-        if len(out) == MAX_SDRS:
-            print(f"  RINO uses at most {MAX_SDRS} SDRs, so number {i} is left out.")
+        if len(out) == most:
+            print(f"  RINO uses at most {most} SDRs, so number {i} is left out.")
             continue
         if auto:
             if not f:
@@ -870,7 +870,7 @@ def converse(a):
                 )
             found = give_serials(found, a.sys)
         while True:
-            sdrs = choose(found, old, auto)
+            sdrs = choose(found, old, auto, int(present("site", "max_sdrs") or MAX_SDRS))
             if (
                 sdrs
                 or auto

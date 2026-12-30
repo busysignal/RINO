@@ -447,32 +447,9 @@ def test_cr022_support_bundle_has_no_secrets(tmp_path):
     cfg = conf(tmp_path, "https://rino.example.org")
     u = uplink.Uplink(cfg, lambda: [])
     name, data = tools.support_bundle(cfg, u.health())
-    assert name.startswith("RINO_20") and name.endswith("_v2.6.1_support_receiver.tar.gz")
+    assert name.startswith("RINO_20") and name.endswith("_v2.7.0_support_receiver.tar.gz")
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         text = "".join(tar.extractfile(m).read().decode() for m in tar)
     for private in (cfg.token, "40.812", "Secret Hill", "example.org", "T-1"):
         assert private not in text
     assert "queue_pending" in text
-
-
-def test_25_the_update_changes_only_the_old_default(tmp_path):
-    """Runs the lines of the installer that make recordings longer, with several settings files."""
-    here = os.path.join(os.path.dirname(__file__), "..", "receiver", "install.sh")
-    with open(here) as fh:
-        text = fh.read()
-    look = text[text.index("LONGER=\n") : text.index('[ -z "$SERVER" ] || echo')]
-    change = next(x for x in text.splitlines() if x.startswith('if [ -n "$LONGER" ]; then sed'))
-    for old, before, after in (
-        ("2.4.1", "max_seconds = 180", "max_seconds = 300"),
-        ("1.8.1", "max_seconds=180  ", "max_seconds = 300"),
-        ("2.4.1", "max_seconds = 600", "max_seconds = 600"),
-        ("2.4.1", "max_seconds = 1800", "max_seconds = 1800"),
-        ("2.5.0", "max_seconds = 180", "max_seconds = 180"),
-        ("2.10.0", "max_seconds = 180", "max_seconds = 180"),
-        ("", "max_seconds = 180", "max_seconds = 180"),
-    ):
-        conf_file = tmp_path / "receiver.conf"
-        conf_file.write_text(f"[recording]\n{before}\nlocal_keep_days = 7\n")
-        script = f"set -euo pipefail\nOLD_VERSION='{old}'\nCONF={conf_file}\n{look}\n{change}\n"
-        subprocess.run(["bash", "-c", script], check=True, capture_output=True)
-        assert conf_file.read_text() == f"[recording]\n{after}\nlocal_keep_days = 7\n", old

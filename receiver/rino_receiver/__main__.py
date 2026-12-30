@@ -10,11 +10,11 @@ import threading
 
 import requests
 
-from . import __version__, status
+from . import __version__, conffile, status
 from .analysis import Analyst
 from .config import ConfigError
 from .monitor import SdrWorker, recover
-from .remote import Remote, Runner
+from .remote import Remote, Runner, website_path
 from .tools import benchmark, calibrate, clock_report, position, support_bundle, test_radio
 from .uplink import Uplink, explain
 from .wizard import Stop, describe, detect, join
@@ -101,6 +101,11 @@ def main():
         help="show the radio settings in use, and whether they come from receiver.conf or the dashboard",
     )
     ap.add_argument(
+        "--options",
+        action="store_true",
+        help="show every option, its value, and where the value comes from",
+    )
+    ap.add_argument(
         "--remote-log",
         action="store_true",
         help="show which settings came from the dashboard, from whom, and check that log",
@@ -144,6 +149,10 @@ def main():
     except ConfigError as e:
         sys.exit(f"Problem in {args.config}: {e}")
 
+    conffile.use("rino_receiver", cfg.tuned)  # 2.7: options that replace fixed values
+    if args.options:
+        found = conffile.from_website(website_path(cfg))
+        return print("\n".join(conffile.listing(conffile.read(args.config), found)))
     for w in cfg.warnings:
         logging.warning("%s: %s", os.path.basename(args.config), w)
     if args.check_config:
