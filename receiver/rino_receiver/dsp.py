@@ -1,5 +1,7 @@
 """Signal processing: channel filter, FM discriminator and CTCSS measurement."""
 
+import time
+
 import numpy as np
 
 
@@ -14,17 +16,41 @@ def lowpass(cutoff_hz, transition_hz, rate):
 class Decimator:
     """Streaming FIR filter and decimator. Block lengths must be a multiple of `decim`.
 
-    3.0: the sum over all taps is split into short pieces of `decim` taps. Each piece is a product of two
-    matrices of real numbers, which the arithmetic library does many times faster than single sums over
-    overlapping windows. The result is the same, up to rounding in the 7th digit.
+    3.0: there are two ways to compute the same. Which one is faster depends on the library that NumPy uses
+    on this computer: Ubuntu's plain one, or OpenBLAS. So the first use of each size tries both.
     """
+
+    ways = {}  # (number of taps, decim, dtype): whether pieces are faster here
 
     def __init__(self, taps, decim, dtype):
         self.taps, self.decim, self.dtype = taps, decim, dtype
         self.parts = 2 if np.issubdtype(dtype, np.complexfloating) else 1  # numbers in one sample
         self.hist = np.zeros(len(taps) - 1, dtype)
-        self.pad = -len(taps) % decim  # zeros that fill up the last piece
-        self.pieces = np.append(taps, np.zeros(self.pad, np.float32)).reshape(-1, decim)
+        fill = -len(taps) % decim  # zeros that fill up the last piece
+        self.pieces = np.append(taps, np.zeros(fill, np.float32)).reshape(-1, decim)
+        key = len(taps), decim, np.dtype(dtype).str
+        if key not in self.ways:
+            self.ways[key] = self.compare()
+        self.sums = self.in_pieces if self.ways[key] else self.in_windows
+
+    def compare(self, clock=time.perf_counter):
+        """Returns whether in_pieces() is faster than in_windows() on this computer. Takes some ms.
+
+        Args:
+            clock: Tells the time, for tests.
+        """
+        n = 600
+        # No zeros: some libraries skip them, and would seem fast.
+        buf = np.linspace(0.1, 0.9, len(self.hist) + n * self.decim).astype(self.dtype)
+        best = []
+        for way in (self.in_windows, self.in_pieces):
+            took = []
+            for _ in range(5):
+                start = clock()
+                way(buf, n)
+                took.append(clock() - start)
+            best.append(min(took))
+        return best[1] < 0.9 * best[0]  # only if it is clearly faster
 
     def process(self, x):
         """Filters a block, and keeps every decim-th sample.
@@ -38,7 +64,28 @@ class Decimator:
         # The end of the block before goes first, so that no gap appears between blocks.
         buf = np.concatenate((self.hist, x.astype(self.dtype, copy=False)))
         self.hist = buf[len(buf) - (len(self.taps) - 1) :]
-        n, m, p = len(x) // self.decim, len(self.pieces), self.parts
+        return self.sums(buf, len(x) // self.decim)
+
+    def in_windows(self, buf, n):
+        """One sum over all taps for each sample that is kept.
+
+        Args:
+            buf: The samples, with those of the block before in front.
+            n: Number of samples to compute.
+        """
+        return (
+            np.lib.stride_tricks.sliding_window_view(buf, len(self.taps))[:: self.decim]
+            @ self.taps
+        )
+
+    def in_pieces(self, buf, n):
+        """The sums split into pieces of decim taps: one product of two matrices of real numbers.
+
+        Args:
+            buf: The samples, with those of the block before in front.
+            n: Number of samples to compute.
+        """
+        m, p = len(self.pieces), self.parts
         # One row for each stretch of decim samples, real and imaginary parts one below the other.
         rows = n + m - 1
         flat = np.zeros(rows * self.decim * p, np.float32)

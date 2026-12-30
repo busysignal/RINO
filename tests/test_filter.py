@@ -2,13 +2,15 @@
 
 import os
 import sys
-import time
 
 import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "receiver"))
 from rino_receiver import dsp  # noqa: E402
+
+
+REAL = dsp.Decimator
 
 
 class Plain:
@@ -46,9 +48,11 @@ def samples(n, dtype, seed=0):
         (48000, 20000, 40000, 8),  # fewer taps than samples that are dropped
     ],
 )
-def test_same_as_the_plain_filter(rate, cut, width, decim, dtype):
+@pytest.mark.parametrize("way", ["in_windows", "in_pieces"])
+def test_same_as_the_plain_filter(rate, cut, width, decim, dtype, way):
     taps = dsp.lowpass(cut, width, rate)
     a, b, pos = Plain(taps, decim, dtype), dsp.Decimator(taps, decim, dtype), 0
+    b.sums = getattr(b, way)
     x = samples(decim * 3000, dtype)
     # Blocks of different length, also shorter than the filter.
     for n in (600, 600, 1, 7, 600, 200, 2, 990):
@@ -59,9 +63,11 @@ def test_same_as_the_plain_filter(rate, cut, width, decim, dtype):
         assert np.abs(new - old).max() < 1e-6
 
 
-def test_the_result_does_not_change_later():
+@pytest.mark.parametrize("way", ["in_windows", "in_pieces"])
+def test_the_result_does_not_change_later(way):
     """Recordings keep the blocks: they must not share memory with the next one."""
     f = dsp.Decimator(dsp.lowpass(9000, 5000, 240000), 10, np.complex64)
+    f.sums = getattr(f, way)
     first = f.process(samples(12000, np.complex64))
     kept = first.copy()
     f.process(samples(12000, np.complex64, 1))
@@ -76,14 +82,17 @@ class Exact(Plain):
         return super().process(x)
 
 
-def test_a_channel_hears_the_same(monkeypatch):
+@pytest.mark.parametrize("pieces", [False, True])
+def test_a_channel_hears_the_same(monkeypatch, pieces):
     """IQ, FM and power of a whole channel, next to a signal that is 1000 times stronger."""
+    monkeypatch.setattr(dsp.Decimator, "compare", lambda self: pieces)
     for rate in (240000, 2400000):
+        dsp.Decimator.ways.clear()
         n, channels = rate // 20, []
         for kind in (dsp.Decimator, Plain, Exact):
             monkeypatch.setattr(dsp, "Decimator", kind)
             channels.append(dsp.Channel(rate, 24000, 60000, n))
-        monkeypatch.undo()
+        monkeypatch.setattr(dsp, "Decimator", REAL)
         x, wrong = samples(rate, np.complex64), np.zeros((2, 2))
         for i in range(20):
             new, old, true = (c.process(x[i * n : (i + 1) * n]) for c in channels)
@@ -100,13 +109,18 @@ def test_a_channel_hears_the_same(monkeypatch):
         assert (wrong[0] < 2 * wrong[1]).all(), wrong
 
 
-def test_it_is_faster():
-    """Only roughly, so that a busy test computer does not matter."""
-    taps, x = dsp.lowpass(9000, 5000, 2400000), samples(120000, np.complex64)
-    used = []
-    for kind in (Plain, dsp.Decimator):
-        f, start = kind(taps, 100, np.complex64), time.process_time()
-        for _ in range(20):
-            f.process(x)
-        used.append(time.process_time() - start)
-    assert used[1] < used[0]
+def test_the_faster_way_is_chosen(monkeypatch):
+    """Ubuntu's plain library is faster with windows, OpenBLAS with pieces. Neither may be assumed."""
+    monkeypatch.setattr(dsp.Decimator, "ways", {})
+    f, now = dsp.Decimator(dsp.lowpass(9000, 5000, 240000), 10, np.complex64), [0.0]
+    assert len(dsp.Decimator.ways) == 1 and f.sums in (f.in_windows, f.in_pieces)
+    for slow, fast in (("in_windows", True), ("in_pieces", False)):
+
+        def takes(name):
+            return lambda buf, n: now.__setitem__(0, now[0] + (2 if name == slow else 1))
+
+        f.in_windows, f.in_pieces = takes("in_windows"), takes("in_pieces")
+        assert f.compare(lambda: now[0]) is fast
+    # It is tried only once for each size.
+    monkeypatch.setattr(dsp.Decimator, "compare", None)
+    dsp.Decimator(dsp.lowpass(9000, 5000, 240000), 10, np.complex64)

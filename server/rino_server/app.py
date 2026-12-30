@@ -203,7 +203,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         Returns:
             The aiohttp application.
         """
-        app = web.Application(middlewares=[self.guard], client_max_size=256 * 1024)
+        app = web.Application(middlewares=[self.tidy, self.guard], client_max_size=256 * 1024)
         app.add_routes(
             [
                 web.get("/healthz", self.healthz),
@@ -236,6 +236,29 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         app.cleanup_ctx.append(self.background)
         app.on_shutdown.append(self.shutdown)
         return app
+
+    @web.middleware
+    async def tidy(self, request, handler):
+        """3.0: closes the connection if a request was answered before its whole body was read.
+
+        Otherwise the rest of the body could be taken for the next request.
+
+        Args:
+            request: The HTTP request.
+            handler: What answers the request.
+
+        Returns:
+            Its answer.
+        """
+        try:
+            answer = await handler(request)
+        except web.HTTPException as e:
+            if request.can_read_body and not request.content.at_eof():
+                e.force_close()
+            raise
+        if not answer.prepared and request.can_read_body and not request.content.at_eof():
+            answer.force_close()
+        return answer
 
     @web.middleware
     async def guard(self, request, handler):
