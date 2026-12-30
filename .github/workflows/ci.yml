@@ -113,6 +113,9 @@ jobs:
           sudo bash install-server.sh --lab 127.0.0.1 --yes
           P=$(sudo openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
           sudo bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73
+          ! dpkg -s libopenblas0-pthread >/dev/null 2>&1 # only with a HackRF
+          test -z "$(sudo rino-ctl receiver waiting)" # 3.0: nobody gets in line without an invitation
+          sudo rino-receiver --join --invite "$(sudo rino-ctl receiver invite LAB-01 | sed -n 's/^The invitation.*once:  //p')" & sleep 8
           CODE=$(sudo rino-ctl receiver waiting | sed -n 's/^LAB-01 .*code \([A-Z2-7-]*\) .*/\1/p')
           sudo rino-ctl receiver accept LAB-01 "$CODE"
           sleep 25
@@ -128,7 +131,7 @@ jobs:
           curl -fsk https://127.0.0.1:8443/status.json | grep '"connected": true'
           rino-ctl receiver revoke LAB-01 && sleep 20
           curl -fsk https://127.0.0.1:8443/status.json | grep '"state": "revoked"'
-          rino-receiver --join & sleep 6
+          rino-receiver --join --invite "$(rino-ctl receiver invite LAB-01 | sed -n 's/^The invitation.*once:  //p')" & sleep 8
           rino-ctl receiver accept LAB-01 "$(rino-ctl receiver waiting | sed -n 's/^LAB-01 .*code \([A-Z2-7-]*\) .*/\1/p')"
           sleep 25
           curl -fsk https://127.0.0.1:8443/status.json | grep '"connected": true'

@@ -800,7 +800,7 @@ def join(path, wait_s, invite=""):
         ) from None
     if status != 202:
         raise Stop(
-            f"the server did not take the request: {answer.get('error', status)}"
+            f"the server did not take the request: {str(answer.get('error', status)).rstrip('.')}"
             + (". It runs a version before 2.1: update it first" if status in (401, 404) else "")
         )
     print(

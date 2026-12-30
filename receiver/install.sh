@@ -355,7 +355,15 @@ echo "== Installing Ubuntu packages"
 apt-get update -q
 apt-get install -y -q python3 python3-numpy python3-requests openssl rtl-sdr hackrf
 # 3.0: a HackRF brings 4 to 5 times as many samples. With OpenBLAS (44 MB) filtering them needs about a quarter.
-if grep -Eqs '^driver *= *hackrf' "${DRAFT:-/dev/null}" $CONF; then apt-get install -y -q libopenblas0-pthread; fi
+# Sections of SDRs that are turned off do not count.
+USED=${DRAFT:-$CONF}
+if [ -r "$USED" ] && awk '
+    /^\[/ { if (hack && on) found = 1; hack = 0; on = 1 }
+    /^driver *= *hackrf/ { hack = 1 }
+    /^enabled *= *(no|off|false|0)/ { on = 0 }
+    END { exit !(found || hack && on) }' "$USED"; then
+    apt-get install -y -q libopenblas0-pthread
+fi
 [ -z "$SOAPY" ] || apt-get install -y -q python3-soapysdr soapysdr-tools soapysdr-module-all
 # Site clocks must agree, so that reports of one transmission can be matched up.
 timedatectl set-ntp true || echo "Note: could not turn on automatic time. Check 'timedatectl'."
