@@ -1,4 +1,4 @@
-# RINO 2.3.1 - Repeater Input Network Observatory
+# RINO 2.3.2 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -195,8 +195,6 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 ```
 
 To update either of them later: `sudo rino-update`
-
-**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](docs/GITHUB.md#2-connect-a-server-or-client-once) instead.
 
 - Options are possible, but not needed. They go after `-s --`: `curl ... | sudo bash -s -- --yes`. All of them: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) and [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md).
 - **To read it before you run it:** `curl -fsSLO https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh`, look at the file, then `sudo bash install-client.sh`.
@@ -647,7 +645,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 
 | Problem | What to do |
 |---|---|
-| `curl: (22) ... 404` | The repository is private: [docs/GITHUB.md](docs/GITHUB.md), section 2. Or the address has a typing error. |
+| `curl: (22) ... 404` | The address has a typing error. It must be exactly as in the guides. |
 | The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in the Linode Cloud Firewall and ufw. Remove a wrong AAAA record. Then run `sudo rino-update server`. Details: `/var/log/letsencrypt/letsencrypt.log`. |
 | The browser shows a certificate error or no answer | Use the exact FQDN, not the IP address (in lab mode: [docs/LAB.md](docs/LAB.md), section 5). Check the expiry date with `sudo certbot certificates`. |
 | "502 Bad Gateway" | The application is not running: `sudo systemctl status rino-server`, then `journalctl -u rino-server`. |

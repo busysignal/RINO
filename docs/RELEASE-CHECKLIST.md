@@ -12,7 +12,7 @@ Copy this for each release, fill it in, and keep it with the release files.
 | | New advisories assessed in docs/DEPENDENCIES.md | |
 | | Staging server: fresh installation and update from the version before | |
 | | Staging: `--rollback` and back, a site with the version before | |
-| | `sudo rino-update` on a server and a client, from the private repository | |
+| | `sudo rino-update` on a server and a client, from the public repository | |
 | | Installer of a client with real SDRs: found, right serial numbers, joined by code | |
 | | Two dongles with the same serial number get different ones | |
 | | Status page of a client: opens on the local network, and not from the internet | |

@@ -45,7 +45,7 @@ It uses all IPv4 addresses of this computer. To name them yourself, or to answer
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash -s -- --lab 192.168.10.5 10.20.0.5 --name W2DQ
 ```
 
-The first address is used in links. **While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
+The first address is used in links.
 
 ### Without an authenticator app
 

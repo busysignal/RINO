@@ -18,8 +18,6 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 
 It gets the newest release, and asks for everything it needs: section 3.
 
-**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
-
 **Options** answer in advance. They go after `-s --`:
 
 ```
@@ -34,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--setup` | Ask everything again |
 | `--id`, `--name`, `--position`, `--token`, `--sim` | Answers in advance: see section 3 |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v2.3.1` | This release, not the newest |
+| `--release v2.3.2` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks

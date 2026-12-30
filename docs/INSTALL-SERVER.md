@@ -26,8 +26,6 @@ It gets the newest release, and asks:
 | **Name** of the deployment | Such as `W2DQ` |
 | **Go on?** | After it has shown everything it will do |
 
-**While the repository is private,** these lines answer "404". Until it is public, use [the way with a key](GITHUB.md#2-connect-a-server-or-client-once) instead.
-
 **Options** answer in advance. They go after `-s --`:
 
 ```
@@ -43,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v2.3.1` | This release, not the newest |
+| `--release v2.3.2` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 

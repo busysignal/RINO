@@ -2,6 +2,15 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.3.2 - 2026-12-29
+
+Server and client work as in 2.3.1.
+
+### Corrected
+
+- **The guides no longer say that the `curl` lines answer "404".** That was so only while the repository was private.
+- **The packages of a release are named with the date in New York.** GitHub used world time (UTC), so a release published in the evening got the date of the next day.
+
 ## 2.3.1 - 2026-12-29
 
 Server and client work as in 2.3.0. This release records changes to how RINO is checked and released.
