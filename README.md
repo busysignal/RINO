@@ -1,4 +1,4 @@
-# RINO 2.3.2 - Repeater Input Network Observatory
+# RINO 2.4.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -447,6 +447,17 @@ and open the address it prints. It runs a private server and five simulated rece
 - **"Uncertain"** in the list means that something about a transmission is in doubt. Click it to read what: a site that is not verified, an uncertain clock, lost samples, a recording that was cut short, or sites that heard it begin or end at different times.
 - **Which reports belong together** is decided by time and frequency alone. Two stations that transmit together can look like one, so treat the list of sites as a good guess, not as proof.
 - **Sites that heard nothing** are named only if they were certainly listening. The others are listed as "not known".
+
+### On a phone
+
+- **The map fills the screen.** The bar at the bottom says how many sites receive a signal now, and how many are online.
+- **Tap the bar, or pull it up,** for the lists: Transmissions, Receivers, and Changes if there are any. It stops halfway, with the map above it, and at the top. Tap it again, or pull it down, to close it.
+- **Tap a transmission** to listen to it or to flag it. The map moves so that you see all sites that heard it.
+- **The boxes on the map are short.** Tap a dot to see everything about that site.
+- **Menu** has the other pages and **Log out**. The small square beside the name of the server is light blue while the connection works, and orange when it is lost.
+- **On its side,** the phone shows the lists beside the map.
+
+It is made for the present versions of Safari on iPhone and iPad, and of Chrome and Firefox on Android. It needs at least iOS 16.4.
 
 ### Estimated area of the transmitter (phase 2)
 

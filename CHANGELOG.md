@@ -2,6 +2,29 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 2.4.0 - 2026-12-29
+
+Only the server's map page changed. Clients work as in 2.3.2.
+
+### New
+
+- **The live map is made for phones.** The map fills the screen. The lists are in a panel at the bottom edge that is pulled up over it, with tabs for transmissions, receivers and changes. Its handle says how many sites receive a signal now.
+- **A menu** holds the buttons of the heading, so they no longer need a second row.
+- Buttons, fields and links in the lists are large enough for a finger, and long names wrap.
+- When you open a transmission, the map shows all sites that heard it above the panel.
+- With the phone on its side, the lists are beside the map.
+- **The map of the secret link** fits phones as well.
+
+### Changed
+
+- On small screens the boxes on the map are shorter. Tap a dot to see everything.
+- The page on computers is as before.
+
+### Not yet
+
+- Devices, Admin and the other pages follow in the next version.
+- It was tested with Chrome at the sizes of phones, not on real phones, and not with Safari or Firefox.
+
 ## 2.3.2 - 2026-12-29
 
 Server and client work as in 2.3.1.

@@ -444,7 +444,7 @@ def test_cr022_support_bundle_has_no_secrets(tmp_path):
     cfg = conf(tmp_path, "https://rino.example.org")
     u = uplink.Uplink(cfg, lambda: [])
     name, data = tools.support_bundle(cfg, u.health())
-    assert name.startswith("RINO_20") and name.endswith("_v2.3.2_support_receiver.tar.gz")
+    assert name.startswith("RINO_20") and name.endswith("_v2.4.0_support_receiver.tar.gz")
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         text = "".join(tar.extractfile(m).read().decode() for m in tar)
     for private in (cfg.token, "40.812", "Secret Hill", "example.org", "T-1"):

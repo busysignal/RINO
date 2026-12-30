@@ -1,5 +1,6 @@
 """Tests of version 2.2: the map link, files before the login, automatic logout, the list and its filter."""
 
+import os
 import asyncio, csv, dataclasses, glob, io, json, os, time
 
 import pytest
@@ -92,7 +93,8 @@ def test_nothing_can_be_told_apart_before_the_login(tmp_path):
         await guest.login("guest")
         for path in (
             "/map", "/admin", "/devices", "/account", "/nothing", "/static/", "/static/app.js",
-            "/static/admin.js", "/static/session.js", "/static/view.js", "/static/index.html",
+            "/static/admin.js", "/static/session.js", "/static/view.js", "/static/sheet.js",
+            "/static/index.html",
             "/static/none.js", "/static/fonts/", "/static/leaflet/leaflet.js", "/static/../app.py",
         ):  # fmt: skip
             assert (await anon(path)) == (302, "/"), path
@@ -106,6 +108,7 @@ def test_nothing_can_be_told_apart_before_the_login(tmp_path):
             for word in ("/map", "/admin", "/devices", "/account", "/api/state", "app.js"):
                 assert word not in text.replace("/login/map", ""), (path, word)
         assert (await guest("/static/app.js"))[0] == 200
+        assert (await guest("/static/sheet.js"))[0] == 200
         assert (await guest("/static/none.js"))[0] == 404
 
     scenario(tmp_path, t)
@@ -302,3 +305,17 @@ def test_about_page_and_footer(tmp_path):
     for wrong in ("<b>", "a\nb", "x" * 61, " a", "A & B"):
         with pytest.raises(ValueError):
             config.club_name(wrong)
+
+
+def test_the_phone_layout_has_the_same_sizes_in_both_files():
+    """The script moves the panel, and the style sheet draws it: they must agree on what a phone is."""
+    import re
+
+    static = os.path.join(os.path.dirname(accounts.__file__), "static")
+    with open(os.path.join(static, "sheet.js")) as fh:
+        sizes = re.findall(r'matchMedia\("(.*?)"\)', fh.read())
+    with open(os.path.join(static, "style.css")) as fh:
+        rules = re.findall(r"@media ([^{]*?)\s*{", fh.read())
+    rules = [re.sub(r"\s+", " ", x) for x in rules]
+    assert len(sizes) == 2 and all(x in rules for x in sizes)
+    assert ", ".join(sizes) in rules

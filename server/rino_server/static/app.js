@@ -435,12 +435,13 @@ function areaText(t) {
       textContent: "Zoom to area",
       onclick: () => {
         for (const p of pins.values()) p.marker.closePopup();
+        showMap();
         map.fitBounds(
           [
             [a.south, a.west],
             [a.north, a.east],
           ],
-          {padding: [20, 20]},
+          {paddingTopLeft: [20, 20], paddingBottomRight: [20, 20 + covered()]},
         );
       },
     }),
@@ -489,7 +490,8 @@ function drawReceivers() {
           onclick: () => {
             if (!shown) return;
             clicked = r.site_id;
-            map.setView([r.lat, r.lon], Math.max(map.getZoom(), 11));
+            goTo(r.lat, r.lon, Math.max(map.getZoom(), 11));
+            showMap();
           },
         },
         el("span", {className: "bullet " + kind.get(r.site_id)}),
@@ -510,6 +512,7 @@ function drawReceivers() {
           }),
         ]),
   );
+  summary();
 }
 
 // ---- 2.2: which days and times ----
@@ -834,10 +837,33 @@ function select(id) {
       p.shown = [];
     }
     const pts = txs.get(selected).receptions.map((r) => [r.lat, r.lon]);
-    if (!pts.every((p) => map.getBounds().contains(p)))
+    showMap();
+    if (SHEET.matches)
+      map.fitBounds(pts, {
+        paddingTopLeft: [50, 90],
+        paddingBottomRight: [50, 20 + covered()],
+        maxZoom: 12,
+      });
+    else if (!pts.every((p) => map.getBounds().contains(p)))
       map.fitBounds(pts, {padding: [90, 90], maxZoom: 12});
   }
   draw();
+  if (selected && SHEET.matches) {
+    const li = $("log").querySelector("li.selected");
+    if (li) li.scrollIntoView({block: "start"});
+  }
+}
+
+/**
+ * Moves the map to a place, to the middle of what a sheet on a phone leaves free.
+ *
+ * @param {number} lat
+ * @param {number} lon
+ * @param {number} zoom
+ */
+function goTo(lat, lon, zoom) {
+  const middle = map.project([lat, lon], zoom).add([0, covered() / 2]);
+  map.setView(map.unproject(middle, zoom), zoom);
 }
 
 /** Offers every known frequency in the filter. */
@@ -1037,6 +1063,7 @@ function fold(closed) {
 
 $("fold").onclick = () => fold(!document.body.classList.contains("folded"));
 $("grip").onpointerdown = (down) => {
+  if (SHEET.matches) return; // on a phone, sheet.js moves it up and down
   const before = $("panel").offsetWidth;
   $("grip").setPointerCapture(down.pointerId);
   document.body.classList.add("dragging");
@@ -1058,10 +1085,12 @@ $("grip").onpointerup = $("grip").onpointercancel = () => {
   $("grip").onpointermove = null;
   document.body.classList.remove("dragging");
 };
-$("grip").ondblclick = () => setWidth(PANEL_WIDTH, true);
+$("grip").ondblclick = () => {
+  if (!SHEET.matches) setWidth(PANEL_WIDTH, true);
+};
 $("grip").onkeydown = (e) => {
   const step = {ArrowLeft: 30, ArrowRight: -30}[e.key];
-  if (!step) return;
+  if (!step || SHEET.matches) return;
   e.preventDefault();
   setWidth($("panel").offsetWidth + step, true);
 };
