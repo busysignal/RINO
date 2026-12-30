@@ -256,11 +256,9 @@ def test_an_invitation_reaches_the_settings(tmp_path):
 
     p, good = tmp_path / "receiver.conf", "K7QF-2MXA-LQ4T-WBCD"
     text = open(os.path.join(ROOT, "receiver/receiver.conf.example")).read()
-    p.write_text(
-        text.replace("PASTE-TOKEN-HERE", "t" * 43)
-        .replace("latitude = 0.0", "latitude = 40.9")
-        .replace("longitude = 0.0", "longitude = -73.1")
-    )
+    text = text.replace("PASTE-TOKEN-HERE", "t" * 43).replace("latitude = 0.0", "latitude = 40.9")
+    text = text.replace("longitude = 0.0", "longitude = -73.1")
+    p.write_text(wizard.put(text, "sdr2", {"enabled": "no"}))
     p.chmod(0o640)
     assert wizard.main(["invite", str(p), "nonsense"]) == 1 and load(str(p)).invite == ""
     assert not wizard.main(["invite", str(p), good.lower()])
