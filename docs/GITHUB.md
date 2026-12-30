@@ -82,5 +82,5 @@ Computers that have a key go on working. `sudo rino-update --setup` changes them
 ## 6. Good to know
 
 - **Whoever can publish a release decides what everybody installs next.** Turn on two-factor login for all with write access, and invite few.
-- GitHub runs the checks in `.github/workflows` after each upload. In a private repository this uses the free minutes of your account.
+- GitHub runs the checks in `.github/workflows` after each upload to a branch, not once more when you publish a release. The installation is tested in an Ubuntu system of its own, so other programs on GitHub's machine do not matter. In a private repository this uses the free minutes of your account.
 - Never upload settings, tokens, keys, databases or recordings. `.gitignore` keeps them out. If a secret was uploaded all the same, make a new one at once: the history keeps the old one.

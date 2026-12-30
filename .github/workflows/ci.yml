@@ -1,7 +1,9 @@
 # Every check must pass before a change is merged. Set the jobs as required checks for the main branch.
 name: checks
 on:
+  # Branches only: the tag of a release names a commit that was checked on main already.
   push:
+    branches: ["**"]
   pull_request:
   schedule:
     - cron: "17 5 * * 1"        # weekly, for new advisories
@@ -40,15 +42,39 @@ jobs:
 
   install:
     # A real installation with systemd and nginx: fresh, repeated, broken and rolled back.
+    # It has an Ubuntu system of its own, in a container that starts systemd. GitHub's machine itself
+    # sometimes has a program on port 443, and then the installer rightly refuses.
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # All steps run inside that system, unless they name another shell.
+        shell: docker exec -w /src rino bash -e {0}
     steps:
       - uses: actions/checkout@v7
+      - name: start an Ubuntu system for the installation
+        shell: bash
+        run: |
+          docker build -t rino-test - <<'EOF'
+          FROM ubuntu:24.04
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+                systemd systemd-sysv dbus sudo curl openssl git iproute2 ca-certificates \
+              && rm -f /usr/sbin/policy-rc.d && git config --system safe.directory '*'
+          CMD ["/sbin/init"]
+          EOF
+          docker run -d --name rino --hostname rino-test --privileged --cgroupns=private \
+            --tmpfs /run --tmpfs /run/lock -v "$RUNNER_TEMP:$RUNNER_TEMP:ro" rino-test
+          docker cp . rino:/src
+          for i in $(seq 30); do
+            STATE=$(docker exec rino systemctl is-system-running || true)
+            case "$STATE" in running | degraded) break ;; esac
+            sleep 1
+          done
+          echo "systemd is $STATE"
       - run: |
           echo "127.0.0.1 rino.example.test" | sudo tee -a /etc/hosts
           sudo mkdir -p /etc/ssl/rino
           sudo openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=rino.example.test \
             -addext "subjectAltName=DNS:rino.example.test" -keyout /etc/ssl/rino/k.pem -out /etc/ssl/rino/c.pem
-          sudo systemctl stop apache2 2>/dev/null || true
       - run: sudo bash install-server.sh rino.example.test --name CI-TEST --club "St. John's Radio Club (Test)" --cert /etc/ssl/rino/c.pem --key /etc/ssl/rino/k.pem --yes
       - run: curl -fs --cacert /etc/ssl/rino/c.pem https://rino.example.test/healthz
       - name: Before the login, nginx gives only the files of the main page
