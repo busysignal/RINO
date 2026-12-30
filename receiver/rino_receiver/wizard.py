@@ -725,6 +725,26 @@ def call(url, ca, path, body=None, headers=None):
             return e.code, {"error": text}
 
 
+def invitation(text):
+    """3.0: checks an invitation as typed.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The invitation, in capitals.
+
+    Raises:
+        Stop: If it cannot be one.
+    """
+    text = text.strip().upper()
+    if not re.fullmatch(r"[A-Z2-7]{4}(-[A-Z2-7]{4}){3}", text):
+        raise Stop(
+            "an invitation has four groups of four letters or digits, such as K7QF-2MXA-LQ4T-WBCD"
+        )
+    return text
+
+
 def remember(path, invite):
     """3.0: writes an invitation into the settings file, so that the service can use it, too.
 
@@ -735,11 +755,7 @@ def remember(path, invite):
     Raises:
         Stop: If it is not one, or the file cannot be written.
     """
-    invite = invite.strip().upper()
-    if not re.fullmatch(r"[A-Z2-7]{4}(-[A-Z2-7]{4}){3}", invite):
-        raise Stop(
-            "an invitation has four groups of four letters or digits, such as K7QF-2MXA-LQ4T-WBCD"
-        )
+    invite = invitation(invite)
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -766,7 +782,7 @@ def join(path, wait_s, invite=""):
     Args:
         path: Path of receiver.conf.
         wait_s: How long to wait for a Super Admin.
-        invite: 3.0: an invitation. It is written into the settings file.
+        invite: 3.0: an invitation, instead of the one in the settings file.
 
     Returns:
         0 = accepted, 3 = still waiting.
@@ -774,9 +790,9 @@ def join(path, wait_s, invite=""):
     Raises:
         Stop: If the server cannot be reached or does not take the request.
     """
-    if invite:
-        remember(path, invite)
     cfg = load(path)
+    if invite:  # as root, rino-receiver has written it into the settings file already
+        cfg.invite = invitation(invite)
 
     def accepted():
         """Returns whether the server accepts the token now."""
@@ -891,7 +907,7 @@ def converse(a):
     if not out["url"]:
         raise Stop("the server's address is missing")
     if a.invite:
-        out["invite"] = a.invite.strip().upper()
+        out["invite"] = invitation(a.invite)
     most = int(present("site", "max_sdrs") or MAX_SDRS)
     wanted = channels(a.channels)
     # Site and position.
@@ -1086,6 +1102,9 @@ def main(argv=None):
     p = sub.add_parser("match")
     p.add_argument("conf")
     p.add_argument("--sys", default="/sys")
+    p = sub.add_parser("invite")
+    p.add_argument("conf")
+    p.add_argument("code")
     p = sub.add_parser("join")
     p.add_argument("conf")
     p.add_argument("--wait", type=float, default=900)
@@ -1113,6 +1132,8 @@ def main(argv=None):
                 + "".join(f"\n  {describe(s)}" for s in found)
             )
             return 5
+        if a.what == "invite":
+            return remember(a.conf, a.code)
         if a.what == "join":
             return join(a.conf, a.wait)
         if a.what == "list":

@@ -249,6 +249,40 @@ def test_the_server_compares_the_code_too(tmp_path):
     scenario(tmp_path, t)
 
 
+def test_an_invitation_reaches_the_settings(tmp_path):
+    """The command rino-receiver writes it as root, and then goes on as the service's user."""
+    from rino_receiver import wizard
+    from rino_receiver.config import load
+
+    p, good = tmp_path / "receiver.conf", "K7QF-2MXA-LQ4T-WBCD"
+    text = open(os.path.join(ROOT, "receiver/receiver.conf.example")).read()
+    p.write_text(
+        text.replace("PASTE-TOKEN-HERE", "t" * 43)
+        .replace("latitude = 0.0", "latitude = 40.9")
+        .replace("longitude = 0.0", "longitude = -73.1")
+    )
+    p.chmod(0o640)
+    assert wizard.main(["invite", str(p), "nonsense"]) == 1 and load(str(p)).invite == ""
+    assert not wizard.main(["invite", str(p), good.lower()])
+    assert load(str(p)).invite == good and p.stat().st_mode & 0o777 == 0o640
+    # The command itself, with stand-ins for the programs that it starts.
+    text = open(os.path.join(ROOT, "receiver/install.sh")).read()
+    a = text.index("#!/bin/sh")
+    script = text[a : text.index("\nEOF\n", a)].replace('"$(id -u)" = 0', "1 = 1")
+    script = script.replace("/usr/bin/python3 -m rino_receiver.wizard", "echo ROOT")
+    script = script.replace("exec runuser", "echo runuser")
+    for args, code in (
+        (["--join", "--invite", good], good),
+        (["--invite", good, "--join"], good),
+        (["--join", f"--invite={good}"], good),
+        (["--join"], None),
+    ):
+        script_ = script.replace("[ 1 = 1 ] || exec", "true || exec")
+        r = subprocess.run(["sh", "-c", script_, "x", *args], capture_output=True, text=True)
+        assert ("ROOT invite /etc/rino/receiver.conf " + str(code) in r.stdout) == bool(code), r
+        assert "runuser -u rino" in r.stdout
+
+
 # ---- S6: a code once in each login ----
 
 

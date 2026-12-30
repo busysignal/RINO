@@ -509,6 +509,17 @@ case " $* " in
     *" --support-bundle "*)        # only root can read the log
         journalctl -u rino-receiver -n 500 --no-pager -o short-iso 2>/dev/null \
             | RINO_LOG=stdin runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
+    *" --invite"[=\ ]*)            # 3.0: only root can write receiver.conf
+        last=""
+        for word; do
+            case "$last$word" in
+                --invite=*) code=${word#--invite=} ;;
+                "--invite "*) code=$word ;;
+            esac
+            if [ "$word" = --invite ]; then last="--invite "; else last=""; fi
+        done
+        /usr/bin/python3 -m rino_receiver.wizard invite /etc/rino/receiver.conf "${code:-}" || exit 1
+        exec runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
     *) exec runuser -u rino -- /usr/bin/python3 -m rino_receiver "$@" ;;
 esac
 EOF
