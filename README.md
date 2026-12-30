@@ -1,4 +1,4 @@
-# RINO 3.0.0 - Repeater Input Network Observatory
+# RINO 3.1.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -11,7 +11,7 @@ Remote SDR receivers listen on amateur repeater input frequencies. When a signal
 ![Demo with five sample locations](demo/demo-2-both-bands-live.png)
 
 ```
- Receiver (Ubuntu PC, 1 to 3 SDRs)                  Server (Linode, Ubuntu)
+ Receiver (Ubuntu PC, 1 to 3 SDRs)                  Server (Ubuntu)        
  SDR -> squelch -> CTCSS check -> IQ file  --TLS->  nginx -> RINO application -> database, IQ files
                         |                                    |
                         +--------- live report --TLS->       +--TLS-> map in the browser
@@ -19,7 +19,7 @@ Remote SDR receivers listen on amateur repeater input frequencies. When a signal
 
 Contents: 1. Settings | 2. What you need | 3. Install the server | 4. Install a receiver | 5. Test | 6. Use the map | 7. IQ files | 8. Maintenance | 9. Troubleshooting | 10. Security | 11. Limits | 12. Files
 
-More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | **[docs/ANALYSIS.md](docs/ANALYSIS.md) (which recordings come from the same transmitter?)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/ADD-A-RECEIVER.md](docs/ADD-A-RECEIVER.md) (adding a receiver, on one page)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | **[docs/ANALYSIS.md](docs/ANALYSIS.md) (which recordings come from the same transmitter?)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 1. Settings
 
@@ -63,14 +63,14 @@ Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server sett
 |---|---|---|
 | RTL-SDR dongles | `rtlsdr` | Recommended for this job. |
 | Nooelec NESDR series | `rtlsdr` or `nooelec` | These are RTL-SDR dongles. |
-| HackRF One, also sold by Nooelec | `hackrf` | Calibrate it. It has no input filter, so near strong transmitters add a band-pass filter for the band you monitor. Only receiving is ever used. |
+| HackRF One, also sold by Nooelec | `hackrf` | **Use a PC, not a Raspberry Pi.** Calibrate it. It has no input filter, so near strong transmitters add a band-pass filter for the band you monitor. Only receiving is ever used. |
 | Airspy, SDRplay, LimeSDR and others | `soapy` | Install the receiver with `--soapy`. |
 
 ## 2. What you need
 
-- **Server:** a Linode with Ubuntu 24.04 or 26.04. Recommended: 2 GB of memory and 50 GB of disk. See 2.4.
+- **Server:** any computer or virtual server with 64-bit Ubuntu 24.04 or 26.04: rented, or your own. Recommended: 2 GB of memory and 50 GB of disk. See 2.4.
 - **A fully qualified domain name (FQDN)** for the server, such as `rino.example.org`. The TLS certificate is issued for this name, and the web server answers only to it. **For a test network without a domain name, only with IP addresses, use lab mode: [docs/LAB.md](docs/LAB.md).**
-- **Each receiver:** a PC or a Raspberry Pi 3B or newer with 64-bit Ubuntu Server 22.04 or later (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band.
+- **Each receiver:** a PC or a Raspberry Pi 3B or newer with 64-bit Ubuntu Server 22.04 or later (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band. **For a HackRF, use a PC.**
 - **GPS position** of each antenna.
 - Nothing to download by hand: section 2.6 has the one line that installs each computer.
 
@@ -103,7 +103,7 @@ Outside services: **Let's Encrypt** issues the certificate, and **OpenStreetMap*
 
 ### 2.3 Ports
 
-**Connections the server receives.** Open these in the Linode Cloud Firewall, and in ufw if you use it:
+**Connections the server receives.** Open these in the firewall of your hosting provider or router, and in ufw if you use it:
 
 | Port | From | Used for |
 |---|---|---|
@@ -125,8 +125,7 @@ Measured with 10 sites sending on both bands without a pause, and 20 people watc
 
 | | Minimum | Recommended | Long history |
 |---|---|---|---|
-| Linode plan | Nanode 1 GB | Linode 2 GB | Linode 4 GB |
-| CPU | 1 shared core | 1 shared core | 2 shared cores |
+| Processor | 1 core | 1 core | 2 cores |
 | Memory | 1 GB | 2 GB | 4 GB |
 | Disk | 25 GB | 50 GB | 80 GB |
 | Set `max_gb` to | 12 | 25 (default) | 50 |
@@ -153,12 +152,12 @@ Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; on
 
 | Board | 1 RTL-SDR | 2 RTL-SDR | 3 RTL-SDR | HackRF |
 |---|---|---|---|---|
-| Raspberry Pi 3B or 3B+ (1 GB) | Yes | **Yes, expected** | Marginal: test it | Not advised |
-| Raspberry Pi 4 or 400 (2 GB) | Yes | Yes | Yes | Yes, one |
-| Raspberry Pi 5 (2 GB) | Yes | Yes | Yes | Yes, with 2 RTL-SDR |
+| Raspberry Pi 3B or 3B+ (1 GB) | Yes | **Yes, expected** | Marginal: test it | No: use a PC |
+| Raspberry Pi 4 or 400 (2 GB) | Yes | Yes | Yes | No: use a PC |
+| Raspberry Pi 5 (2 GB) | Yes | Yes | Yes | No: use a PC |
 | Small PC, Intel N100 or similar | Yes | Yes | Yes | Yes, with 2 RTL-SDR |
 
-"RTL-SDR" includes the Nooelec NESDR series.
+"RTL-SDR" includes the Nooelec NESDR series. **A HackRF, alone or with other SDRs, is not recommended on any Raspberry Pi:** it sends 10 times as many samples as an RTL-SDR. RINO does not forbid it.
 
 | Receiver | Minimum | Recommended |
 |---|---|---|
@@ -167,7 +166,7 @@ Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; on
 | Storage | 16 GB card, with `local_max_gb = 4` | 32 GB high-endurance card, or an SSD |
 | System | Ubuntu Server 22.04, 64-bit, no desktop | Ubuntu Server 24.04 or 26.04, 64-bit, no desktop |
 | Internet, upload | 1 Mbit/s | 3 Mbit/s or more |
-| Power | The board's official supply | Also a powered USB hub for 3 SDRs or a HackRF |
+| Power | The board's official supply | Also a powered USB hub for 3 SDRs |
 
 **Practical points for a Raspberry Pi**
 
@@ -214,10 +213,10 @@ To update either of them later: `sudo rino-update`
 
 ### 3.1 Point the FQDN at the server
 
-1. Create the Linode with Ubuntu 24.04 or 26.04 and note its public IPv4 address.
-2. At your domain's DNS provider, add an **A record**: name `rino.example.org`, value the Linode's IPv4 address. Add an **AAAA record** only if you also want IPv6, with the Linode's own IPv6 address. A wrong AAAA record makes the certificate request fail.
-3. In the Linode Cloud Firewall, if you use it, allow inbound TCP 22, 80 and 443.
-4. Wait until the name works. This must print your Linode's address:
+1. Set up the server with Ubuntu 24.04 or 26.04 and note its public IPv4 address.
+2. At your domain's DNS provider, add an **A record**: name `rino.example.org`, value the server's IPv4 address. Add an **AAAA record** only if you also want IPv6, with the server's own IPv6 address. A wrong AAAA record makes the certificate request fail.
+3. In the firewall of your hosting provider or router, if there is one, allow inbound TCP 22, 80 and 443.
+4. Wait until the name works. This must print your server's address:
 
    ```
    getent ahosts rino.example.org
@@ -373,7 +372,7 @@ frequency = 144.610
 
 **GPS position.** All of these mean the same place: `41.62130`, `41.62130 N`, `41 37.278 N`, `41 37 16.7 N`. Without a letter, west and south are negative: `-72.68045`.
 
-**Using a HackRF** for a band: change that section to
+**Using a HackRF** for a band, on a PC: change that section to
 
 ```
 driver = hackrf
@@ -549,7 +548,7 @@ Write your own text for "About this page" in `server.conf`, under `[website] abo
 This is off until you enter a mail account. RINO sends mail through a provider; it is not a mail server.
 
 1. Get SMTP details (server, port, user name, password) from a mail provider.
-2. Linode blocks outgoing mail on ports 25, 465 and 587 for some new accounts. Ask Linode support to open them, or use a provider that also offers port 2525.
+2. Some hosting providers block outgoing mail on ports 25, 465 and 587 for new accounts. Ask their support to open them, or use a provider that also offers port 2525.
 3. Edit `/etc/rino/server.conf`:
 
    ```
@@ -670,12 +669,12 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | Problem | What to do |
 |---|---|
 | `curl: (22) ... 404` | The address has a typing error. It must be exactly as in the guides. |
-| The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in the Linode Cloud Firewall and ufw. Remove a wrong AAAA record. Then run `sudo rino-update server`. Details: `/var/log/letsencrypt/letsencrypt.log`. |
+| The installer cannot get a certificate | The FQDN must point to this server (`getent ahosts NAME`), and port 80 must be open to everyone in your provider's firewall and ufw. Remove a wrong AAAA record. Then run `sudo rino-update server`. Details: `/var/log/letsencrypt/letsencrypt.log`. |
 | The browser shows a certificate error or no answer | Use the exact FQDN, not the IP address (in lab mode: [docs/LAB.md](docs/LAB.md), section 5). Check the expiry date with `sudo certbot certificates`. |
 | "502 Bad Gateway" | The application is not running: `sudo systemctl status rino-server`, then `journalctl -u rino-server`. |
 | Nobody can flag or open the Admin page | There is no Super Admin: `sudo rino-ctl user role NAME superadmin`. |
 | Authenticator codes are refused | Set the phone's time to automatic, and check the server with `timedatectl`. Each code works only once. |
-| No email arrives | Run `sudo rino-ctl email-test ADDRESS`. A time-out usually means that Linode blocks the port. Look in the spam folder, and use a sender address that your provider accepts. |
+| No email arrives | Run `sudo rino-ctl email-test ADDRESS`. A time-out usually means that the hosting provider blocks the port. Look in the spam folder, and use a sender address that your provider accepts. |
 | `--check` says that recordings are too large for the server | Lower `max_seconds` in `receiver.conf`, or raise `max_upload_mb` in `server.conf` and run `sudo rino-update server`: it adjusts nginx. |
 | A new site is "Not verified" | Approve its position on the Admin page. |
 | "Clock FAILED", or "Time uncertain" | At the site: `sudo timedatectl set-ntp true`, and allow 123/UDP outward. With a GPS clock, set `clock = trusted` in `receiver.conf`. |
@@ -700,8 +699,8 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Each person has their own password, stored only as a salted scrypt hash. Ten wrong passwords for an account from one address, or 30 from everywhere, block further attempts for 15 minutes; the account's owner can still log in from an address used before. Eight wrong authenticator codes block that user's codes. The counts survive a restart.
 - Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
 - Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
-- Only a client with an invitation can ask to join. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
-- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.0.0 there are no keys yet, so nothing is checked.**
+- A client asks to join with an invitation. One without can at most wait in a separate, short list, if you allow it, and can never take the place of a known receiver. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
+- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.1.0 there are no keys yet, so nothing is checked.**
 - Changes are accepted only from the server's own pages. Receivers and addresses have limits, and a receiver that behaves can always get through. The Health section counts what was refused.
 - The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
 - Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).

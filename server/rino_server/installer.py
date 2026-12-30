@@ -1,3 +1,3 @@
 """3.0: the checksum of install-client.sh of this release. Written by tools/manifest.py."""
 
-INSTALLER_SHA256 = "776cbe580dcce4f97ef13623c0db888f7ced2ca68c668c5a76f3913a1ba1269f"
+INSTALLER_SHA256 = "4dd27eca0c021ce36e6eba2d78665e46944a80cddcbcb5e25f07814f52cb879f"

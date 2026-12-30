@@ -695,7 +695,7 @@ elif [ -z "$CERT" ]; then
         certbot certonly --webroot -w /var/www/rino-acme -d "$FQDN" --cert-name "$FQDN" \
             --non-interactive --agree-tos "${CONTACT[@]}" --deploy-hook "systemctl reload nginx" || {
             back_to_caddy
-            fail "no certificate for $FQDN. Check that its DNS record points to this server and that TCP port 80 is open in the Linode Cloud Firewall and in ufw. Then run it again.
+            fail "no certificate for $FQDN. Check that its DNS record points to this server and that TCP port 80 is open in your provider's firewall and in ufw. Then run it again.
 For a test network without a domain name:  sudo rino-update server --lab"
         }
     fi
@@ -732,7 +732,7 @@ if [ -n "$LAB" ]; then
     echo "and compare the fingerprint it shows with this one:"
     echo "  $PRINT"
 else
-    echo "TCP ports 80 and 443 must be open in the Linode Cloud Firewall and in ufw, if used."
+    echo "TCP ports 80 and 443 must be open in your provider's firewall and in ufw, if used."
 fi
 if [ "$(rino-ctl user list | grep -c ' Super Admin ')" = 0 ] && [ -n "$(rino-ctl user list)" ]; then
     echo

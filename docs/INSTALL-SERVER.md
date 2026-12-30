@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v3.0.0` | This release, not the newest |
+| `--release v3.1.0` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -55,14 +55,14 @@ Log in at the server's address. Then, for each receiver, open the **Admin** page
 
 1. **Add a receiver:** enter site ID, name and frequencies. Choose how many days the invitation works (7 unless you change it). Copy the line, and send it to the operator. The invitation works once and only for this site ID; you still compare a code before the receiver is let in.
 2. The operator runs it and answers two or three questions: [INSTALL-CLIENT.md](INSTALL-CLIENT.md).
-3. The receiver appears under **Clients that ask to join**. If email is set up, all Super Admins with an email address are told.
+3. The receiver appears under **Clients that ask to join**. One that was installed without your line appears under **Clients without an invitation**: accept it only if you know who is installing it. If email is set up, all Super Admins with an email address are told.
 4. **Accept:** compare the code with the one that the operator reads out, and check the position on the map. Drag the marker if it is wrong.
 
 **No token is ever shown on the website or sent to anybody.** Each client makes its own, and the server gets only a hash. **New token** in the row of a receiver makes the client change it by itself, without a gap. **Revoke token** ends its token for good: to come back it needs a new invitation. **Isolate** shuts a receiver out at once and only until you end it: nothing that it sends is accepted, but its token and its recordings stay.
 
 On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver invite SITE --days 7`, `receiver revoke SITE`, `receiver isolate SITE --reason WHY`, `receiver release SITE`. Only for scripts that set up many computers without anybody to accept them: `receiver add SITE` and `receiver new-token SITE` print a token for `--token`. Never send it by email or chat.
 
-**Who may ask to join** is set on the Admin page, **Access**, or as `join` under `[receivers]` in `/etc/rino/server.conf`: `invited` (only with an invitation), `open` (everybody, as before 3.0), or `no`. The update to 3.0 treats `join = yes` as `invited`. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
+**Who may ask to join** is set on the Admin page, **Access**, or as `join` under `[receivers]` in `/etc/rino/server.conf`: `invited` (only with an invitation), `queue` (since 3.1: clients without one wait in a separate list), `open` (everybody, as before 3.0), or `no`. New installations begin with `queue`. An update keeps what you have, and treats `join = yes` from before 3.0 as `invited`. How long clients without an invitation wait (7 days), and how many (10, and 2 for each address), are the options `uninvited_wait_days`, `uninvited_waiting` and `uninvited_per_address`. Set up backups: [OPERATIONS.md](OPERATIONS.md), section 3.
 
 ## 4. The status page
 

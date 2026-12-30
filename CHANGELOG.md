@@ -2,6 +2,26 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.1.0 - 2026-12-30
+
+**Update the server. Receivers need no update:** the ones with 3.0.0 or earlier ask again by themselves.
+
+### New
+
+- **Clients without an invitation can wait in a list of their own,** so that an operator who installs before you have made a line is not turned away unseen. Such a client can do nothing but wait. You compare the code and accept it as always. The list holds 10, at most 2 for one address, for 7 days; all three are options (`uninvited_waiting`, `uninvited_per_address`, `uninvited_wait_days`).
+- **On by default only in new installations.** An update keeps your present choice. To turn it on: Admin page, **Access**, "Those with an invitation; others wait in a separate list", or `join = queue`.
+- **A site ID that exists already always needs an invitation,** also with `join = open`. The list shows such a client with a button that prepares the invitation.
+- **[docs/ADD-A-RECEIVER.md](docs/ADD-A-RECEIVER.md):** the whole way of adding a receiver on one page, with a flow chart: who does what, and what is shared.
+
+### Changed
+
+- The guides no longer name a hosting provider or its plans. The server's size is given as processor, memory and disk.
+- A HackRF is no longer recommended on any Raspberry Pi, alone or with other SDRs. RINO does not forbid it.
+
+### Corrected
+
+- A client that waited without an invitation and then got one kept waiting as uninvited.
+
 ## 3.0.0 - 2026-12-30
 
 A security review by an independent reviewer (CR-039 to CR-070), and a review of resource use.

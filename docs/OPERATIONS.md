@@ -33,6 +33,7 @@
 | "The shared password ends in N days" | Renew it on the Admin page, and tell those who need it |
 | "THE LOG WAS TAMPERED WITH OR DAMAGED" | Treat it as a break-in, see section 6. Compare with the journal: `journalctl -u rino-server -g audit` |
 | "asks to join, with the code ..." | Are you installing that client now, and does its installer show this code? Then accept it on the Admin page. Otherwise refuse it. Many such requests from strangers: choose "Only those with an invitation" under **Access** |
+| "asks to join, with the code ..., without an invitation" | Somebody ran the installer without your line. If you know who, compare the code and accept it on the Admin page. If the site ID exists already, make an invitation for it. Otherwise refuse it |
 | "is isolated" | You or another Super Admin shut it out. **End isolation** on the Admin page when the reason is gone |
 | "The map link has no end date" | It was made before 3.0, or without an end. Make a new one if it is not meant to work for ever |
 | "SECURITY: ..." | Much more than usual was refused in the last hour. The log and `journalctl -u nginx` show the addresses. "goes on trying with a token that was revoked": is that computer still yours? Then invite it again. Otherwise it changes nothing |

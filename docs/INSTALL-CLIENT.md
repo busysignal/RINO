@@ -1,6 +1,8 @@
 # Install a client
 
-A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC or a Raspberry Pi with Ubuntu 22.04, 24.04 or 26.04. Repeat this at each site. **The server comes first, and is installed separately: [INSTALL-SERVER.md](INSTALL-SERVER.md).**
+A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC or a Raspberry Pi with Ubuntu 22.04, 24.04 or 26.04 (for a HackRF: a PC). Repeat this at each site. **The server comes first, and is installed separately: [INSTALL-SERVER.md](INSTALL-SERVER.md).**
+
+**On one page, to send to an operator: [ADD-A-RECEIVER.md](ADD-A-RECEIVER.md).**
 
 **In short:** the operator runs one line and answers the questions. The client makes its own token and registers at the server, where it **waits for approval.** A Super Admin compares a short code and clicks **Accept**. **Nobody sends a token to anybody.**
 
@@ -11,7 +13,7 @@ A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC
 | 3 | Gets an email, if email is set up. Sees the client under **Clients that ask to join** | Reads out the code, such as `K7J5-XRBC`. It is in the installer and on the client's status page |
 | 4 | Clicks **Accept**, compares the code, checks the position on the map and corrects it if needed | Is done. The client connects by itself |
 
-**Since 3.0 the server lets in only invited receivers,** unless a Super Admin allows everybody to ask (Admin page, **Access**). So use the line. It also makes sure that the installer is the right one: it names the release, and the installer runs only if its checksum fits.
+**Use the line.** Without it a client has no invitation. What then happens is set on the Admin page, **Access**: on servers installed with 3.1 or later it waits under **Clients without an invitation** and can be accepted in the same way; on servers updated from an earlier version it is refused, unless you change that. A site ID that exists already always needs an invitation. The client asks again by itself every 10 minutes. It also makes sure that the installer is the right one: it names the release, and the installer runs only if its checksum fits.
 
 ## 1. Before you begin
 
@@ -23,7 +25,7 @@ A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC
 
 ## 2. Install
 
-**Paste the line from the Admin page.** Without it, for example to try the installer:
+**Paste the line from the Admin page.** If you have none yet:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
@@ -46,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--id`, `--name`, `--position`, `--sim` | Answers in advance: they are not asked again |
 | `--channels 441.625:162.2,144.61:162.2` | What to listen to: one frequency and tone for each SDR |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v3.0.0` | This release, not the newest |
+| `--release v3.1.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks

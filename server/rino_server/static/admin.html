@@ -37,6 +37,11 @@
       <p>Ask the operator for the code that the client shows, and compare it. It is in the installer, and on the client's own status page. <span id="joinmail"></span></p>
       <div class="scroll"><table id="waitinglist"></table></div>
     </div>
+    <div id="uninvited" hidden>
+      <h3>Clients without an invitation</h3>
+      <p><b>Accept one only if you know who is installing it at this moment.</b> Ask that person for the code, and compare it. Until then the client can do nothing but wait. A request ends after <span id="queuedays"></span>.</p>
+      <div class="scroll"><table id="uninvitedlist"></table></div>
+    </div>
     <div id="invitations" hidden>
       <h3>Invitations that nobody has used yet</h3>
       <div class="scroll"><table id="invitationlist"></table></div>
@@ -101,6 +106,7 @@
       <div class="two"><label for="jo">Receivers that ask to join</label>
         <select id="jo" name="join">
           <option value="invited">Only those with an invitation</option>
+          <option value="queue">Those with an invitation; others wait in a separate list</option>
           <option value="open">Everybody can ask</option>
           <option value="no">Nobody can ask</option>
         </select></div>

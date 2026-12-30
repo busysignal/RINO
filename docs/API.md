@@ -23,7 +23,7 @@ Answer: `{"ok": true, "time": ..., "max_upload_mb": 100}`. Since 2.0 it can also
 
 ### Joining (since 2.1)
 
-`POST /api/v1/enroll` is the only address that needs no token: `site`, `name`, `lat`, `lon`, `version`, `sdrs` (up to 3 lines of text) and `token_sha256`, the SHA-256 of a token that the client has made, as 64 hex digits, and since 3.0 `invite`, the invitation. Answer 202: `code`, which the client can also compute by itself, and `days`, how long the request waits. 403: it is not invited, or this server takes no requests. 429: too many.
+`POST /api/v1/enroll` is the only address that needs no token: `site`, `name`, `lat`, `lon`, `version`, `sdrs` (up to 3 lines of text) and `token_sha256`, the SHA-256 of a token that the client has made, as 64 hex digits, and since 3.0 `invite`, the invitation. Answer 202: `code`, which the client can also compute by itself, and `days`, how long the request waits. 403: it is not invited, or this server takes no requests. With `join = queue` (since 3.1) a client without an invitation gets 202, too, and waits in a separate list; the answer does not tell whether the site ID exists. 429: too many wait. 429: too many.
 
 The code is the first 5 bytes of SHA-256 of `rino join SITE TOKEN_SHA256`, as base32 with a dash.
 

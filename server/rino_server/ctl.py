@@ -232,7 +232,7 @@ def main():
             send_mail(cfg, a.address, "RINO: test", "Email from RINO works.\n")
         except Exception as e:
             sys.exit(
-                f"Email FAILED: {e or type(e).__name__}\nIf this is a time-out, Linode may be blocking "
+                f"Email FAILED: {e or type(e).__name__}\nIf this is a time-out, your hosting provider may be blocking "
                 f"port {cfg.mail_port}: see the guide."
             )
         print(f"Sent to {a.address}.")
@@ -516,7 +516,15 @@ def receiver(db, a, cfg):
         for w in enroll.waiting(db):
             print(
                 f"{w['site_id']:<20} code {w['code']}  {w['lat']:.5f}, {w['lon']:.5f}  from {w['address']}  "
-                f"{w['name']}" + ("  REPLACES THE TOKEN OF THIS SITE" if w["known"] else "")
+                f"{w['name']}"
+                + ("" if w["invited"] else "  NOT INVITED")
+                + (
+                    ""
+                    if not w["known"]
+                    else "  REPLACES THE TOKEN OF THIS SITE"
+                    if w["invited"]
+                    else "  EXISTS ALREADY, NEEDS AN INVITATION"
+                )
             )
         return
     site, position, now = a.name.upper(), None, time.time()
@@ -532,7 +540,10 @@ def receiver(db, a, cfg):
                 f"No request of {site} with that code is waiting. See: rino-ctl receiver waiting"
             )
         db.execute("BEGIN IMMEDIATE")
-        enroll.decide(db, found[0]["id"], a.action == "accept", ACTOR)
+        try:
+            enroll.decide(db, found[0]["id"], a.action == "accept", ACTOR)
+        except enroll.Problem as e:
+            sys.exit(str(e))
         db.execute("COMMIT")
         print("Done." + (" The client connects by itself." if a.action == "accept" else ""))
         return

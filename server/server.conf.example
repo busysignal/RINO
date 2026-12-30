@@ -150,8 +150,8 @@ public_url =
 # ---------------------------------------------------------------------
 #  EMAIL - for password resets and invitations
 #
-#  Use an account at a mail provider. Linode blocks the usual mail ports
-#  (25, 465, 587) for some new accounts: ask Linode support to open them, or
+#  Use an account at a mail provider. Some hosting providers block the usual mail
+#  ports (25, 465, 587) for new accounts: ask their support to open them, or
 #  use a provider that also offers port 2525.
 #  Test it with:  sudo rino-ctl email-test you@example.org
 # ---------------------------------------------------------------------
@@ -311,16 +311,24 @@ position_tolerance_m = 100
 # Nothing happens until a Super Admin accepts them on the Admin page.
 #   invited = only with an invitation, which "Add a receiver" on the Admin page
 #             puts into the line for the operator. It works once
+#   queue   = the same, and clients without one wait in a separate list. They can do
+#             nothing but wait, and cannot take the place of a known receiver.
+#             New installations since 3.1 begin with this; an update keeps yours
 #   open    = everybody can ask
 #   no      = nobody can ask. sudo rino-ctl receiver add SITE makes a token
 # "yes" from before 3.0 now means invited. Can be changed on the Admin page.
-join = invited
+join = queue
 # How many days an invitation works, unless something else is chosen there
 #invite_days = 7
 # A request that nobody answers is forgotten after this many days, and no more
 # than this many can wait.
 #join_wait_days = 7
 #join_waiting = 50
+# The same for clients without an invitation, with join = queue (the days: always),
+# and how many of them may wait for one address
+#uninvited_wait_days = 7
+#uninvited_waiting = 10
+#uninvited_per_address = 2
 # Requests in one hour, from one address and from all together
 #join_per_hour = 20
 #join_per_hour_all = 200

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 788" width="720" height="788" role="img">
+<title>Adding a receiver: who does what</title>
+<desc>Three columns: Super Admin, RINO, operator. Orange boxes are what people pass to each other: the site's name and channels, the line, and the code.</desc>
+<defs><marker id="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#5a6b78"/></marker></defs>
+<style>text{font-family:Arial,Helvetica,sans-serif;text-anchor:middle;fill:#fff}.t{font-size:14px;font-weight:bold}.s{font-size:12px}.h{font-size:16px;font-weight:bold;fill:#0b4672}.n{font-size:12px;fill:#33424d}.l{fill:none;stroke:#5a6b78;stroke-width:1.5;marker-end:url(#m)}</style>
+<rect width="720" height="788" fill="#fff"/>
+<text x="130" y="40" class="h">Super Admin</text><text x="360" y="40" class="h">RINO</text><text x="590" y="40" class="h">Operator</text>
+<rect x="490" y="64.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="87" class="t">Wants to join</text><text x="590.0" y="105" class="s">Has computer and SDRs</text>
+<rect x="30" y="64.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="87" class="t">Uses Add a receiver</text><text x="130.0" y="105" class="s">On the Admin page</text>
+<rect x="260" y="142.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="165" class="t">Server makes a line</text><text x="360.0" y="183" class="s">With a one-time invitation</text>
+<rect x="30" y="220.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="243" class="t">Copies and sends it</text><text x="130.0" y="261" class="s">Works for 7 days</text>
+<rect x="490" y="220.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="243" class="t">Plugs in the SDRs</text><text x="590.0" y="261" class="s">Then pastes the line</text>
+<rect x="260" y="298.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="321" class="t">Installer starts</text><text x="360.0" y="339" class="s">Checked first, finds SDRs</text>
+<rect x="490" y="376.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="399" class="t">Answers questions</text><text x="590.0" y="417" class="s">Position, SDRs, mobile data</text>
+<rect x="260" y="376.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="399" class="t">Receiver asks to join</text><text x="360.0" y="417" class="s">Makes its own token</text>
+<rect x="260" y="454.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="477" class="t">Has it an invitation?</text><text x="360.0" y="495" class="s">Server checks</text>
+<rect x="30" y="454.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="477" class="t">No: separate list</text><text x="130.0" y="495" class="s">If allowed under Access</text>
+<rect x="260" y="532.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="555" class="t">Waits for approval</text><text x="360.0" y="573" class="s">Up to 7 days</text>
+<rect x="30" y="532.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="555" class="t">Sees the request</text><text x="130.0" y="573" class="s">On the Admin page</text>
+<rect x="490" y="532.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="555" class="t">Sees the code</text><text x="590.0" y="573" class="s">Installer or status page</text>
+<rect x="490" y="610.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="633" class="t">Reads it out</text><text x="590.0" y="651" class="s">Best by phone</text>
+<rect x="30" y="610.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="633" class="t">Compares the code</text><text x="130.0" y="651" class="s">The same: ticks the box</text>
+<rect x="30" y="688.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="130.0" y="711" class="t">Clicks Accept</text><text x="130.0" y="729" class="s">Checks the map first</text>
+<rect x="260" y="688.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="360.0" y="711" class="t">Receiver connects</text><text x="360.0" y="729" class="s">Appears on the map</text>
+<rect x="490" y="688.0" width="200" height="54" rx="4" fill="#0b4672" stroke="#4d9bd6"/>
+<text x="590.0" y="711" class="t">Calibrates each SDR</text><text x="590.0" y="729" class="s">Is done</text>
+<rect x="260" y="71.0" width="200" height="40" rx="4" fill="#f56a00" stroke="#ffb27a"/>
+<text x="360.0" y="96" class="t">Site name, channels</text>
+<rect x="260" y="227.0" width="200" height="40" rx="4" fill="#f56a00" stroke="#ffb27a"/>
+<text x="360.0" y="252" class="t">The line</text>
+<rect x="260" y="617.0" width="200" height="40" rx="4" fill="#f56a00" stroke="#ffb27a"/>
+<text x="360.0" y="642" class="t">Code, like K7J5-XRBC</text>
+<path d="M490 91.0H464" class="l"/>
+<path d="M260 91.0H234" class="l"/>
+<path d="M130.0 118V129H360.0V138" class="l"/>
+<path d="M360.0 196V207H130.0V216" class="l"/>
+<path d="M230 247.0H256" class="l"/>
+<path d="M460 247.0H486" class="l"/>
+<path d="M590.0 274V285H360.0V294" class="l"/>
+<path d="M360.0 352V363H590.0V372" class="l"/>
+<path d="M490 403.0H464" class="l"/>
+<path d="M360.0 430V441H360.0V450" class="l"/>
+<path d="M260 481.0H234" class="l"/>
+<path d="M360.0 508V519H360.0V528" class="l"/>
+<path d="M130.0 508V519H130.0V528" class="l"/>
+<path d="M260 559.0H234" class="l"/>
+<path d="M460 559.0H486" class="l"/>
+<path d="M590.0 586V597H590.0V606" class="l"/>
+<path d="M130.0 586V597H130.0V606" class="l"/>
+<path d="M490 637.0H464" class="l"/>
+<path d="M260 637.0H234" class="l"/>
+<path d="M130.0 664V675H130.0V684" class="l"/>
+<path d="M230 715.0H256" class="l"/>
+<path d="M460 715.0H486" class="l"/>
+<text x="378" y="524" class="n">Yes</text><text x="360" y="776" class="n">Orange: what people pass to each other</text></svg>

@@ -71,7 +71,7 @@ sudo rino-ctl user add YOURNAME --admin
 
 ## 4. Each receiver
 
-Open the server's Admin page, **Add a receiver**, and copy the line. Plug in the SDRs, log in to the receiver, and paste it. Without the line (the receiver then needs `--invite CODE` before it is let in):
+Open the server's Admin page, **Add a receiver**, and copy the line. Plug in the SDRs, log in to the receiver, and paste it. Without the line (the receiver then waits under **Clients without an invitation**):
 
 ```
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash

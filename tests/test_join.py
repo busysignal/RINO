@@ -13,6 +13,13 @@ EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "receiver", "receiver.co
 HASH = "ab" * 32
 
 
+def invite(srv, site):
+    """3.1: a known site is replaced only by a client with an invitation: gives the waiting one its own."""
+    srv.db.execute(
+        "UPDATE enrollments SET invitation=1 WHERE site_id=? AND state='waiting'", (site,)
+    )
+
+
 def yes_to(w, **more):
     """What the Admin page sends after the box beside the code was ticked."""
     a = {"action": "accept", "id": w["id"], "compared": True, "code": w["code"], "replace": True}
@@ -369,6 +376,7 @@ def test_join(tmp_path):
             0
         ] == 200 and (await a1(old))[0] == 200
         await client("/api/v1/enroll", ask("A-1", store.hash_token("two")))
+        invite(srv, "A-1")
         w = (await boss("/api/admin"))[1]["waiting"]
         assert (
             (await boss("/api/admin/enrollment", yes_to(w[0])))[0] == 200
@@ -413,6 +421,7 @@ def test_28_asking_again_always_works(tmp_path):
             return (await client("/api/v1/hello", **(headers or me)))[1]["state"]
 
         async def decide(action, **more):
+            invite(srv, "N-1")
             w = enroll.waiting(srv.db)
             assert len(w) == 1
             r = await boss("/api/admin/enrollment", {**yes_to(w[0], **more), "action": action})
@@ -460,13 +469,13 @@ def test_28_a_corrected_position(tmp_path):
             "lat": 40.9,
             "lon": -73.1,
             "token": HASH,
-            "version": "3.0.0",
+            "version": "3.1.0",
             "sdrs": [],
         },
         "1.1.1.1",
     )
     enroll.decide(db, enroll.waiting(db)[0]["id"], True, "boss", (41.5, -72.5))
-    beat = dict(name="n", received=time.time(), clock_error=0, version="3.0.0", sdrs=[], health={})
+    beat = dict(name="n", received=time.time(), clock_error=0, version="3.1.0", sdrs=[], health={})
 
     def after(lat, lon):
         store.save_heartbeat(db, "N-1", {**beat, "lat": lat, "lon": lon}, 100)
@@ -609,6 +618,7 @@ def test_28_a_client_registers_waits_and_renews_its_token(tmp_path, monkeypatch)
 
         async def accept(**more):
             await until(lambda: enroll.waiting(srv.db))
+            invite(srv, "N-1")
             w = enroll.waiting(srv.db)[0]
             r = await boss("/api/admin/enrollment", yes_to(w, **more))
             assert r[0] == 200, r
@@ -752,7 +762,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 3.0.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 3.1.0" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private
