@@ -2,6 +2,23 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.4.0 - 2026-12-31
+
+**Update the server first, then every receiver:** the new functions are in the receivers.
+
+### New: a lost SDR comes back without a person
+
+- **With one SDR, or when none works any more:** the receiver resets the USB port, restarts its service up to 7 times in about an hour, and then restarts the computer. If that does not help, again after 1 hour, 6 hours, then once a day.
+- **When another SDR still works:** one restart, between two signals, then an alert. The other SDR goes on.
+- **Restarts are counted,** also across restarts of the computer, until an SDR has worked for an hour. After 7 restarts, or 7 losses in a row, an alert that begins with URGENT stands first in the Health section. The Devices page and the client's status page show the counts of the last 30 days.
+- **On for all receivers after the update, also restarting the computer.** `reboot = no` or `enabled = no` under the new `[recovery]` in `receiver.conf` turns it off. All times and numbers are options.
+- [docs/DEVICES.md](docs/DEVICES.md), section 7, explains it.
+
+### Corrected
+
+- **A dongle that hung in the USB driver was shown as working, and was never opened again.** The receiver waited for its program without end. This could be a reason why only a restart of the computer helped.
+- An SDR that hangs and goes on sending one and the same value is now noticed, too.
+
 ## 3.3.0 - 2026-12-31
 
 **Which systems are supported has changed.** The programs work as in 3.2.0.

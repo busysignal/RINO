@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--id`, `--name`, `--position`, `--sim` | Answers in advance: they are not asked again |
 | `--channels 441.625:162.2,144.61:162.2` | What to listen to: one frequency and tone for each SDR |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v3.3.0` | This release, not the newest |
+| `--release v3.4.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks
@@ -119,6 +119,7 @@ https://IP-OF-THE-CLIENT:8443
 - **Connection:** server, last contact, recordings that wait
 - **Temperature** of the processor, load, memory, disk, clock
 - **SDRs:** how many are set up and how many work. For each: frequencies, tones, squelch, gain, correction, noise, and the last signal
+- **Recovery** (since 3.4): how often the client restarted itself because an SDR was lost: [DEVICES.md](DEVICES.md), section 7
 - Where the settings come from: `receiver.conf` or the dashboard
 
 It loads itself again every 10 seconds. `https://IP-OF-THE-CLIENT:8443/status.json` gives the same to other programs.

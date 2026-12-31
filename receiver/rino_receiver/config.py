@@ -99,6 +99,10 @@ class Config:
     gps_port: int = 2947
     gps_typed: tuple = None  # (latitude, longitude) for as long as there is no GPS
     trail_password: str = ""
+    # 3.4: what to do about a lost SDR, see rescue.py
+    recover: bool = True
+    recover_reboot: bool = True
+    recover_pauses: tuple = (1.0, 6.0, 24.0)  # hours between restarts of the computer
 
 
 def coordinate(text, what, limit, letters):
@@ -208,9 +212,10 @@ KNOWN = {
     "upload": "cellular daily_limit_gb",
     "recording": "directory pre_seconds max_seconds local_keep_days local_max_gb rejected_keep_days log_format",
     "remote": "allow",
+    "recovery": "enabled reboot reboot_pause_hours",  # 3.4
     "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
     "sample_rate iq_rate lna_gain vga_gain amp antenna sim_period sim_length sim_delay sim_tone sim_snr "
-    "sim_radios sim_error sim_drive",
+    "sim_radios sim_error sim_drive sim_gone",
     "detection": "",
     "analysis": "",
     # 3.2: only in a mobile client, see gps.py
@@ -239,6 +244,12 @@ TUNED = {
     ),
     ("site", "club_short_url"): ("status", "CLUB_SHORT", "https://scrc.io", 0, 0, None),
     ("remote", "trial_seconds"): ("remote", "START_S", 45.0, 20, 600, 1),
+    ("recovery", "restarts"): ("rescue", "LIMIT", 7, 1, 100, 1),
+    ("recovery", "first_minutes"): ("rescue", "FIRST_S", 2.0, 0.2, 60, 60),
+    ("recovery", "every_minutes"): ("rescue", "EVERY_S", 9.0, 0.2, 240, 60),
+    ("recovery", "usb_reset_seconds"): ("rescue", "USB_S", 30.0, 5, 600, 1),
+    ("recovery", "stable_minutes"): ("rescue", "STABLE_S", 60.0, 0.5, 10080, 60),
+    ("recovery", "reboot_not_before_minutes"): ("rescue", "BOOT_S", 10.0, 0, 1440, 60),
     ("recording", "keyup_before_seconds"): ("monitor", "KEYUP_BEFORE", 0.5, 0.1, 2, 20),
     ("recording", "keyup_after_seconds"): ("monitor", "KEYUP_AFTER", 1.5, 0.5, 5, 20),
     ("recording", "keyup_rate"): ("monitor", "KEYUP_RATE", 240000, 48000, 480000, 1),
@@ -532,7 +543,16 @@ def _build(cp):
     invite = cp.get("server", "invite", fallback="").strip().upper()
     if invite and not re.fullmatch(r"[A-Z2-7-]{4,40}", invite):
         raise ConfigError("[server] invite is not an invitation such as K7QF-2MXA-LQ4T-WBCD")
+    pauses = _numbers(
+        cp.get("recovery", "reboot_pause_hours", fallback="").strip() or "1, 6, 24",
+        "[recovery] reboot_pause_hours",
+    )
+    if not all(0.25 <= p <= 720 for p in pauses):
+        raise ConfigError("[recovery] reboot_pause_hours must be from 0.25 to 720")
     return Config(
+        recover=cp.getboolean("recovery", "enabled", fallback=True),
+        recover_reboot=cp.getboolean("recovery", "reboot", fallback=True),
+        recover_pauses=tuple(pauses),
         **(_gps(cp) if mobile else {}),
         tuned=values,
         cellular=cp.getboolean("upload", "cellular", fallback=False),

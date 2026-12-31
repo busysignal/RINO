@@ -607,6 +607,9 @@ def recover(cfg):
     return finished, orphans
 
 
+DEAD_S = 10  # an SDR that sends one and the same value for so long hangs
+
+
 class SdrWorker(threading.Thread):
     """Runs one SDR, and restarts it if it is unplugged or fails."""
 
@@ -664,10 +667,18 @@ class SdrWorker(threading.Thread):
             ", ".join(f"{f / 1e6:.4f} MHz (CTCSS {t})" for f, t in self.sdr.channels),
         )
         count = dropped = 0
+        dead = None  # since when all samples are the same
         shift = clock.offset()
         try:
             while not self.stopping.is_set():
                 t_end, x = source.read()
+                # 3.4: an SDR can hang and go on sending one and the same value.
+                if x.size and (x == x[0]).all():
+                    dead = dead or t_end
+                    if t_end - dead > DEAD_S:
+                        raise SourceError("the SDR sends only one and the same value")
+                else:
+                    dead = None
                 # The noise of the whole band is the reference for every channel.
                 n0 = noise_density(x, self.sdr.sample_rate) + 1e-20
                 if all(c.rx is None for c in chans):
@@ -691,6 +702,11 @@ class SdrWorker(threading.Thread):
                         error=err,
                         noise_dbfs=round(10 * np.log10(n0 * chans[0].chan.noise_bw), 1),
                     )
+        except SourceError as e:
+            self.status.update(
+                ok=False, error=str(e)
+            )  # 3.4: at once. Closing a hung SDR takes time
+            raise
         finally:
             self.on_air = False
             for c in chans:

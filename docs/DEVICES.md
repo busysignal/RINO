@@ -123,6 +123,31 @@ sudo rino-ctl device settings NORTH-01
 
 ## 7. When something is not right
 
+### An SDR is lost (since 3.4)
+
+An SDR can hang, or vanish from USB. The receiver then helps itself, step by step. Only an SDR that has worked there before counts as lost.
+
+| After | No SDR works any more | Another SDR still works |
+|---|---|---|
+| At once | It opens the SDR again and again | The same |
+| 30 seconds | It turns the SDR's USB port off and on, and again every 9 minutes | The same |
+| 2 minutes | It restarts its service, then every 9 minutes, **7 times in about an hour** | It restarts its service **once**, between two signals |
+| 7 restarts | It restarts **the computer**. If that does not help: again after 1 hour, after 6 hours, then once a day | Nothing more. The other SDR goes on, and an alert stays |
+
+**The count goes back to 0** when an SDR has worked for an hour. It survives restarts. The totals of the last 30 days are on the Devices page and on the client's status page.
+
+**Alerts** are in the Health section, on the Devices page and on the client's status page: at once "no SDR works, it recovers by itself: 2 of 7 restarts so far", and after 7 restarts one that begins with **URGENT** and stands first. The same if an SDR was lost 7 times and came back each time: it works, but something is wrong.
+
+**What to look at,** when it does not stay: the power supply (a Raspberry Pi: `vcgencmd get_throttled` should show `0x0`), a powered USB hub, a shorter or better cable, another USB port, then the dongle. To see whether the dongle is there at all: `lsusb`.
+
+**What was done:** `journalctl -u rino-receiver -g rescue` and `journalctl -u rino-rescue`.
+
+**Limits:** RINO restarts the computer only if nothing is being installed, and not within 10 minutes of its start. **Something else runs on that computer, and must not be interrupted?** `reboot = no` under `[recovery]` in `receiver.conf`. All times and numbers are options there. **You took an SDR away for good?** Turn it off in the settings (`enabled = no` in its section), or the receiver goes on looking for it.
+
+**Not known yet:** whether resetting the USB port brings back a hung dongle depends on the dongle, and on the computer's USB ports. It was not tested with real ones.
+
+### Other faults
+
 | What you see | What to do |
 |---|---|
 | "cannot be set from here" | The site runs a version before 2.0, or has never connected |

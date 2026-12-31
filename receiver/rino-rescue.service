@@ -1,0 +1,16 @@
+# 3.4: resets the USB port of a lost SDR, or restarts this computer, when the receiver asks for it. It runs as
+# root, because the receiver itself has no right to do either. What it allows is in [recovery] in receiver.conf.
+[Unit]
+Description=Brings back a lost SDR for the RINO receiver
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/opt/rino/receiver PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m rino_receiver.rescue --conf /etc/rino/receiver.conf
+WorkingDirectory=/
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH

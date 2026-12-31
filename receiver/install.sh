@@ -511,9 +511,12 @@ if [ -z "$YES" ] && [ -t 0 ]; then ASKING=(--ask); fi
 settings update --conf $CONF --example $EXAMPLE.example --known $EXAMPLE.known --website "$FOLDER/remote/website-settings.json" ${ASKING[@]+"${ASKING[@]}"} \
     || echo "The settings file stays as it was. The new options are in $NEW/$EXAMPLE.example"
 # What is changed on the dashboard is noted in the settings file, by a small program with the right to do so.
-install -d -o rino -g rino -m 755 "$FOLDER/remote"
+install -d -o rino -g rino -m 755 "$FOLDER/remote" "$FOLDER/rescue"
 sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#; s#@TOKEN@#$FOLDER/remote/token.json#" rino-conf-receiver.path >/etc/systemd/system/rino-conf-receiver.path
 sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.service >/etc/systemd/system/rino-conf-receiver.service
+# 3.4: brings back a lost SDR, by resetting its USB port or restarting this computer.
+sed "s#@RESCUE@#$FOLDER/rescue/ask.json#" rino-rescue.path >/etc/systemd/system/rino-rescue.path
+install -m 644 rino-rescue.service /etc/systemd/system/
 
 # 3.2: a mobile client: gpsd gets port and speed from [gps], and chrony the time from gpsd.
 if [ -n "$MOBILE" ]; then
@@ -595,6 +598,8 @@ modprobe -r dvb_usb_rtl28xxu 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable -q rino-receiver
 systemctl enable -q --now rino-conf-receiver.path || true
+systemctl enable -q rino-rescue.path || true
+systemctl restart rino-rescue.path || true
 
 # -----------------------------------------------------------------------------
 # 9. Start it. What to say depends on how it was installed

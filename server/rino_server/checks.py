@@ -197,6 +197,15 @@ HEALTH = {
     "analysis_waiting": 1e9,
     "upload_today": 1e15,
     "upload_limit": 1e16,
+    # 3.4: see rescue.py of the receiver
+    "recovery_since": 1e11,
+    "recovery_restarts": 1e6,
+    "recovery_limit": 1e6,
+    "recovery_losses": 1e6,
+    "recovery_month": 1e6,
+    "recovery_reboots": 1e6,
+    "recovery_resets": 1e6,
+    "recovery_tried": 100,
 }
 
 
@@ -240,6 +249,8 @@ def heartbeat(b, site, now):
     health = {k: number(h.get(k), k, 0, top) for k, top in HEALTH.items()} if h else {}
     if h:
         health["clock_synced"] = boolean(h.get("clock_synced"), "clock_synced")
+        for k in ("recovery", "recovery_whole"):
+            health[k] = boolean(h.get(k), k)
         health["cellular"] = boolean(h.get("cellular"), "cellular") or False
     mobile = boolean(b.get("mobile"), "mobile") or False
     if mobile:  # whether its GPS works, not where it is
