@@ -735,7 +735,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 ## 12. Files
 
 ```
-receiver/  install.sh, receiver.conf.example, mobile.conf.example, rino-receiver.service
+receiver/  install.sh, receiver.conf.example, mobile.conf.example, rino-receiver.service, rino-rescue.service
 receiver/rino_receiver/
     config.py     reads and checks receiver.conf
     sources.py    RTL-SDR, HackRF, SoapySDR and simulated radios

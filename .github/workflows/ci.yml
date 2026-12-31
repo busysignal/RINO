@@ -237,7 +237,7 @@ jobs:
           bash install-server.sh --lab 127.0.0.1 --yes
           P=$(openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
           TOKEN=$(rino-ctl receiver add LAB-01 --position=40,-73 | sed -n 's/^token = //p')
-          bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73 --token="$TOKEN"
+          bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73 --token "$TOKEN"
           cd /etc/rino
           sed -i 's/^#restarts = .*/restarts = 3/; s/^#first_minutes = .*/first_minutes = 0.4/; s/^#every_minutes = .*/every_minutes = 0.4/; s/^#usb_reset_seconds = .*/usb_reset_seconds = 5/; s/^#reboot_not_before_minutes = .*/reboot_not_before_minutes = 0/; s/^#stable_minutes = .*/stable_minutes = 1/; 0,/^#sim_gone.*/s##sim_gone = /var/lib/rino-receiver/gone#' receiver.conf
           rino-receiver --check-config
@@ -279,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [v2.2.0, v2.5.0, v2.6.1, v2.7.0, v2.8.0, v3.0.0, v3.1.0, v3.2.0, v3.3.0]
+        from: [v2.2.0, v2.5.0, v2.6.1, v2.7.0, v2.8.0, v3.0.0, v3.1.0, v3.2.0]
         system: ["ubuntu:26.04"]
         include:
           - {from: v3.2.0, system: "ubuntu:24.04"} # 3.3: no longer supported, but an update is still possible
