@@ -1,4 +1,4 @@
-# RINO 3.2.0 - Repeater Input Network Observatory
+# RINO 3.3.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -68,9 +68,9 @@ Receiver settings are in `/etc/rino/receiver.conf` on each receiver. Server sett
 
 ## 2. What you need
 
-- **Server:** any computer or virtual server with 64-bit Ubuntu 24.04 or 26.04: rented, or your own. Recommended: 2 GB of memory and 50 GB of disk. See 2.4.
+- **Server:** any computer or virtual server with 64-bit Ubuntu 26.04 or later: rented, or your own. Recommended: 2 GB of memory and 50 GB of disk. See 2.4.
 - **A fully qualified domain name (FQDN)** for the server, such as `rino.example.org`. The TLS certificate is issued for this name, and the web server answers only to it. **For a test network without a domain name, only with IP addresses, use lab mode: [docs/LAB.md](docs/LAB.md).**
-- **Each receiver:** a PC or a Raspberry Pi 3B or newer with 64-bit Ubuntu Server 22.04 or later (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band. **For a HackRF, use a PC.**
+- **Each receiver:** a PC with 64-bit Ubuntu 26.04 or later, or a Raspberry Pi 3B or newer with that or 64-bit Raspberry Pi OS from Debian 13 on (see 2.5), internet access, and 1 to 3 SDRs, each with an antenna for its band. **For a HackRF, use a PC.**
 - **GPS position** of each antenna.
 - Nothing to download by hand: section 2.6 has the one line that installs each computer.
 
@@ -80,18 +80,18 @@ The website runs on **nginx**, one of the most widely used open-source web serve
 
 ### 2.2 Server dependencies
 
-`server/install.sh` installs all of these from Ubuntu's own archive. The versions are those in Ubuntu 24.04 in December 2026. Ubuntu 26.04 has newer ones, such as nginx 1.28, Python 3.14 and aiohttp 3.13; RINO works with both.
+`server/install.sh` installs all of these from Ubuntu's own archive. The versions are those in Ubuntu 26.04 in December 2026.
 
 | Package | Version | What it does | Licence |
 |---|---|---|---|
-| `nginx` | 1.24.0 | Web server and TLS | BSD 2-Clause |
-| `certbot` | 2.9.0 | Gets and renews the Let's Encrypt certificate. Not installed if you bring your own certificate | Apache 2.0 |
-| `openssl` | 3.0.13 | Checks certificates | Apache 2.0 |
-| `gnupg` | 2.4.4 | Encrypts backups | GPL 3.0 |
-| `curl` | 8.5.0 | The installer's check that the server answers | curl |
-| `python3` | 3.12.3 | Runs the RINO application, with its built-in SQLite database | PSF |
-| `python3-aiohttp` | 3.9.1 | The application's web framework | Apache 2.0 |
-| `python3-numpy` | 1.26.4 | Turns IQ into audio | BSD 3-Clause |
+| `nginx` | 1.28.3 | Web server and TLS | BSD 2-Clause |
+| `certbot` | 4.0.0 | Gets and renews the Let's Encrypt certificate. Not installed if you bring your own certificate | Apache 2.0 |
+| `openssl` | 3.5.5 | Checks certificates | Apache 2.0 |
+| `gnupg` | 2.4.8 | Encrypts backups | GPL 3.0 |
+| `curl` | 8.18.0 | The installer's check that the server answers | curl |
+| `python3` | 3.14.3 | Runs the RINO application, with its built-in SQLite database | PSF |
+| `python3-aiohttp` | 3.13.3 | The application's web framework | Apache 2.0 |
+| `python3-numpy` | 2.3.5 | Turns IQ into audio | BSD 3-Clause |
 
 **Recommended: Ubuntu Pro on the server,** free for personal use on up to 5 machines. Many security updates for `python3-aiohttp` come only with it. See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
@@ -164,7 +164,7 @@ Measured on the Xeon core: 1, 2 and 3 RTL-SDRs use 3%, 6% and 8% of one core; on
 | Processor | 4 cores, 64-bit ARM Cortex-A53 at 1.2 GHz (Pi 3B) | Cortex-A72 at 1.5 GHz (Pi 4) or better |
 | Memory | 1 GB | 2 GB |
 | Storage | 16 GB card, with `local_max_gb = 4` | 32 GB high-endurance card, or an SSD |
-| System | Ubuntu Server 22.04, 64-bit, no desktop | Ubuntu Server 24.04 or 26.04, or Raspberry Pi OS Lite, 64-bit, no desktop |
+| System | Ubuntu 26.04 or Raspberry Pi OS (Debian 13), 64-bit | The same or later, without a desktop: Ubuntu Server or Raspberry Pi OS Lite |
 | Internet, upload | 1 Mbit/s | 3 Mbit/s or more |
 | Power | The board's official supply | Also a powered USB hub for 3 SDRs |
 
@@ -219,7 +219,7 @@ To update any of them later: `sudo rino-update`
 
 ### 3.1 Point the FQDN at the server
 
-1. Set up the server with Ubuntu 24.04 or 26.04 and note its public IPv4 address.
+1. Set up the server with Ubuntu 26.04 or later and note its public IPv4 address.
 2. At your domain's DNS provider, add an **A record**: name `rino.example.org`, value the server's IPv4 address. Add an **AAAA record** only if you also want IPv6, with the server's own IPv6 address. A wrong AAAA record makes the certificate request fail.
 3. In the firewall of your hosting provider or router, if there is one, allow inbound TCP 22, 80 and 443.
 4. Wait until the name works. This must print your server's address:
@@ -701,7 +701,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | "The gain is too high" | Lower `gain`, or `lna_gain` and `vga_gain`. |
 | "samples were dropped" | The PC or board is too slow, too hot or short of power. Run `sudo rino-receiver --benchmark`. Use RTL-SDR instead of HackRF, or a faster PC. |
 | "clock is off by" on the map | Run `timedatectl` at the site and turn on network time. |
-| An RTL-SDR Blog V4 does not work well | It needs a recent driver. Follow the V4 instructions at rtl-sdr.com. |
+| An RTL-SDR Blog V4L (Lite) does not work | It needs the driver 2.0.3 or later. Ubuntu 26.04 and Raspberry Pi OS have 2.0.2, which knows the V4 but not the V4L. Use another dongle, or follow the V4L instructions at rtl-sdr.com: that driver then gets no updates from the system. |
 
 ## 10. Security
 
@@ -710,7 +710,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
 - Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
 - A client asks to join with an invitation. One without can at most wait in a separate, short list, if you allow it, and can never take the place of a known receiver. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
-- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.2.0 there are no keys yet, so nothing is checked.**
+- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.3.0 there are no keys yet, so nothing is checked.**
 - Changes are accepted only from the server's own pages. Receivers and addresses have limits, and a receiver that behaves can always get through. The Health section counts what was refused.
 - The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
 - Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).

@@ -1,6 +1,6 @@
 # Style of the Python code: PEP 8 and PEP 257, with descriptions in Google style. See docs/STYLE.md.
 line-length = 99
-target-version = "py310"        # what clients on Ubuntu 22.04 have
+target-version = "py313"        # what Raspberry Pi OS has
 exclude = ["server/rino_server/static"]
 
 [lint]

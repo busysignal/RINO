@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs or updates the RINO server on Ubuntu 24.04 or later.
+# Installs or updates the RINO server on Ubuntu 26.04 or later.
 # People start it with one line, which gets the newest release and runs this file:
 #   curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 # Options go after "-s --", or later:  sudo rino-update server OPTIONS.  Here they are, as this file takes them:
@@ -161,6 +161,28 @@ if [ -n "$ROLLBACK" ]; then
     exit 0
 fi
 
+OLD_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/rino/server/rino_server/__init__.py 2>/dev/null || true)
+# 3.3: supported are Ubuntu 26.04 or later. A new installation elsewhere stops here, before
+# anything is asked or changed. One that exists may still be updated, so that nobody is left without corrections.
+OS="an unknown system" SUPPORTED="" ARCH=$(uname -m)
+if [ -r /etc/os-release ]; then
+    # shellcheck source=/dev/null
+    OS=$(
+        . /etc/os-release
+        echo "$ID ${VERSION_ID:-}"
+    )
+fi
+case "$OS" in
+    "ubuntu 2"[6-9].* | "ubuntu "[3-9][0-9].*) SUPPORTED=1 ;;
+esac
+case "$ARCH" in x86_64 | aarch64) ;; *) SUPPORTED="" ;; esac
+if [ -z "$SUPPORTED" ]; then
+    WHY="this computer has $OS ($ARCH). RINO supports 64-bit Ubuntu 26.04 or later for the server."
+    [ -n "$OLD_VERSION" ] || [ -n "$DRY" ] || fail "$WHY"
+    echo "WARNING: $WHY"
+    echo "This is no longer tested. Bring the system up to date soon: a later version of RINO may refuse it."
+fi
+
 # -----------------------------------------------------------------------------
 # 3. Which address, which name, which certificate?
 # -----------------------------------------------------------------------------
@@ -317,18 +339,6 @@ fi
 # -----------------------------------------------------------------------------
 # 4. What will happen. Nothing was changed up to here
 # -----------------------------------------------------------------------------
-OLD_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/rino/server/rino_server/__init__.py 2>/dev/null || true)
-if [ -r /etc/os-release ]; then
-    # shellcheck source=/dev/null
-    OS=$(
-        . /etc/os-release
-        echo "$ID $VERSION_ID"
-    )
-    case "$OS" in
-        "ubuntu 24.04" | "ubuntu 24.10" | "ubuntu 2"[5-9]*) ;;
-        *) echo "Warning: this is $OS. RINO is tested only with the packages of Ubuntu 24.04 and 26.04." ;;
-    esac
-fi
 [ "$(df -Pk /opt | awk 'NR == 2 {print $4}')" -gt 700000 ] || fail "less than 700 MB is free on the disk with /opt."
 if command -v ss >/dev/null; then
     OTHER=$(ss -Hltnp '( sport = :80 or sport = :443 )' | grep -vE '"nginx"|"caddy"' || true)

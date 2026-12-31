@@ -14,10 +14,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path[:0] = [os.path.join(ROOT, "receiver"), os.path.join(ROOT, "server")]
 from rino_receiver import joining, uplink, wizard  # noqa: E402
 
-try:
-    from rino_server import db as store
-except ImportError:  # Ubuntu 22.04 is only for receivers
-    store = None
+from rino_server import db as store  # noqa: E402
 
 FIRST = "first-token-0123456789-0123456789-abcd"
 

@@ -15,13 +15,15 @@ A mobile client is a receiver in a car: a computer with 1 to 3 SDRs, a USB GPS r
 | **Kept in the car** | A trail: time, position and speed every 2.5 seconds, for 30 days |
 | **The trail goes to the server** | Only when somebody presses a button: section 5 |
 
+![The way during a recording](../demo/demo-12-mobile.png)
+
 **Who sees it:** only Super Admins and Super Users. For everybody else (Read only, the shared password, the link to the map) mobile receivers do not exist: no diamond, no name in a list, no recording, and no transmission that only the car heard.
 
 **Not used yet:** readings of mobile clients do not count for the estimated area. That is planned for a later version, after tests with real drives.
 
 ## 2. What you need
 
-- **Computer:** a laptop with Ubuntu 22.04, 24.04 or 26.04, or a Raspberry Pi 4 or 5 with Ubuntu or the present Raspberry Pi OS (64-bit). For a HackRF: a laptop, not a Raspberry Pi.
+- **Computer:** a laptop with Ubuntu 26.04 or later, or a Raspberry Pi 4 or 5 with that or Raspberry Pi OS from Debian 13 on (64-bit). For a HackRF: a laptop, not a Raspberry Pi.
 - **GPS:** a USB GPS receiver that Linux shows as a serial port. Nearly all do, for example those with a u-blox chip. It needs a view of the sky: on the roof or behind the windshield.
 - **SDRs** with antennas for the car, as at a fixed site.
 - **Mobile data.** There is no upload limit in the settings of a mobile client.
@@ -116,4 +118,4 @@ On the server: `[receivers] trail_keep_days` in `/etc/rino/server.conf`.
 | Does the clock follow the GPS? | `chronyc sources` shows a line with `GPS` |
 | "this receiver was accepted as a fixed one" | It needs an invitation for a mobile receiver, and to be accepted again |
 
-**Not tested yet:** real GPS receivers, a real car, a Raspberry Pi. The tests use the real gpsd with a pretend GPS.
+**Not tested yet:** real GPS receivers, a real car, a Raspberry Pi, and setting the clock from a GPS. The tests use the real gpsd with a pretend GPS, from which gpsd gives no time to chrony.

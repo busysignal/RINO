@@ -2,6 +2,21 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.3.0 - 2026-12-31
+
+**Which systems are supported has changed.** The programs work as in 3.2.0.
+
+### Changed
+
+- **Server and clients: Ubuntu 26.04 or later. Clients also: Raspberry Pi OS from Debian 13 on.** All 64-bit.
+- **Ubuntu 24.04 and 22.04 are no longer supported.** A new installation there stops before it changes anything. An existing one can still be updated to this version, with a warning. How to bring such a computer up to date: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+- All tests and installations now run on Ubuntu 26.04, and those of clients also on ARM, the kind of processor in a Raspberry Pi.
+- The list of software and the assessment of known advisories are those of Ubuntu 26.04.
+
+### Corrected
+
+- The guide said that an RTL-SDR Blog V4 needs another driver. It works with that of the supported systems. The newer **V4L (Lite)** does not: README.md, section 9.
+
 ## 3.2.0 - 2026-12-30
 
 **Update the server first.** Fixed receivers need no update. Nothing changes for them.
