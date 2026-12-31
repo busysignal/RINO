@@ -158,7 +158,7 @@ jobs:
             docker build -t "test-$1" - <<EOF
           FROM $2
           RUN apt-get update && apt-get install -y --no-install-recommends \\
-                systemd systemd-sysv dbus sudo curl openssl git iproute2 ca-certificates procps \\
+                systemd systemd-sysv dbus sudo curl openssl git iproute2 ca-certificates procps python3 \\
               && rm -f /usr/sbin/policy-rc.d && git config --system safe.directory '*'
           RUN if grep -q '^ID=debian' /etc/os-release; then touch /etc/rpi-issue; fi
           CMD ["/sbin/init"]
