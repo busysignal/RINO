@@ -161,6 +161,48 @@ allow = yes
 
 
 # ---------------------------------------------------------------------
+#  RECOVERY - what this receiver does by itself when an SDR is lost (3.4)
+#  An SDR that has worked here can hang, or vanish from USB. RINO opens it
+#  again and again, and resets its USB port. If no SDR works any more, it
+#  then restarts its service, and in the end this computer. If another SDR
+#  still works, it restarts the service once, between two signals, and
+#  leaves it at that. The server and the status page show how it stands.
+# ---------------------------------------------------------------------
+[recovery]
+
+# no = only open the SDR again and again, as before 3.4.
+enabled = yes
+
+# Whether RINO may restart this computer when no SDR came back. Anything
+# else that runs here is interrupted, too. It never does so while software
+# is being installed.
+reboot = yes
+
+# Restarts of the service before this computer is restarted (1 to 100). As
+# many losses also count as a fault that somebody should look at.
+#restarts = 7
+
+# Minutes from the loss to the first restart (0.2 to 60), and from one to
+# the next (0.2 to 240). With 2 and 9, seven restarts take about an hour.
+#first_minutes = 2
+#every_minutes = 9
+
+# Seconds from the loss until the USB port is reset (5 to 600).
+#usb_reset_seconds = 30
+
+# Hours to wait before this computer is restarted again: after the first
+# time, the second time, and every further time (0.25 to 720).
+#reboot_pause_hours = 1, 6, 24
+
+# Never restart this computer within so many minutes of its start (0 to
+# 1440), so that there is time to change something.
+#reboot_not_before_minutes = 10
+
+# After working for so many minutes, counting begins at 0 (0.5 to 10080).
+#stable_minutes = 60
+
+
+# ---------------------------------------------------------------------
 #  RECORDING - the IQ files
 # ---------------------------------------------------------------------
 [recording]
@@ -359,6 +401,8 @@ iq_rate = 24000
 #sim_error = 0
 # 3.2: the signal is this many dB weaker at its beginning and end, as if one drove past the transmitter.
 #sim_drive = 0
+# 3.4: while this file exists, the pretend SDR is unplugged. To test the recovery.
+#sim_gone =
 
 
 # ---------------------------------------------------------------------

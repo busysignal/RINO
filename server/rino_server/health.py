@@ -18,6 +18,60 @@ HOT_C = 80  # temperature of a receiver's computer from which on a warning is sh
 QUEUE_S = 3600  # recordings that wait longer than this for their upload are worth a warning
 
 
+URGENT = "URGENT: "
+
+
+def sdr_alerts(name, sdrs, h):
+    """3.4: puts lost SDRs into words, and what the receiver does about them by itself.
+
+    Args:
+        name: Site ID.
+        sdrs: The SDRs, from its last heartbeat.
+        h: Its health. Receivers before 3.4 say nothing about recovery.
+
+    Returns:
+        A list of sentences.
+    """
+    down = [d for d in sdrs if not d["ok"]]
+    out = [f"{name} {d['name']}: {d['error'] or 'not working'}." for d in down]
+    n, limit = int(h.get("recovery_restarts") or 0), int(h.get("recovery_limit") or 0)
+    losses, look = int(h.get("recovery_losses") or 0), "Look at power supply, cable and dongle."
+    if not limit:
+        return out
+    since = h.get("recovery_since")
+    ago = f", for {max(time.time() - since, 0) / 60:.0f} min" if since else ""
+    if h.get("recovery_whole"):
+        if not h.get("recovery"):
+            out.insert(
+                0,
+                f"{URGENT}{name}: no SDR works{ago}, and recovery is turned off there. {look}",
+            )
+        elif n >= limit:
+            again = int(h.get("recovery_reboots") or 0)
+            out.insert(
+                0,
+                f"{URGENT}{name}: the receiver was restarted {n} times and still no SDR works{ago}. "
+                f"Restarts of its computer for this in 30 days: {again}. {look}",
+            )
+        else:
+            out.insert(
+                0,
+                f"{name}: no SDR works{ago}. It recovers by itself: {n} of {limit} restarts so far.",
+            )
+    elif max(n, losses) >= limit:
+        out.insert(
+            0,
+            f"{URGENT}{name}: its SDR works again, but was lost {losses} times and restarted {n} times "
+            f"in a short time. {look}",
+        )
+    elif down and h.get("recovery_tried"):
+        out.append(
+            f"{name}: one restart did not bring back the lost SDR. {len(sdrs) - len(down)} of {len(sdrs)} "
+            f"go on. {look}"
+        )
+    return out
+
+
 class Health:
     """The part of the server that watches itself. Mixed into Server."""
 
@@ -241,10 +295,9 @@ class Health:
             ):
                 if h.get(key):
                     out.append(f"{name}: {h[key]:.0f} {words}.")
-            for d in s["sdrs"]:
-                if not d["ok"]:
-                    out.append(f"{name} {d['name']}: {d['error'] or 'not working'}.")
-        return out
+            out += sdr_alerts(name, s["sdrs"], h)
+        # 3.4: first what a person has to do now.
+        return sorted(out, key=lambda text: not text.startswith(URGENT))
 
     async def tell_alerts(self):
         """3.0: sends security alerts by email, if [logging] alert_email is on: at most one message an hour."""

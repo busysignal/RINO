@@ -118,6 +118,7 @@ class Uplink:
     """
 
     def __init__(self, cfg, status, remote=None):
+        self.rescue = None  # 3.4: set by the service, see rescue.py
         self.cfg, self.status, self.remote = cfg, status, remote
         self.beat = threading.Event()  # set when there is news for the server
         self.dir = os.path.join(cfg.rec_dir, "recordings")
@@ -857,6 +858,7 @@ class Uplink:
             "cellular": self.cfg.cellular,
             "upload_today": self.meter.today(),
             "upload_limit": self.cfg.daily_limit_gb * 1e9 if self.cfg.cellular else 0,
+            **(self.rescue.info() if self.rescue else {}),  # 3.4
         }
 
 

@@ -15,7 +15,7 @@ Fields marked * are needed. Unknown fields are ignored. A field with a wrong typ
 | `mobile`, `gps` | Since 3.2, only from mobile receivers, instead of a position: `true`, and `ok`, `lost`, `typed` or `none`. 409 if it was accepted as a fixed one |
 | `name`, `version` | Friendly name, RINO version |
 | `sdrs` | At most 3: `name`*, `ok`*, `driver`, `error`, `noise_dbfs`, `lost_ms`, `channels` with `frequency`*, `ctcss`*, `squelch_db` |
-| `health` | Since 1.8: `queue_pending`, `queue_rejected`, `queue_corrupt`, `queue_oldest_s`, `queue_bytes`, `lost_recordings`, `live_dropped`, `orphans`, `clock_synced`, `clock_error_ms`, `disk_free` |
+| `health` | Since 1.8: `queue_pending`, `queue_rejected`, `queue_corrupt`, `queue_oldest_s`, `queue_bytes`, `lost_recordings`, `live_dropped`, `orphans`, `clock_synced`, `clock_error_ms`, `disk_free`. Since 3.4 what is done about a lost SDR: `recovery` (turned on), `recovery_whole` (no SDR works), `recovery_since`, `recovery_restarts` of `recovery_limit`, `recovery_losses`, `recovery_tried` (SDRs for which the one restart was used), and in 30 days `recovery_month` (restarts), `recovery_reboots`, `recovery_resets` |
 
 | `system` | Since 2.0: `boot_id` (a hash of Linux's boot number), `booted`, `started`: when the computer and the program started |
 | `remote` | Since 2.0, see below |

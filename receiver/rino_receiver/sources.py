@@ -1,6 +1,7 @@
 """IQ sources. Each one yields complex64 blocks of a fixed length."""
 
 import logging
+import os
 import queue
 import re
 import subprocess
@@ -71,7 +72,11 @@ class ProgramSource:
             self.proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             self.proc.kill()
-            self.proc.wait()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # 3.4: stuck in the USB driver, where nothing can end it. Waiting for ever hid the fault.
+                log.error("%s hangs in the USB driver and cannot be ended", self.PROGRAM)
 
     def _drain(self):
         """Drops what the program still sends."""
@@ -399,6 +404,9 @@ class Simulator:
         self.radios = RADIOS[: int(o.get("sim_radios", 0))]
         self.error = float(o.get("sim_error", 0)) * cfg.channels[0][0] / 1e6
         self.drive = float(o.get("sim_drive", 0))  # 3.2: dB, as if it drove past the transmitter
+        self.gone = o.get("sim_gone", "").strip()  # 3.4: unplugged while this file exists
+        if self.gone and os.path.exists(self.gone):
+            raise SourceError("the pretend SDR is unplugged")
         self.rng = np.random.default_rng()
         self.t0, self.pos = time.time(), 0
 
@@ -409,6 +417,8 @@ class Simulator:
         Returns:
             Complex samples.
         """
+        if self.gone and os.path.exists(self.gone):
+            raise SourceError("the pretend SDR is unplugged")
         wait = self.t0 + (self.pos + self.n) / self.cfg.sample_rate - time.time()
         if wait > 0:
             time.sleep(wait)

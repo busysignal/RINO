@@ -11,7 +11,7 @@ import time
 
 import requests
 
-from . import __version__, conffile, gps, status
+from . import __version__, conffile, gps, rescue, status
 from .analysis import Analyst
 from .config import ConfigError
 from .monitor import SdrWorker, recover
@@ -256,20 +256,37 @@ def main():
     except OSError as e:
         sys.exit(f"Cannot create the recordings folder: {e}")
     # Then run until systemd asks to stop, and end in the right order.
-    done = threading.Event()
+    done, code = threading.Event(), []
+
+    def again():
+        """3.4: ends the service, so that systemd starts it again. A hung SDR must not prevent that."""
+        code.append(rescue.RESTART)
+        last = threading.Timer(60, os._exit, (rescue.RESTART,))
+        last.daemon = True
+        last.start()
+        done.set()
+
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: done.set())
     uplink.start()
     analyst.start()
     runner.start(cfg)
+    # systemd sets INVOCATION_ID. Without systemd nobody would start this program again.
+    cfg.recover = cfg.recover and "INVOCATION_ID" in os.environ
+    helper = uplink.rescue = rescue.Rescue(cfg, runner, again)
+    helper.start()
     web = status.start(cfg, runner, uplink, remote)  # 2.0.2: the status page for the local network
     done.wait()
+    helper.stopping.set()
     if web:
         web.shutdown()
     runner.stop()
     analyst.stop()
     uplink.stop()
     gps.stop()
+    if code:
+        logging.shutdown()
+        os._exit(code[0])  # not waiting for threads that hang
 
 
 def remote_command(args, remote):

@@ -174,6 +174,18 @@ function facts(d) {
       `${(r.health.upload_today / 1e9).toFixed(2)} GB of ` +
         (r.health.upload_limit ? `${r.health.upload_limit / 1e9} GB` : "no limit"),
     ]);
+  // 3.4: what the receiver did about a lost SDR
+  const h = r.health || {};
+  if (h.recovery_limit)
+    rows.push(
+      [
+        "Restarts for a lost SDR",
+        `${h.recovery_restarts} of ${h.recovery_limit} now, ${h.recovery_month} in 30 days` +
+          (h.recovery ? "" : ". Recovery is turned off there"),
+      ],
+      ["Restarts of its computer for it", `${h.recovery_reboots} in 30 days`],
+      ["Resets of a USB port", `${h.recovery_resets} in 30 days`],
+    );
   for (const s of r.sdrs)
     rows.push([
       s.name,

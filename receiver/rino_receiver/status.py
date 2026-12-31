@@ -28,7 +28,7 @@ import urllib.parse
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, build, gps
+from . import __version__, build, gps, rescue
 
 log = logging.getLogger("status")
 LOCAL = [
@@ -185,6 +185,7 @@ def facts(cfg, runner, uplink, remote):
         **(
             {"gps": {**gps_facts(), "trail": bool(cfg.trail_password)}} if cfg.mobile else {}
         ),  # 3.2: how it is, not where
+        "recovery": {k: v for k, v in health.items() if k.startswith("recovery")},  # 3.4
         "sdrs_set_up": len(sdrs),
         "sdrs_working": sum(s["works"] for s in sdrs),
         "sdrs": sdrs,
@@ -196,6 +197,53 @@ def facts(cfg, runner, uplink, remote):
             "longest_recording_s": cfg.max_s,
         },
     }
+
+
+def rows(*pairs):
+    """Writes a list of names and values.
+
+    Args:
+        pairs: (name, value, whether it is a problem).
+    """
+    return (
+        "<dl>"
+        + "".join(
+            f"<dt>{html.escape(str(a))}</dt><dd{' class=bad' if bad else ''}>{html.escape(str(b))}</dd>"
+            for a, b, bad in pairs
+        )
+        + "</dl>"
+    )
+
+
+def recovery(h):
+    """3.4: writes how the recovery of lost SDRs stands.
+
+    Args:
+        h: What Rescue.info() returned, or nothing if the service does not run.
+
+    Returns:
+        Parts of the page.
+    """
+    if not h:
+        return []
+    said = rescue.words(h)
+    return [
+        f"<p class=bad><b>{html.escape(said)}</b></p>" if said else "",
+        rows(
+            (
+                "Recovery",
+                "automatic" if h["recovery"] else "turned off",
+                False,
+            ),
+            (
+                "Restarts for a lost SDR",
+                f"{h['recovery_restarts']} of {h['recovery_limit']}, {h['recovery_month']} in 30 days",
+                h["recovery_restarts"] >= h["recovery_limit"],
+            ),
+            ("Restarts of this computer for it", f"{h['recovery_reboots']} in 30 days", False),
+            ("Resets of a USB port", f"{h['recovery_resets']} in 30 days", False),
+        ),
+    ]
 
 
 def gps_facts():
@@ -291,21 +339,6 @@ def page(f):
             x: Any value.
         """
         return html.escape(str(x))
-
-    def rows(*pairs):
-        """Writes a list of names and values.
-
-        Args:
-            pairs: (name, value, whether it is a problem).
-        """
-        return (
-            "<dl>"
-            + "".join(
-                f"<dt>{e(a)}</dt><dd{' class=bad' if bad else ''}>{e(b)}</dd>"
-                for a, b, bad in pairs
-            )
-            + "</dl>"
-        )
 
     # Short names, and the words for the state of the connection.
     c, pc, st, now = f["connection"], f["computer"], f["settings"], f["time"]
@@ -416,6 +449,7 @@ def page(f):
         ),
         "</section><section><h2>SDRs</h2>"
         f"<p class='big {'good' if works == n else 'bad'}'>{works} of {n} working</p>",
+        *recovery(f["recovery"]),
         rows(
             ("Frequencies", sum(len(s["channels"]) for s in f["sdrs"]), False),
             (

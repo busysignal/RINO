@@ -1,4 +1,4 @@
-# RINO 3.3.0 - Repeater Input Network Observatory
+# RINO 3.4.0 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -39,6 +39,7 @@ These are the values the software is set up with.
 | Login needed for the map and all data | Always | Cannot be turned off |
 | Authenticator app codes (MFA) | Required for Super Admins and Super Users, optional for read only. In lab mode not required | Admin page, or `server.conf [access]` |
 | Shared password without a user name | None, until a Super Admin makes one. Read only, ends after 30 days | Admin page |
+| Lost SDR | The receiver resets the USB port, restarts its service 7 times in an hour, then the computer | `receiver.conf [recovery]` |
 | Receivers' settings from the dashboard | Allowed. Each site can refuse | `receiver.conf [remote]` |
 | Uptime and heartbeats | Kept for 30 days | `server.conf [receivers]` |
 | Log with network addresses | Kept for 400 days | `server.conf [logging]` |
@@ -701,6 +702,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 | "The gain is too high" | Lower `gain`, or `lna_gain` and `vga_gain`. |
 | "samples were dropped" | The PC or board is too slow, too hot or short of power. Run `sudo rino-receiver --benchmark`. Use RTL-SDR instead of HackRF, or a faster PC. |
 | "clock is off by" on the map | Run `timedatectl` at the site and turn on network time. |
+| An SDR drops off now and then | The receiver brings it back by itself, up to restarting the computer, and reports it: [docs/DEVICES.md](docs/DEVICES.md), section 7. Look at power supply and cable all the same. |
 | An RTL-SDR Blog V4L (Lite) does not work | It needs the driver 2.0.3 or later. Ubuntu 26.04 and Raspberry Pi OS have 2.0.2, which knows the V4 but not the V4L. Use another dongle, or follow the V4L instructions at rtl-sdr.com: that driver then gets no updates from the system. |
 
 ## 10. Security
@@ -710,7 +712,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
 - Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
 - A client asks to join with an invitation. One without can at most wait in a separate, short list, if you allow it, and can never take the place of a known receiver. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
-- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.3.0 there are no keys yet, so nothing is checked.**
+- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.4.0 there are no keys yet, so nothing is checked.**
 - Changes are accepted only from the server's own pages. Receivers and addresses have limits, and a receiver that behaves can always get through. The Health section counts what was refused.
 - The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
 - Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).
@@ -733,7 +735,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 ## 12. Files
 
 ```
-receiver/  install.sh, receiver.conf.example, mobile.conf.example, rino-receiver.service
+receiver/  install.sh, receiver.conf.example, mobile.conf.example, rino-receiver.service, rino-rescue.service
 receiver/rino_receiver/
     config.py     reads and checks receiver.conf
     sources.py    RTL-SDR, HackRF, SoapySDR and simulated radios
