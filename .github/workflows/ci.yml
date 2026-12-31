@@ -181,9 +181,11 @@ jobs:
           $S bash install-server.sh --lab "$IP" --yes
           P=$($S openssl x509 -in /etc/rino/lab/ca.pem -noout -fingerprint -sha256 | sed 's/.*=//')
           INVITE=$($S rino-ctl receiver invite CAR-01 --mobile | sed -n 's/^The invitation.*once:  //p')
+          # Ubuntu 26.04 does not start chrony in a container. On a real computer it does.
+          $C sh -c 'mkdir -p /etc/systemd/system/chrony.service.d && printf "[Unit]\nConditionVirtualization=\n" >/etc/systemd/system/chrony.service.d/test.conf'
           $C bash install-mobile.sh --lab "$IP" --fingerprint "$P" --yes --sim --id CAR-01 --invite "$INVITE"
           $C grep -q '^enabled = yes' /etc/rino/receiver.conf && $C grep -q '^\[trail\]' /etc/rino/receiver.conf
-          $C systemctl is-active gpsd chrony
+          $C systemctl is-active gpsd chrony && $C chronyc tracking
           $S rino-ctl receiver accept CAR-01 "$($S rino-ctl receiver waiting | sed -n 's/^CAR-01 .*code \([A-Z2-7-]*\) .*/\1/p')"
           sleep 25
           $C curl -fsk https://127.0.0.1:8443/status.json | tee /dev/stderr | grep '"connected": true'
@@ -195,7 +197,7 @@ jobs:
           gpsdctl add "$(cat /run/pts)"
           for i in $(seq 40); do curl -fsk https://127.0.0.1:8443/status.json | grep -q '"state": "ok"' && break; sleep 1; done
           curl -fsk https://127.0.0.1:8443/status.json | grep '"state": "ok"' || { journalctl -u gpsd -n 30; exit 1; }
-          chronyc sources | tee /dev/stderr | grep GPS || { systemctl status chrony --no-pager; journalctl -u chrony -u gpsd -n 60 --no-pager; ls -la /run/chrony /etc/chrony /etc/chrony/*.d; cat /etc/chrony/chrony.conf; exit 1; }
+          chronyc sources | tee /dev/stderr | grep GPS
       - name: a recording has its place, and the trail comes when somebody asks
         shell: docker exec -w /src server bash -e {0}
         run: |
