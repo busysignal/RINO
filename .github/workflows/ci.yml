@@ -239,18 +239,23 @@ jobs:
           TOKEN=$(rino-ctl receiver add LAB-01 --position=40,-73 | sed -n 's/^token = //p')
           bash install-client.sh --lab 127.0.0.1 --fingerprint "$P" --yes --sim --id LAB-01 --position=40,-73 --token "$TOKEN"
           cd /etc/rino
-          sed -i 's/^#restarts = .*/restarts = 3/; s/^#first_minutes = .*/first_minutes = 0.4/; s/^#every_minutes = .*/every_minutes = 0.4/; s/^#usb_reset_seconds = .*/usb_reset_seconds = 5/; s/^#reboot_not_before_minutes = .*/reboot_not_before_minutes = 0/; s/^#stable_minutes = .*/stable_minutes = 1/; 0,/^#sim_gone.*/s##sim_gone = /var/lib/rino-receiver/gone#' receiver.conf
+          sed -i 's/^#restarts = .*/restarts = 3/; s/^#first_minutes = .*/first_minutes = 0.4/; s/^#every_minutes = .*/every_minutes = 0.4/; s/^#usb_reset_seconds = .*/usb_reset_seconds = 5/; s/^#reboot_not_before_minutes = .*/reboot_not_before_minutes = 0/; s/^#stable_minutes = .*/stable_minutes = 1/; s#^\[sdr\([12]\)\]#&\nsim_gone = /var/lib/rino-receiver/gone\1#' receiver.conf
           rino-receiver --check-config
-          grep -A200 '^\[sdr1\]' receiver.conf | grep -m1 sim_gone
+          grep -c '^sim_gone' receiver.conf | grep -x 2
           systemctl is-active rino-rescue.path
           systemctl restart rino-receiver
           EOF
-      - name: the SDR is unplugged
+      - name: one of two SDRs is unplugged - one restart, and the other goes on
+        run: |
+          for i in $(seq 30); do docker exec rino cat /var/lib/rino-receiver/rescue/state.json 2>/dev/null | grep -q 'sdr2|sim' && break; sleep 1; done
+          docker exec rino touch /var/lib/rino-receiver/gone1
+          sleep 110
+          docker exec rino journalctl -u rino-receiver -n 400 --no-pager | grep "rescue" | tee /dev/stderr | grep -c "restarting the RINO service" | grep -x 1
+          docker exec rino curl -fsk https://127.0.0.1:8443/ | grep "1 of 2 working"
+      - name: the other one is unplugged, too
         run: |
           state() { docker exec rino cat /var/lib/rino-receiver/rescue/state.json; }
-          for i in $(seq 30); do state 2>/dev/null | grep -q 'sdr1|sim' && break; sleep 1; done
-          state | grep 'sdr1|sim'
-          docker exec rino touch /var/lib/rino-receiver/gone
+          docker exec rino touch /var/lib/rino-receiver/gone2
           # It restarts the service 3 times, and then the system. That ends the container.
           for i in $(seq 100); do
             [ "$(docker inspect -f '{{.State.Running}}' rino)" = true ] || break
@@ -259,7 +264,7 @@ jobs:
           done
           grep -E "rescue|Done|Not done" /tmp/log | cut -c1-200
           test "$(docker inspect -f '{{.State.Running}}' rino)" = false
-          test "$(grep -c 'restarting the RINO service' /tmp/log)" = 3
+          test "$(grep -c 'restarting the RINO service' /tmp/log)" = 4 # with the one from before
       - name: after the restart it still knows, and it recovers
         run: |
           docker start rino && sleep 45
@@ -267,9 +272,9 @@ jobs:
           docker exec rino curl -fsk https://127.0.0.1:8443/ | grep "still no SDR works"
           health() { docker exec rino runuser -u rino -- python3 -c "import sqlite3; print(sqlite3.connect('/var/lib/rino/rino.db', timeout=20).execute('SELECT health FROM receivers').fetchone()[0])"; }
           health | tee /dev/stderr | grep '"recovery_restarts": 3'
-          docker exec rino rm /var/lib/rino-receiver/gone
+          docker exec rino sh -c 'rm /var/lib/rino-receiver/gone?'
           sleep 150
-          health | tee /dev/stderr | grep -E '"recovery_restarts": 0' | grep '"recovery_month": 3' | grep '"recovery_reboots": 1'
+          health | tee /dev/stderr | grep -E '"recovery_restarts": 0' | grep '"recovery_month": 4' | grep '"recovery_reboots": 1'
 
   upgrade:
     # 2.7: from an earlier version to this one, back, and forward again, with settings of the user's own.
