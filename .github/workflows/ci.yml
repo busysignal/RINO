@@ -195,7 +195,7 @@ jobs:
           gpsdctl add "$(cat /run/pts)"
           for i in $(seq 40); do curl -fsk https://127.0.0.1:8443/status.json | grep -q '"state": "ok"' && break; sleep 1; done
           curl -fsk https://127.0.0.1:8443/status.json | grep '"state": "ok"' || { journalctl -u gpsd -n 30; exit 1; }
-          chronyc sources | tee /dev/stderr | grep GPS
+          chronyc sources | tee /dev/stderr | grep GPS || { systemctl status chrony --no-pager; journalctl -u chrony -u gpsd -n 60 --no-pager; ls -la /run/chrony /etc/chrony /etc/chrony/*.d; cat /etc/chrony/chrony.conf; exit 1; }
       - name: a recording has its place, and the trail comes when somebody asks
         shell: docker exec -w /src server bash -e {0}
         run: |
