@@ -14,13 +14,10 @@ sys.path[:0] = [os.path.join(ROOT, "receiver"), os.path.join(ROOT, "server")]
 from rino_receiver import config as client  # noqa: E402
 from rino_receiver import conffile  # noqa: E402
 
-try:
-    from rino_server import config as server
-except ImportError:  # Ubuntu 22.04 is only for receivers
-    server = None
+from rino_server import config as server  # noqa: E402
 
 # 3.2: "mobile" is the settings file of a mobile client. The program is the same.
-SIDES = [("receiver", client), ("mobile", client)] + ([("server", server)] if server else [])
+SIDES = [("receiver", client), ("mobile", client)] + [("server", server)]
 
 
 def text_of(side, end="example"):

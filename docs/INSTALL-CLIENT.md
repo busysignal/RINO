@@ -1,6 +1,6 @@
 # Install a client
 
-A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC with Ubuntu 22.04, 24.04 or 26.04, or a Raspberry Pi with one of these or the present Raspberry Pi OS, 64-bit (for a HackRF: a PC). Repeat this at each site. **The server comes first, and is installed separately: [INSTALL-SERVER.md](INSTALL-SERVER.md).**
+A client, also called a receiver, is a computer with 1 to 3 SDRs at a site: a PC with Ubuntu 26.04 or later, or a Raspberry Pi with that or Raspberry Pi OS from Debian 13 on, all 64-bit (for a HackRF: a PC). Repeat this at each site. **The server comes first, and is installed separately: [INSTALL-SERVER.md](INSTALL-SERVER.md).**
 
 **A receiver in a car, with a GPS, has an installer and a guide of its own: [MOBILE.md](MOBILE.md).**
 
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client
 | `--id`, `--name`, `--position`, `--sim` | Answers in advance: they are not asked again |
 | `--channels 441.625:162.2,144.61:162.2` | What to listen to: one frequency and tone for each SDR |
 | `--soapy` | Also for Airspy, SDRplay and others |
-| `--release v3.2.0` | This release, not the newest |
+| `--release v3.3.0` | This release, not the newest |
 | `--dry-run`, `--yes`, `--rollback` | As on the server |
 
 ## 3. What the installer asks

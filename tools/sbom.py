@@ -3,7 +3,7 @@
 Use: python3 tools/sbom.py
 
 The Ubuntu packages are installed by apt and get their updates from Ubuntu. Their versions are
-those RINO was tested with, or the installed ones if this runs on Ubuntu 24.04.
+those RINO was tested with, or the installed ones if this runs on Ubuntu 26.04.
 """
 
 import hashlib
@@ -16,17 +16,19 @@ import uuid
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # package: (version tested, licence, used by)
 UBUNTU = {
-    "python3": ("3.12.3", "PSF-2.0", "server, receiver"),
-    "python3-numpy": ("1:1.26.4+ds-6ubuntu1", "BSD-3-Clause", "server, receiver"),
-    "python3-aiohttp": ("3.9.1-1ubuntu0.1", "Apache-2.0", "server"),
-    "nginx": ("1.24.0-2ubuntu7.23", "BSD-2-Clause", "server"),
-    "certbot": ("2.9.0-1ubuntu0.1", "Apache-2.0", "server"),
-    "openssl": ("3.0.13-0ubuntu3.18", "Apache-2.0", "server"),
-    "gnupg": ("2.4.4-2ubuntu17.7", "GPL-3.0-or-later", "server"),
-    "curl": ("8.5.0-2ubuntu10.17", "curl", "server"),
-    "python3-requests": ("2.31.0+dfsg-1ubuntu1.2", "Apache-2.0", "receiver"),
-    "rtl-sdr": ("2.0.1-2build1", "GPL-2.0-or-later", "receiver"),
-    "hackrf": ("2023.01.1-9build1", "GPL-2.0-or-later", "receiver"),
+    "python3": ("3.14.3-0ubuntu2", "PSF-2.0", "server, receiver"),
+    "python3-numpy": ("1:2.3.5+ds-3ubuntu1", "BSD-3-Clause", "server, receiver"),
+    "python3-aiohttp": ("3.13.3-3ubuntu1", "Apache-2.0", "server"),
+    "nginx": ("1.28.3-2ubuntu1.16", "BSD-2-Clause", "server"),
+    "certbot": ("4.0.0-4ubuntu0.1", "Apache-2.0", "server"),
+    "openssl": ("3.5.5-1ubuntu3.8", "Apache-2.0", "server"),
+    "gnupg": ("2.4.8-4ubuntu3.2", "GPL-3.0-or-later", "server"),
+    "curl": ("8.18.0-1ubuntu2.9", "curl", "server"),
+    "python3-requests": ("2.32.5+dfsg-1ubuntu1.1", "Apache-2.0", "receiver"),
+    "rtl-sdr": ("2.0.2-2build1", "GPL-2.0-or-later", "receiver"),
+    "gpsd": ("3.27.5-0.1", "BSD-2-Clause", "mobile receiver"),
+    "chrony": ("4.8-2ubuntu1", "GPL-2.0-only", "mobile receiver"),
+    "hackrf": ("2026.01.3-1", "GPL-2.0-or-later", "receiver"),
 }
 STATIC = "server/rino_server/static/"
 BUNDLED = (
@@ -50,13 +52,13 @@ def installed(name, known):
 
     Args:
         name: Name of the package.
-        known: Used if this is not Ubuntu 24.04.
+        known: Used if this is not Ubuntu 26.04.
 
     Returns:
         The version.
     """
     try:
-        if 'VERSION_ID="24.04"' in open("/etc/os-release").read():
+        if 'VERSION_ID="26.04"' in open("/etc/os-release").read():
             out = subprocess.run(
                 ["dpkg-query", "-W", "-f", "${Version}", name], capture_output=True, text=True
             )
@@ -95,7 +97,7 @@ def sbom():
                 "name": name,
                 "version": v,
                 "licenses": [{"license": {"name": licence}}],
-                "purl": f"pkg:deb/ubuntu/{name}@{v.replace('+', '%2B').replace(':', '%3A')}?distro=noble",
+                "purl": f"pkg:deb/ubuntu/{name}@{v.replace('+', '%2B').replace(':', '%3A')}?distro=resolute",
                 "properties": [
                     {"name": "used by", "value": used},
                     {"name": "supplied", "value": "by Ubuntu, not in this package"},

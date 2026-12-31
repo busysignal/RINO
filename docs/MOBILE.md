@@ -23,7 +23,7 @@ A mobile client is a receiver in a car: a computer with 1 to 3 SDRs, a USB GPS r
 
 ## 2. What you need
 
-- **Computer:** a laptop with Ubuntu 22.04, 24.04 or 26.04, or a Raspberry Pi 4 or 5 with Ubuntu or the present Raspberry Pi OS (64-bit). For a HackRF: a laptop, not a Raspberry Pi.
+- **Computer:** a laptop with Ubuntu 26.04 or later, or a Raspberry Pi 4 or 5 with that or Raspberry Pi OS from Debian 13 on (64-bit). For a HackRF: a laptop, not a Raspberry Pi.
 - **GPS:** a USB GPS receiver that Linux shows as a serial port. Nearly all do, for example those with a u-blox chip. It needs a view of the sky: on the roof or behind the windshield.
 - **SDRs** with antennas for the car, as at a fixed site.
 - **Mobile data.** There is no upload limit in the settings of a mobile client.

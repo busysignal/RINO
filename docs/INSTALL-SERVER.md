@@ -1,6 +1,6 @@
 # Install the server
 
-One computer with Ubuntu 24.04 or 26.04: the website with the map, and the place where all clients report. **The computers with SDRs are installed separately: [INSTALL-CLIENT.md](INSTALL-CLIENT.md).**
+One computer with Ubuntu 26.04 or later: the website with the map, and the place where all clients report. **The computers with SDRs are installed separately: [INSTALL-CLIENT.md](INSTALL-CLIENT.md).**
 
 ## 1. Before you begin
 
@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v3.2.0` | This release, not the newest |
+| `--release v3.3.0` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 

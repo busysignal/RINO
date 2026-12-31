@@ -30,7 +30,7 @@ bash demo/run-demo.sh          # the whole system with five simulated sites
 
 [docs/STYLE.md](docs/STYLE.md) says how the code looks and how it is commented: a description for every function, and a comment for every step. These rules come on top:
 
-- Python 3.10 for the receiver and 3.12 for the server. Only packages that Ubuntu ships: a new dependency needs a reason in the pull request, and a line in `tools/sbom.py`.
+- Python 3.13 (Raspberry Pi OS) for the receiver and 3.14 (Ubuntu 26.04) for the server. Only packages that Ubuntu ships: a new dependency needs a reason in the pull request, and a line in `tools/sbom.py`.
 - Short functions, plain English, comments that say *why*.
 - Nothing that waits for a disk or computes for long runs on the server's event loop. Use `self.read`, `self.write` or `self.media`.
 - One `self.write(work)` is one transaction. Files are removed only after it has been committed.
