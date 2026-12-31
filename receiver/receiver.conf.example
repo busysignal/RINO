@@ -14,6 +14,9 @@
 #  are new and keeps all your values. Lines with #~ are notes that RINO makes
 #  itself, for example when a setting was changed on the website. All options
 #  with the values in use:   sudo rino-receiver --options
+#
+#  This is a client at a fixed place. The file of a mobile client, in a car
+#  with a GPS, has the sections [gps] and [trail] more: mobile.conf.example
 # =====================================================================
 
 
@@ -313,6 +316,8 @@ iq_rate = 24000
 #sim_radios = 0
 # Frequency error of the pretend SDR, in ppm
 #sim_error = 0
+# 3.2: the signal is this many dB weaker at its beginning and end, as if one drove past the transmitter.
+#sim_drive = 0
 
 
 # ---------------------------------------------------------------------

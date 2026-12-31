@@ -241,10 +241,15 @@ def heartbeat(b, site, now):
     if h:
         health["clock_synced"] = boolean(h.get("clock_synced"), "clock_synced")
         health["cellular"] = boolean(h.get("cellular"), "cellular") or False
+    mobile = boolean(b.get("mobile"), "mobile") or False
+    if mobile:  # whether its GPS works, not where it is
+        health["gps"] = text(b.get("gps"), "gps", 20) or "none"
     return {
         "name": text(b.get("name"), "name", 80) or site,
-        "lat": number(b.get("lat"), "lat", -90, 90, True),
-        "lon": number(b.get("lon"), "lon", -180, 180, True),
+        "mobile": mobile,
+        # 3.2: a mobile client says nothing about its place here
+        "lat": None if mobile else number(b.get("lat"), "lat", -90, 90, True),
+        "lon": None if mobile else number(b.get("lon"), "lon", -180, 180, True),
         "received": now,
         "clock_error": round(number(b.get("time"), "time", 0, 1e11, True) - now, 2),
         "version": text(b.get("version"), "version", 20),
@@ -431,6 +436,48 @@ def fingerprint(v):
     return out
 
 
+PATH_POINTS = 3000
+
+
+def path(v):
+    """3.2: checks where a mobile client was during a recording.
+
+    Args:
+        v: [[seconds since the start, latitude, longitude, SNR or null, age of the GPS reading or null], ...]
+
+    Returns:
+        The same, rounded, or None.
+
+    Raises:
+        HTTPBadRequest: If it is something else.
+    """
+    if v is None:
+        return None
+    if not isinstance(v, list) or len(v) > PATH_POINTS:
+        raise bad(f"path must be a list of at most {PATH_POINTS} points")
+    out = []
+    for p in v:
+        if not isinstance(p, list) or len(p) != 5:
+            raise bad("a point of the path has five values")
+        t, snr, age = (
+            number(p[0], "path time", -60, 1e6, True),
+            number(p[3], "path SNR", -300, 300),
+            number(p[4], "path age", 0, 1e9),
+        )
+        lat = number(p[1], "path latitude", -90, 90, True)
+        lon = number(p[2], "path longitude", -180, 180, True)
+        out.append(
+            [
+                round(t, 1),
+                round(lat, 6),
+                round(lon, 6),
+                None if snr is None else round(snr, 1),
+                None if age is None else round(age, 1),
+            ]
+        )
+    return out or None
+
+
 def reception(b, site, id_re):
     """Checks a report of a signal.
 
@@ -476,6 +523,7 @@ def reception(b, site, id_re):
     }
     for k in ("snr_db", "snr_max_db", "snr_avg_db", "rssi_dbfs", "offset_hz"):
         r[k] = number(b.get(k), k, -1e6, 1e6)
+    r["path"], r["typed"] = path(b.get("path")), boolean(b.get("typed"), "typed") or False  # 3.2
     # A final report must not contradict itself.
     if final and r["end"] is not None:
         if r["end"] < r["start"]:

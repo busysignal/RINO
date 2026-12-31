@@ -1,6 +1,6 @@
 # Adding a receiver, on one page
 
-Two people do it together: a **Super Admin** of the website, and the **operator** at the site. It takes about 15 minutes, and a phone call at the end helps.
+Two people do it together: a **Super Admin** of the website, and the **operator** at the site. A phone call at the end helps.
 
 ![Flow chart: who does what, and what is shared](add-a-receiver.svg)
 
@@ -17,7 +17,9 @@ Two people do it together: a **Super Admin** of the website, and the **operator*
 ## What you need
 
 - **Super Admin:** a login, and the authenticator app.
-- **Operator:** a computer with Ubuntu and `sudo` rights, internet access, the SDRs with their antennas, and the position of the antenna. For a HackRF: a PC, not a Raspberry Pi. No login for the website is needed.
+- **Operator:** a computer with Ubuntu, or a Raspberry Pi with Ubuntu or Raspberry Pi OS, and `sudo` rights, internet access, the SDRs with their antennas, and the position of the antenna. For a HackRF: a PC, not a Raspberry Pi. No login for the website is needed.
+
+**A receiver in a car:** the same way, but choose **Mobile** under **Add a receiver**. The operator plugs in a USB GPS, too, and there is no position to check: [MOBILE.md](MOBILE.md).
 
 ## If something goes wrong
 

@@ -92,7 +92,11 @@ function siteRow(r) {
       STATUS[r.status] || r.status,
       r.reason ? el("div", {className: "small", textContent: r.reason}) : null,
     ),
-    el("td", {className: "num"}, place(r.status === "pending" ? {lat: null} : r)),
+    el(
+      "td",
+      {className: "num"},
+      r.mobile ? "Mobile" : place(r.status === "pending" ? {lat: null} : r),
+    ),
     el(
       "td",
       {className: "num"},
@@ -104,7 +108,9 @@ function siteRow(r) {
             title: "Show this place on OpenStreetMap",
             href: `https://www.openstreetmap.org/?mlat=${r.reported.lat}&mlon=${r.reported.lon}#map=17/${r.reported.lat}/${r.reported.lon}`,
           })
-        : "None yet",
+        : r.mobile
+          ? "Not sent"
+          : "None yet",
     ),
     el("td", {}, r.version || ""),
     el(
@@ -113,6 +119,15 @@ function siteRow(r) {
       el(
         "div",
         {className: "actions"},
+        !a &&
+          r.mobile &&
+          el("button", {
+            textContent: "Approve",
+            onclick: () => {
+              if (confirm(`Approve the mobile receiver ${r.site_id}?`))
+                siteAction("approve", r.site_id);
+            },
+          }),
         !a &&
           seen &&
           el("button", {
@@ -201,8 +216,8 @@ async function renewToken(site) {
 function review(w) {
   const field = (id, value) =>
     el("input", {id, inputMode: "decimal", autocomplete: "off", required: true, value});
-  const lat = field("rlat", w.lat.toFixed(5)),
-    lon = field("rlon", w.lon.toFixed(5));
+  const lat = field("rlat", w.mobile ? "0" : w.lat.toFixed(5)),
+    lon = field("rlon", w.mobile ? "0" : w.lon.toFixed(5));
   const same = el("input", {id: "rcode", type: "checkbox", required: true});
   const out = el("p", {className: "result"}),
     area = el("div", {className: "pickmap"}),
@@ -271,17 +286,28 @@ function review(w) {
       w.known
         ? el("p", {
             className: "warn",
-            textContent: `${w.site_id} exists already. Its present token stops working, and this client takes its place. Its approved position stays, unless you change it here.`,
+            textContent: `${w.site_id} exists already. Its present token stops working, and this client takes its place. ${w.mobile ? "From now on it is a mobile one." : "Its approved position stays, unless you change it here."}`,
           })
         : null,
-      area,
-      el(
-        "div",
-        {className: "grid"},
-        el("div", {}, el("label", {htmlFor: "rlat", textContent: "Latitude of the antenna"}), lat),
-        el("div", {}, el("label", {htmlFor: "rlon", textContent: "Longitude"}), lon),
-      ),
-      moved,
+      w.mobile
+        ? el("p", {
+            textContent:
+              "Mobile: it has a GPS and no fixed place. Only Super Admins and Super Users see what it records.",
+          })
+        : area,
+      !w.mobile &&
+        el(
+          "div",
+          {className: "grid"},
+          el(
+            "div",
+            {},
+            el("label", {htmlFor: "rlat", textContent: "Latitude of the antenna"}),
+            lat,
+          ),
+          el("div", {}, el("label", {htmlFor: "rlon", textContent: "Longitude"}), lon),
+        ),
+      !w.mobile && moved,
       out,
       el(
         "div",
@@ -297,6 +323,7 @@ function review(w) {
   });
   document.body.append(box);
   box.showModal();
+  if (w.mobile) return;
   words();
   map = L.map(area).setView([w.lat, w.lon], 15);
   L.tileLayer(state.tiles.url, {
@@ -404,6 +431,7 @@ function drawWaiting() {
 function inviteFor(w) {
   $("is").value = w.site_id;
   $("in").value = w.name;
+  $("ik").value = w.mobile ? "mobile" : "fixed";
   $("is").scrollIntoView({block: "center"});
   $("is").focus();
 }
@@ -451,12 +479,14 @@ function drawClients(id, list) {
           el(
             "td",
             {className: "num"},
-            el("a", {
-              target: "_blank",
-              rel: "noreferrer",
-              textContent: place(w),
-              href: `https://www.openstreetmap.org/?mlat=${w.lat}&mlon=${w.lon}#map=17/${w.lat}/${w.lon}`,
-            }),
+            w.mobile
+              ? "Mobile"
+              : el("a", {
+                  target: "_blank",
+                  rel: "noreferrer",
+                  textContent: place(w),
+                  href: `https://www.openstreetmap.org/?mlat=${w.lat}&mlon=${w.lon}#map=17/${w.lat}/${w.lon}`,
+                }),
           ),
           el(
             "td",
@@ -1013,6 +1043,7 @@ onSubmit($("invite"), async (f) => {
     name: e.name.value,
     channels: e.channels.value,
     days: Number(e.days.value),
+    mobile: e.kind.value === "mobile", // 3.2
   };
   let r;
   try {

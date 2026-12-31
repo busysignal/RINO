@@ -398,6 +398,7 @@ class Simulator:
         # 2.6: how many of the pretend transmitters take turns, and this SDR's own frequency error.
         self.radios = RADIOS[: int(o.get("sim_radios", 0))]
         self.error = float(o.get("sim_error", 0)) * cfg.channels[0][0] / 1e6
+        self.drive = float(o.get("sim_drive", 0))  # 3.2: dB, as if it drove past the transmitter
         self.rng = np.random.default_rng()
         self.t0, self.pos = time.time(), 0
 
@@ -416,6 +417,8 @@ class Simulator:
         now = self.t0 + self.pos / self.cfg.sample_rate
         # All pretend radios with the same settings send at the same moments.
         since = (now % self.period) - self.delay
+        way = abs(2 * min(max(since / self.length, 0), 1) - 1)  # 1 at both ends, 0 in the middle
+        amp = self.amp * 10 ** (-self.drive * way / 20)
         if self.radios and -self.n / self.cfg.sample_rate < since < self.length:
             # The same one at all sites: it follows from the time.
             x = x + synth_radio(
@@ -426,7 +429,7 @@ class Simulator:
                 round(since * self.cfg.sample_rate),
                 self.tone,
                 self.cfg.channels[0][0],
-                self.amp,
+                amp,
             )
         elif not self.radios and 0 <= since < self.length:
             x = x + synth_fm(
@@ -435,7 +438,7 @@ class Simulator:
                 self.offset,
                 self.pos,
                 ctcss=self.tone,
-                amplitude=self.amp,
+                amplitude=amp,
             )
         self.pos += self.n
         return x

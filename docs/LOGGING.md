@@ -25,6 +25,7 @@ RINO's log follows the technical parts of these documents:
 | Client asks to join, is accepted or refused | Site, code, network address, and who decided |
 | Position approved, quarantine, tokens made or revoked | Who, what. Never the token itself |
 | IQ recordings, reports and the log itself downloaded | Who, which, network address |
+| Trail of a mobile receiver: asked for, received, downloaded | Who, which day, network address |
 | Server started, log shortened, entries of an earlier version taken over | The server |
 
 Each entry has a number, the time (UTC, to the millisecond), who, network address, action, subject, detail, and two checksums. Passwords, codes, tokens and keys are never logged. nginx keeps its own access log with the network address of each request in `/var/log/nginx/` (Ubuntu deletes it after 14 days). Opening the map as a user, and playing audio, is only in that one.
@@ -48,10 +49,14 @@ Each entry has a number, the time (UTC, to the millisecond), who, network addres
 | Heartbeats | 30 days | `[receivers] heartbeat_keep_days` |
 | Revisions of settings | For good | They cannot be deleted |
 | Recordings and reports | 90 days or 20 GB; flagged ones for good | `[storage]` |
+| Trails of mobile receivers, at the car and on the server | 30 days | `[trail] keep_days`, `[receivers] trail_keep_days` |
+| Way during a mobile recording | As long as the report | |
 | Log at a receiver | For good | |
 | Known network addresses of users (for the login limits) | 90 days | |
 
 When the log is shortened, an entry says up to which number and with which last hash, so the rest can still be proven.
+
+**Trails and ways show where a person drove.** Only Super Admins and Super Users can see them. Tell the drivers.
 
 **Network addresses can be personal data.** RINO tells visitors on the login page that they are recorded. Decide whether 400 days is right for you, and what the law at your place asks for.
 

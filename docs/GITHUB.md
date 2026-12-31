@@ -9,9 +9,10 @@ The repository is public: no key and no GitHub account are needed. `sudo rino-up
 ```
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server.sh | sudo bash
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-mobile.sh | sudo bash
 ```
 
-The first line is for the server, the second for each client. Step by step: [INSTALL-SERVER.md](INSTALL-SERVER.md) and [INSTALL-CLIENT.md](INSTALL-CLIENT.md).
+The first line is for the server, the second for each client, the third for a client in a car ([MOBILE.md](MOBILE.md)). Step by step: [INSTALL-SERVER.md](INSTALL-SERVER.md) and [INSTALL-CLIENT.md](INSTALL-CLIENT.md).
 
 ## 2. Computers that still have a key
 
@@ -34,7 +35,7 @@ The settings files get all options of the new version, commented out; yours stay
 | Option | |
 |---|---|
 | `--yes` | Do not ask |
-| `--release v3.1.0` | Exactly this release |
+| `--release v3.2.0` | Exactly this release |
 | `client --setup` | Run the client's installer with an option. The same with `server`: `server --name W2DQ` |
 | `--setup` | Connect again, without a key if the repository is public |
 
@@ -46,7 +47,7 @@ Several clients from one computer: `for h in north south; do ssh -t $h sudo rino
 1. The change is on the branch `main`, with the new number in `server/rino_server/__init__.py`, `receiver/rino_receiver/__init__.py`, README.md and CHANGELOG.md. Claude can upload it there, or you do, with `git push`.
    Last of all: `python3 tools/manifest.py`. Once there are release keys, sign MANIFEST now: [SIGNING.md](SIGNING.md).
 2. Wait until the checks under **Actions** are green.
-3. Open https://github.com/busysignal/RINO/releases/new, enter the version as a new tag, such as `v3.1.0`, with **Target: main**, and click **Publish release**.
+3. Open https://github.com/busysignal/RINO/releases/new, enter the version as a new tag, such as `v3.2.0`, with **Target: main**, and click **Publish release**.
 
 **Until step 3, no server or client takes the new version.** A published release never changes: a correction gets a new number. GitHub then adds the packages and their checksums to the release by itself. The date in their names is the date in New York.
 

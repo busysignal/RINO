@@ -129,6 +129,11 @@ def main():
     r.add_argument(
         "--position", metavar="LAT,LON", help="the surveyed antenna position, for add and approve"
     )
+    r.add_argument(
+        "--mobile",
+        action="store_true",
+        help="with add and invite: a receiver in a car, with a GPS",
+    )
     r.add_argument("--reason", default="", help="why, for quarantine and isolate")
     r.add_argument(
         "--days", type=float, default=0, help="with invite: how long the invitation works"
@@ -562,9 +567,10 @@ def receiver(db, a, cfg):
         db.execute("BEGIN IMMEDIATE")
         text = enroll.new_invitation(db, site, ACTOR, a.days or enroll.INVITE_DAYS)
         db.execute("COMMIT")
+        how = "with install-mobile.sh, add" if a.mobile else "add"
         print(
             f"The invitation for {site}. It works once:  {text}\n\n"
-            f"New receiver:              add  --id {site} --invite {text}  to the installer's options\n"
+            f"New receiver:              {how}  --id {site} --invite {text}  to the installer's options\n"
             f"Receiver with RINO on it:  sudo rino-receiver --join --invite {text}"
         )
         return
@@ -576,7 +582,12 @@ def receiver(db, a, cfg):
             sys.exit("A site ID uses only letters, digits and dashes (2 to 32 characters).")
         if exists:
             sys.exit(f"{site} already exists. Use: receiver new-token {site}")
-        store.add_receiver(db, site, ACTOR, position)
+        if a.mobile:  # 3.2
+            store.add_receiver(db, site, ACTOR)
+            db.execute("UPDATE receivers SET mobile=1 WHERE site_id=?", (site,))
+            store.approve_receiver(db, site, ACTOR)
+        else:
+            store.add_receiver(db, site, ACTOR, position)
     elif a.action == "approve":
         try:
             store.approve_receiver(db, site, ACTOR, position)
@@ -608,7 +619,7 @@ def receiver(db, a, cfg):
             if a.overlap
             else "The present token no longer works.\n"
         )
-    elif not position:
+    elif not position and not a.mobile:
         print("After the receiver has connected, approve its position on the Admin page.\n")
     # In lab mode the receiver's installer fills in the address, because each network may need
     # another one.

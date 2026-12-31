@@ -66,8 +66,7 @@ def request(cfg):
     return {
         "site": cfg.site_id,
         "name": cfg.site_name,
-        "lat": cfg.lat,
-        "lon": cfg.lon,
+        **({"mobile": True} if cfg.mobile else {"lat": cfg.lat, "lon": cfg.lon}),  # 3.2
         "version": __version__,
         "token_sha256": token_hash(cfg.token),
         **({"invite": cfg.invite} if cfg.invite else {}),  # 3.0

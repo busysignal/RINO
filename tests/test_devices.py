@@ -344,7 +344,10 @@ def test_rights_of_every_role_on_every_route(tmp_path):
             ):
                 status, a = await who(url, {} if r.method == "POST" else None)
                 if status not in (403, 302) and not (
-                    status == 404 and "analysis" in path and name != "sue"
+                    # 3.2: the way of a recording exists only for Super Admins and Super Users
+                    status == 404
+                    and ("analysis" in path or path.endswith("/path"))
+                    and name != "sue"
                 ):
                     got[name].add((r.method, path))
         read = {
@@ -373,6 +376,8 @@ def test_rights_of_every_role_on_every_route(tmp_path):
             ("GET", "/api/devices.csv"),
             ("GET", "/api/device/{site}"),
             ("GET", "/api/device/{site}/report.csv"),
+            ("GET", "/api/device/{site}/trail/{day}"),
+            ("GET", "/api/reception/{id}/path"),
         } | {x for x in got["sue"] if "/api/analysis" in x[1]}
         # 2.6: the Signal Analysis page exists only for Super Admins and Super Users.
         assert len({x for x in got["sue"] if "analysis" in x[1]}) == 11

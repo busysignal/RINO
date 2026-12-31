@@ -93,6 +93,12 @@ class Config:
     status_allow: list = field(default_factory=list)  # networks; empty = all private ones
     cellular: bool = False  # 2.6: on mobile data. Then daily_limit_gb counts; 0 = no limit
     daily_limit_gb: float = 5
+    # 3.2: a mobile client, in a car. Then lat and lon are None, and gps.py knows where it is.
+    mobile: bool = False
+    gps_host: str = "127.0.0.1"
+    gps_port: int = 2947
+    gps_typed: tuple = None  # (latitude, longitude) for as long as there is no GPS
+    trail_password: str = ""
 
 
 def coordinate(text, what, limit, letters):
@@ -204,9 +210,12 @@ KNOWN = {
     "remote": "allow",
     "sdr": "enabled driver device frequency ctcss ctcss_tolerance report_without_tone squelch_db gain ppm "
     "sample_rate iq_rate lna_gain vga_gain amp antenna sim_period sim_length sim_delay sim_tone sim_snr "
-    "sim_radios sim_error",
+    "sim_radios sim_error sim_drive",
     "detection": "",
     "analysis": "",
+    # 3.2: only in a mobile client, see gps.py
+    "gps": "enabled device speed host port latitude longitude",
+    "trail": "password",
 }
 # 2.7: options that replace fixed values of the program. See conffile.tuned() for what the columns mean.
 TUNED = {
@@ -236,6 +245,9 @@ TUNED = {
     ("recording", "buffer_mb"): ("sources", "MAX_BUFFER", 48.0, 8, 1000, 1e6),
     ("upload", "retry_minutes"): ("uplink", "RETRY_S", 60.0, 1, 1440, 60),
     ("upload", "results_keep_days"): ("uplink", "KEEP_PRINTS_S", 30.0, 1, 365, 86400),
+    ("gps", "old_seconds"): ("gps", "OLD_S", 10.0, 3, 600, 1),
+    ("trail", "every_seconds"): ("gps", "EVERY_S", 2.5, 1, 600, 1),
+    ("trail", "keep_days"): ("gps", "KEEP_S", 30.0, 1, 3650, 86400),
     ("detection", "hang_seconds"): ("monitor", "HANG_S", 0.5, 0.05, 5, 1),
     ("detection", "tone_wait_seconds"): ("monitor", "NO_TONE_AFTER_S", 1.5, 0.5, 10, 1),
     ("detection", "tone_purity"): ("monitor", "MIN_PURITY", 0.45, 0.1, 0.95, 1),
@@ -256,6 +268,53 @@ MISSING = {
     "sdr.enabled": "yes",
     "site.name": "the site's ID",
 }
+
+
+def _gps(cp):
+    """3.2: reads what only a mobile client has.
+
+    Args:
+        cp: The parsed file, a ConfigParser.
+
+    Returns:
+        Values for Config.
+
+    Raises:
+        ConfigError: If one is wrong.
+    """
+    typed = [cp.get("gps", k, fallback="").strip() for k in ("latitude", "longitude")]
+    if any(typed) and not all(typed):
+        raise ConfigError("[gps] needs both latitude and longitude, or neither")
+    device = cp.get("gps", "device", fallback="auto").strip()
+    if not re.fullmatch(r"auto|/dev/[A-Za-z0-9._/-]{1,100}", device):
+        raise ConfigError("[gps] device must be auto, or a port such as /dev/ttyUSB0")
+    speed = cp.get("gps", "speed", fallback="auto").strip()
+    if speed != "auto" and speed not in SPEEDS:
+        raise ConfigError(f"[gps] speed must be auto or one of {', '.join(SPEEDS)}")
+    host = cp.get("gps", "host", fallback="127.0.0.1").strip()
+    if not re.fullmatch(r"[A-Za-z0-9.:-]{1,100}", host):
+        raise ConfigError("[gps] host is not the address of a computer")
+    port = cp.getint("gps", "port", fallback=2947)
+    if not 1 <= port <= 65535:
+        raise ConfigError("[gps] port must be from 1 to 65535")
+    password = cp.get("trail", "password", fallback="").strip()
+    if password and len(password) < 8:
+        raise ConfigError("[trail] password needs at least 8 characters")
+    return {
+        "mobile": True,
+        "gps_host": host,
+        "gps_port": port,
+        "gps_typed": (
+            coordinate(typed[0], "[gps] latitude", 90, "NS"),
+            coordinate(typed[1], "[gps] longitude", 180, "EW"),
+        )
+        if all(typed)
+        else None,
+        "trail_password": password,
+    }
+
+
+SPEEDS = ("4800", "9600", "19200", "38400", "57600", "115200")
 
 
 def _build(cp):
@@ -293,8 +352,11 @@ def _build(cp):
     site_id = need("site", "id").upper()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,31}", site_id):
         raise ConfigError("[site] id may use only letters, digits and dashes (2 to 32 characters)")
-    lat = coordinate(need("site", "latitude"), "[site] latitude", 90, "NS")
-    lon = coordinate(need("site", "longitude"), "[site] longitude", 180, "EW")
+    mobile = cp.getboolean("gps", "enabled", fallback=False)  # 3.2
+    lat = lon = None
+    if not mobile:
+        lat = coordinate(need("site", "latitude"), "[site] latitude", 90, "NS")
+        lon = coordinate(need("site", "longitude"), "[site] longitude", 180, "EW")
     if lat == 0 and lon == 0:
         raise ConfigError("[site] set latitude and longitude to where this receiver is installed")
 
@@ -471,6 +533,7 @@ def _build(cp):
     if invite and not re.fullmatch(r"[A-Z2-7-]{4,40}", invite):
         raise ConfigError("[server] invite is not an invitation such as K7QF-2MXA-LQ4T-WBCD")
     return Config(
+        **(_gps(cp) if mobile else {}),
         tuned=values,
         cellular=cp.getboolean("upload", "cellular", fallback=False),
         daily_limit_gb=limit,

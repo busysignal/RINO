@@ -584,18 +584,23 @@ def uptime(db, days, site=None):
     }
 
 
-def notices(db):
+def notices(db, mobile=False):
     """Changes of settings, for everybody who sees the map.
 
     Without names: those are in the device's own page.
+
+    Args:
+        db: Open database connection.
+        mobile: 3.2: whether to include mobile receivers.
     """
     return [
         dict(r)
         for r in db.execute(
             """SELECT site_id, rev, created, state, state_at, summary, frequencies
         FROM config_revisions WHERE created>? AND state NOT IN ('cancelled','superseded')
+        AND (? OR site_id NOT IN (SELECT site_id FROM receivers WHERE mobile=1))
         ORDER BY created DESC LIMIT 20""",
-            (time.time() - NOTICE_S,),
+            (time.time() - NOTICE_S, int(mobile)),
         )
     ]
 
@@ -706,6 +711,10 @@ def details(db, site, days, with_addresses):
         out["revisions"].append(c)
     if with_addresses:
         out["address"] = raw["last_ip"]
+    if raw["mobile"]:  # 3.2
+        from .trails import listing
+
+        out["trails"], out["trail_wanted"] = listing(db, site), raw["trail_wanted"]
     return out
 
 

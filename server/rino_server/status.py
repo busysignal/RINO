@@ -128,13 +128,18 @@ class Status:
             if as_json:
                 raise web.HTTPUnauthorized(text="please log in")
             raise web.HTTPFound("/")
-        f = await self.status_facts()
+        from .app import sees_mobile
+
+        f = await self.status_facts(sees_mobile(request["session"]))
         if as_json:
             return web.json_response(f, dumps=lambda x: json.dumps(x, indent=1))
         return web.Response(text=page(f), content_type="text/html")
 
-    async def status_facts(self):
+    async def status_facts(self, mobile=False):
         """Collects everything that the page shows.
+
+        Args:
+            mobile: 3.2: whether to list mobile receivers, too.
 
         Returns:
             A dictionary without positions, frequencies or addresses.
@@ -143,7 +148,7 @@ class Status:
         memory = dict(re.findall(r"^(\w+): +(\d+) kB", _word("/proc/meminfo"), re.M))
         total, free = int(memory.get("MemTotal", 0)), int(memory.get("MemAvailable", 0))
         up = _word("/proc/uptime").split()
-        sites = await self.read(store.receivers)
+        sites = [s for s in await self.read(store.receivers) if mobile or not s["mobile"]]
         return {
             "deployment": self.mark(),
             "brand": self.cfg.brand,

@@ -1,4 +1,4 @@
-"""Writes server.conf.known and receiver.conf.known: what the settings files of all versions looked like.
+"""Writes the files *.conf.known: what the settings files of all versions looked like.
 
 Use: python3 tools/confknown.py [--check]
 
@@ -96,12 +96,12 @@ def history(example, version, tags):
 
 
 def main():
-    """Writes both files, or checks them."""
+    """Writes the files, or checks them."""
     with open(os.path.join(ROOT, "server/rino_server/__init__.py")) as fh:
         version = re.search(r'"([0-9.]+)"', fh.read())[1]
     tags = {m[1] for t in git("tag").split() if (m := re.fullmatch(r"v([0-9.]+)(-phase1)?", t))}
     old = False
-    for name in ("server/server.conf", "receiver/receiver.conf"):
+    for name in ("server/server.conf", "receiver/receiver.conf", "receiver/mobile.conf"):
         text = json.dumps(history(name + ".example", version, sorted(tags, key=number)), indent=0)
         path = os.path.join(ROOT, name + ".known")
         if "--check" in sys.argv:

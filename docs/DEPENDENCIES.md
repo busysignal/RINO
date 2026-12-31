@@ -11,7 +11,11 @@ The full list with versions and checksums is in the release's `SBOM.json`. Make 
 | Ubuntu 24.04, 64-bit ARM (Raspberry Pi) | Expected | Yes | Same packages, but **not run on ARM hardware** |
 | Ubuntu 22.04, x86-64 or 64-bit ARM | No | Yes | Receiver tests run with Python 3.10 |
 | Newer Ubuntu versions | Expected | Expected | Tests also pass with Python 3.13, aiohttp 3.14.5, NumPy 2.5.3 and Requests 2.34.2 |
-| Debian, Raspberry Pi OS, 32-bit systems, others | No | No | May work. The installers warn |
+| Debian 13, x86-64 | No | Yes | Since 3.2. The installer is run on it with each release |
+| Raspberry Pi OS of 2025 or later (built on Debian 13), 64-bit | No | Yes, expected | Since 3.2. Its packages are those of Debian 13, but it was **not run on a Raspberry Pi** |
+| 32-bit systems, others | No | No | May work. The installers warn |
+
+New in 3.2, only on mobile clients: `gpsd`, which reads the GPS receiver, and `chrony`, which sets the clock from the internet or the GPS and takes the place of `systemd-timesyncd`. Both listen only on the computer itself.
 
 New in 2.0.2: `openssl` on clients, for the certificate of the status page, and `git`, only when installing from GitHub. New in 2.0: no new dependency. The glow on the map was written for RINO; Esri's ArcGIS software is not used.
 

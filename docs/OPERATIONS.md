@@ -13,6 +13,7 @@
 | "is not trusted: its position is waiting for approval" | Compare the reported position with where the antenna is, and approve it on the Admin page |
 | "is not trusted: reports a position N miles from the approved one" | Ask the site's operator. If the antenna was moved, approve the new position. If not, quarantine the site and replace its token |
 | "has been offline for N minutes" (from 2.5 minutes on, see the Devices page) | Power, internet, then `systemctl status rino-receiver` at the site. Its recordings wait there |
+| "GPS ..." of a mobile receiver | At the car: [MOBILE.md](MOBILE.md), section 7. A mobile receiver that is switched off gives no alert |
 | "the clock is not reliable" | At the site: `timedatectl`. Turn on network time, or allow 123/UDP outward |
 | "recordings wait for upload" | Slow or broken internet at the site, or the server refuses: see the log there |
 | "uploads were rejected and need attention" | At the site: `grep -h '"text"' /var/lib/rino-receiver/recordings/*.rejected`. Correct the cause, then `sudo rino-receiver --requeue` |

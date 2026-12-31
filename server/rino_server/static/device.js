@@ -120,6 +120,7 @@ async function openDevice(site, canEdit) {
     // One group of fields for each SDR.
     const parts = [
       facts(d),
+      trails(d, site, canEdit, show),
       progress(d, last, site, canEdit, show),
       form,
       revisions(d, canEdit && form),
@@ -187,6 +188,71 @@ function facts(d) {
       {},
       ...rows.flatMap(([a, b]) => [el("dt", {textContent: a}), el("dd", {textContent: b})]),
     ),
+  );
+}
+
+/**
+ * 3.2: lists the trails of a mobile receiver: where it drove on each day.
+ *
+ * @param {object} d The answer of /api/device/SITE.
+ * @param {string} site Site ID.
+ * @param {boolean} canEdit Whether to offer the button that asks for them.
+ * @param {function()} again Draws the window again.
+ * @returns {?HTMLElement} Nothing for a fixed receiver.
+ */
+function trails(d, site, canEdit, again) {
+  if (!d.trails) return null;
+  const link = (day, format) =>
+    el("a", {
+      href: `/api/device/${encodeURIComponent(site)}/trail/${day}?format=${format}`,
+      textContent: format.toUpperCase(),
+    });
+  return el(
+    "section",
+    {},
+    el("h3", {textContent: "Trail"}),
+    el("p", {
+      className: "small",
+      textContent:
+        "This receiver is mobile. It keeps its trail for itself, until somebody asks for it. The map never shows it. Every download is logged.",
+    }),
+    d.trails.length > 0 &&
+      el(
+        "table",
+        {},
+        el(
+          "tbody",
+          {},
+          ...d.trails.map((t) =>
+            el(
+              "tr",
+              {},
+              el("td", {className: "num", textContent: `${t.day} (UTC)`}),
+              el("td", {className: "num", textContent: `${t.points} points`}),
+              el("td", {}, link(t.day, "gpx"), " ", link(t.day, "csv")),
+            ),
+          ),
+        ),
+      ),
+    d.trail_wanted
+      ? el("p", {
+          role: "status",
+          textContent: `Asked for ${deviceTime(d.trail_wanted)}. It comes as soon as the receiver is online.`,
+        })
+      : !d.trails.length && el("p", {textContent: "None is on this server."}),
+    canEdit &&
+      !d.trail_wanted &&
+      el("button", {
+        textContent: "Ask for the trail",
+        onclick: async () => {
+          try {
+            await api(`/api/admin/device/${encodeURIComponent(site)}/trail`, {});
+          } catch (e) {
+            alert(e.message);
+          }
+          again();
+        },
+      }),
   );
 }
 

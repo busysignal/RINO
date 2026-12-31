@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS access_passwords(
 CREATE TABLE IF NOT EXISTS map_links(
   id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, created_by TEXT NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
+-- 3.2: trails of mobile receivers, one file for each day (UTC), sent when somebody asked for it.
+CREATE TABLE IF NOT EXISTS trails(
+  site_id TEXT NOT NULL, day TEXT NOT NULL, came REAL NOT NULL, points INTEGER NOT NULL, bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, PRIMARY KEY(site_id, day)) WITHOUT ROWID;
 -- 3.0: one-time invitations for receivers. Only a hash. used: hash of the token that used it.
 CREATE TABLE IF NOT EXISTS invitations(
   id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, site_id TEXT NOT NULL, created REAL NOT NULL,
@@ -239,6 +243,16 @@ COLUMNS = (
     # 3.0. isolated: since when nothing is accepted from this site, for security reasons.
     ("receivers", "isolated", "REAL"),
     ("enrollments", "invitation", "INTEGER"),
+    # 3.2. mobile: a receiver in a car. It has no position of its own: each recording has one.
+    # trail_wanted: since when somebody waits for its trail.
+    ("receivers", "mobile", "INTEGER NOT NULL DEFAULT 0"),
+    ("receivers", "trail_wanted", "REAL"),
+    ("enrollments", "mobile", "INTEGER NOT NULL DEFAULT 0"),
+    # path: [[seconds since the start, latitude, longitude, SNR, age of the GPS reading], ...]. lat and lon are
+    # then the place where the signal was strongest. place: "gps", "old", "typed" or "none".
+    ("receptions", "mobile", "INTEGER NOT NULL DEFAULT 0"),
+    ("receptions", "path", "TEXT"),
+    ("receptions", "place", "TEXT NOT NULL DEFAULT ''"),
     # A map link may end by itself, and may hide which sites these are. Old links: no end, with names.
     ("map_links", "expires", "REAL"),
     ("map_links", "names", "INTEGER NOT NULL DEFAULT 1"),
@@ -861,6 +875,14 @@ def approve_receiver(db, site_id, actor, position=None, name=None, said=None):
         ValueError: If there is no position.
     """
     r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site_id,)).fetchone()
+    if r["mobile"]:  # 3.2: there is no position to approve
+        db.execute(
+            """UPDATE receivers SET status='approved', reason='', appr_lat=NULL, appr_lon=NULL,
+            said_lat=NULL, said_lon=NULL, appr_name=? WHERE site_id=?""",
+            (name or r["name"], site_id),
+        )
+        audit(db, actor, "mobile receiver approved", site_id)
+        return
     lat, lon = position or (r["lat"], r["lon"])
     if lat is None:
         raise ValueError("this receiver has not reported a position yet")
@@ -928,9 +950,13 @@ def save_heartbeat(db, site_id, h, tolerance_m):
     """Stores what a receiver reports about itself. This never changes its approved position."""
     r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site_id,)).fetchone()
     status, reason = r["status"], r["reason"]
-    if corrected(r, h["lat"], h["lon"], tolerance_m):
+    if r["mobile"]:  # 3.2: it says nothing about its place, and nothing about it is stored here
+        h = {**h, "lat": None, "lon": None}
+        if status == "moved":
+            status, reason = "approved", ""
+    elif corrected(r, h["lat"], h["lon"], tolerance_m):
         h = {**h, "lat": r["appr_lat"], "lon": r["appr_lon"]}
-    if status in ("approved", "moved") and r["appr_lat"] is not None:
+    if not r["mobile"] and status in ("approved", "moved") and r["appr_lat"] is not None:
         moved = distance_m(h["lat"], h["lon"], r["appr_lat"], r["appr_lon"])
         if moved > tolerance_m:
             new = "moved", f"reports a position {moved / 1609.344:.2f} miles from the approved one"
@@ -992,12 +1018,15 @@ def receivers(db):
             "said_lon",
             "renew",
             "next_token",
+            "trail_wanted",
         ):
             del r[k]
         r["sdrs"], r["health"] = json.loads(r["sdrs"] or "[]"), json.loads(r["health"] or "{}")
         r["reported"] = {"name": r["name"], "lat": r["lat"], "lon": r["lon"]}
+        if r["mobile"]:
+            r["name"], r["lat"], r["lon"] = r["appr_name"] or r["name"], None, None
         # The map shows the approved position, whatever the site says now.
-        if r["appr_lat"] is not None:
+        elif r["appr_lat"] is not None:
             r["name"], r["lat"], r["lon"] = (
                 r["appr_name"] or r["name"],
                 r["appr_lat"],
@@ -1070,6 +1099,7 @@ def save_reception(db, site_id, r, window):
         "clock_jump": False,
         "guid": None,
         "keyup": None,
+        "path": None,
         **r,
     }
     old = db.execute(
@@ -1133,6 +1163,10 @@ def save_reception(db, site_id, r, window):
         "time_ok": int(not problem),
         "time_reason": problem,
     }
+    if site[
+        "mobile"
+    ]:  # 3.2: the place belongs to the recording, and can still change while it runs
+        vals.update(spot(r["path"], r.get("typed"), old))
     if old:
         tx = old["tx_id"]
         db.execute(
@@ -1156,22 +1190,59 @@ def save_reception(db, site_id, r, window):
             sdr=r["sdr"],
             received=now,
             site_name=approved and site["appr_name"] or site["name"],
-            lat=site["appr_lat"] if approved else site["lat"],
-            lon=site["appr_lon"] if approved else site["lon"],
+            mobile=site["mobile"],
             reported_lat=site["lat"],
             reported_lon=site["lon"],
-            trusted=int(site["status"] == "approved"),
-            trust_reason={
+            trusted=int(site["status"] == "approved" and not site["mobile"]),
+            trust_reason="readings of mobile receivers are not used yet"
+            if site["mobile"]
+            else {
                 "approved": "",
                 "pending": "the site's position is not approved yet",
             }.get(site["status"], site["reason"] or site["status"]),
         )
+        if not site["mobile"]:
+            vals.update(
+                lat=site["appr_lat"] if approved else site["lat"],
+                lon=site["appr_lon"] if approved else site["lon"],
+            )
         db.execute(
             f"INSERT INTO receptions({','.join(vals)}) VALUES({','.join('?' * len(vals))})",
             tuple(vals.values()),
         )
     refresh_transmission(db, tx)
     return "saved", tx
+
+
+GPS_OLD_S = 10  # 3.2: a GPS reading older than this is not where the car is
+
+
+def spot(path, typed, old=None):
+    """3.2: finds where a mobile receiver heard a signal best.
+
+    Args:
+        path: The checked points of the recording, or None.
+        typed: Whether the position was typed in, because there is no GPS.
+        old: The recording as stored so far, or None.
+
+    Returns:
+        The columns lat, lon, place and path.
+    """
+    if not path:  # a report without points takes nothing away
+        if old:
+            return {k: old[k] for k in ("lat", "lon", "place", "path")}
+        return {"lat": None, "lon": None, "place": "none", "path": None}
+    good = [p for p in path if typed or p[4] is not None and p[4] <= GPS_OLD_S]
+    if good:
+        best = max(good, key=lambda p: -999 if p[3] is None else p[3])
+    else:  # the last place that is known
+        best = min(path, key=lambda p: 1e12 if p[4] is None else p[4])
+    return {
+        "lat": best[1],
+        "lon": best[2],
+        "place": "typed" if typed else "gps" if good else "old",
+        "path": json.dumps(path, separators=(",", ":")),
+    }
 
 
 def add_conflict(db, rx_id, site_id, kind, body):
@@ -1202,7 +1273,7 @@ def _add_listeners(db, tx, r, now):
     if now - r["start"] > 60:
         return
     for site in db.execute(
-        "SELECT * FROM receivers WHERE status='approved' AND last_seen>?", (now - 45,)
+        "SELECT * FROM receivers WHERE status='approved' AND mobile=0 AND last_seen>?", (now - 45,)
     ).fetchall():
         squelch = [
             c.get("squelch_db") or 8.0
@@ -1244,14 +1315,16 @@ def confirm_listener(db, site_id):
     ]
 
 
-def location_data(db, tx):
+def location_data(db, tx, mobile=False):
     """What an estimate may use: only trusted, complete readings with good times.
+
+    3.2: readings of mobile receivers are left out, and mentioned only to who may see them (mobile).
 
     Returns ([(lat, lon, level)] of sites that heard it, [(lat, lon, squelch)] of the sites that
     were listening, [reasons why some sites were left out]).
     """
     heard, everyone, left_out, used = {}, set(), [], []
-    for r in db.execute("SELECT * FROM receptions WHERE tx_id=?", (tx,)):
+    for r in db.execute("SELECT * FROM receptions WHERE tx_id=? AND mobile<=?", (tx, int(mobile))):
         everyone.add(r["site_id"])
         why = (
             r["trust_reason"]
@@ -1384,7 +1457,7 @@ def doubts(t):
             "The sites heard it begin or end at different times. This may be more than one transmission."
         )
     for test, text in (
-        (lambda r: not r["trusted"], "Not verified"),
+        (lambda r: not r["trusted"] and not r.get("mobile"), "Not verified"),
         (lambda r: not r["time_ok"], "Time uncertain"),
         (lambda r: r["lost_ms"], "Samples were lost"),
         (lambda r: r["incomplete"], "Recording cut short"),
@@ -1437,11 +1510,11 @@ def restore_list(db, actor):
 
 # 2.6: columns that only the Signal Analysis page shows, to Super Admins and Super Users.
 PRIVATE = (
-    "guid keyup keyup_state keyup_bytes keyup_sha256 print print_at mark test_radio archived"
+    "path guid keyup keyup_state keyup_bytes keyup_sha256 print print_at mark test_radio archived"
 ).split()
 
 
-def transmissions(db, where="1", args=(), limit=200):
+def transmissions(db, where="1", args=(), limit=200, mobile=False):
     """Lists transmissions with everything that belongs to them, newest first.
 
     Args:
@@ -1449,6 +1522,7 @@ def transmissions(db, where="1", args=(), limit=200):
         where: Condition in SQL. Never made of text from outside.
         args: Values for the ? in it.
         limit: How many at most.
+        mobile: 3.2: whether to show what mobile receivers heard. If not, there is no trace of them.
 
     Returns:
         Dictionaries for the web page.
@@ -1456,8 +1530,10 @@ def transmissions(db, where="1", args=(), limit=200):
     txs = [
         dict(t)
         for t in db.execute(
-            f"SELECT * FROM transmissions WHERE cleared=0 AND {where} ORDER BY start DESC LIMIT ?",
-            (*args, limit),
+            f"""SELECT * FROM transmissions WHERE cleared=0 AND {where}
+                AND EXISTS(SELECT 1 FROM receptions r WHERE r.tx_id=transmissions.id AND r.mobile<=?)
+                ORDER BY start DESC LIMIT ?""",
+            (*args, int(mobile), limit),
         )
     ]
     by_id = {t["id"]: t for t in txs}
@@ -1470,13 +1546,16 @@ def transmissions(db, where="1", args=(), limit=200):
     for i in range(0, len(ids), 500):
         part = ids[i : i + 500]
         for r in db.execute(
-            f"""SELECT * FROM receptions WHERE tx_id IN ({",".join("?" * len(part))})
+            f"""SELECT * FROM receptions WHERE mobile<=? AND tx_id IN ({",".join("?" * len(part))})
                 ORDER BY snr_max_db DESC""",
-            part,
+            (int(mobile), *part),
         ):
-            by_id[r["tx_id"]]["receptions"].append(
-                {k: v for k, v in dict(r).items() if k not in PRIVATE}
-            )
+            row = {k: v for k, v in dict(r).items() if k not in PRIVATE}
+            if r["mobile"]:
+                row["points"] = r["path"].count("[") - 1 if r["path"] else 0
+            else:
+                del row["mobile"], row["place"]
+            by_id[r["tx_id"]]["receptions"].append(row)
         for r in db.execute(
             f"""SELECT tx_id, site_id, confirmed FROM listeners WHERE tx_id IN
                 ({",".join("?" * len(part))}) ORDER BY site_id""",
@@ -1485,6 +1564,15 @@ def transmissions(db, where="1", args=(), limit=200):
             if all(x["site_id"] != r["site_id"] for x in by_id[r["tx_id"]]["receptions"]):
                 by_id[r["tx_id"]]["silent" if r["confirmed"] else "unknown"].append(r["site_id"])
     for t in txs:
+        if not mobile:  # begin and end follow from what is shown
+            rx = t["receptions"]
+            t["start"] = min(r["start"] for r in rx)
+            t["active"] = max(r["active"] for r in rx)
+            t["end"] = (
+                None
+                if t["active"]
+                else max(r["end"] or r["start"] + (r["duration"] or 0) for r in rx)
+            )
         t["doubts"] = doubts(t) if t["receptions"] else []
         # Sites are matched by time and frequency alone, so a group is always a best guess.
         t["grouping"] = (

@@ -78,6 +78,7 @@ def client(folder, url, token=FIRST):
         pre_s=0.5,
         sdrs=[SimpleNamespace(iq_rate=24000)],
         cellular=False,
+        mobile=False,
         daily_limit_gb=0,
         local_keep_days=7,
         rejected_keep_days=30,

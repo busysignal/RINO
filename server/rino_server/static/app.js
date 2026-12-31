@@ -18,6 +18,9 @@ let clicked = null; // the site whose dot was clicked: it glows
 let locate = false; // location estimates are on
 let area = null; // estimated area of the opened transmission: {id, key, data, layer}
 
+const spots = new Map(); // 3.2: reception id -> its diamond on the map
+let way = null; // 3.2: the way of the opened recording: {tx, key, layer}
+
 // ---- numbers in words ----
 const now = () => Date.now() / 1000 + clockOffset;
 const mhz = (f) => (f / 1e6).toFixed(4).replace(/0$/, "") + " MHz";
@@ -134,19 +137,22 @@ function drawMap() {
   if (!map) return; // news came before the first answer
   // Offline sites only if they were asked for. An opened transmission shows all sites that heard it,
   // also if they are offline now, were removed, or have moved.
-  const spots = new Map();
+  // 3.2: mobile receivers have no dot. What they recorded is shown by drawSpots().
+  const places = new Map();
   for (const r of receivers.values())
-    if (r.lat !== null && onMap(r)) spots.set(r.site_id, [r.lat, r.lon, r.name]);
+    if (r.lat !== null && onMap(r)) places.set(r.site_id, [r.lat, r.lon, r.name]);
   const open = selected && txs.get(selected);
-  if (open) for (const x of open.receptions) spots.set(x.site_id, [x.lat, x.lon, x.site_name]);
+  if (open)
+    for (const x of open.receptions)
+      if (!x.mobile) places.set(x.site_id, [x.lat, x.lon, x.site_name]);
 
   for (const [id, pin] of pins)
-    if (!spots.has(id)) {
+    if (!places.has(id)) {
       pin.marker.remove();
       pin.circle.remove();
       pins.delete(id);
     }
-  for (const [id, [lat, lon, name]] of spots) {
+  for (const [id, [lat, lon, name]] of places) {
     const items = siteLook(id);
     let pin = pins.get(id);
     if (!pin) {
@@ -229,7 +235,130 @@ function drawMap() {
     }
     pin.shown = ids;
   }
+  drawSpots();
   bloom();
+}
+
+// ---- 3.2: recordings of mobile receivers ----
+// The map shows where a recording was made, never where a car is. Only Super Admins and Super Users get them.
+
+/**
+ * Says how sure the place of a mobile recording is, or nothing if it is as good as it gets.
+ *
+ * @param {object} r The reception.
+ */
+function placeText(r) {
+  return {
+    old: "The GPS was lost: this is the last place that was known",
+    typed: "Without a GPS: this position was entered by hand",
+    none: "No place: the GPS had not found its position yet",
+  }[r.place];
+}
+
+/** Draws one orange diamond for each mobile recording in the list beside the map. */
+function drawSpots() {
+  const want = new Map();
+  for (const t of txs.values()) {
+    // The list goes back without an end. Without a filter, the map shows the last 24 hours.
+    const shown =
+      t.id === selected || (visible(t) && (filtered() || t.active || now() - t.start < 86400));
+    if (shown)
+      for (const r of t.receptions) if (r.mobile && r.lat !== null) want.set(r.id, [t, r]);
+  }
+  for (const [id, spot] of spots)
+    if (!want.has(id)) {
+      spot.remove();
+      spots.delete(id);
+    }
+  for (const [id, [t, r]] of want) {
+    let spot = spots.get(id);
+    if (!spot) {
+      const label = `${r.site_id}, ${mhz(t.frequency)}, ${when(r.start)}`;
+      spot = L.marker([r.lat, r.lon], {
+        title: label,
+        alt: `Mobile recording: ${label}`,
+        icon: L.divIcon({
+          className: "",
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+          html: '<div class="spot"></div>',
+        }),
+      }).addTo(map);
+      spot.on("click", () => {
+        if (selected !== t.id) select(t.id);
+        else showMap();
+      });
+      spots.set(id, spot);
+    }
+    const at = spot.getLatLng();
+    if (at.lat !== r.lat || at.lng !== r.lon) spot.setLatLng([r.lat, r.lon]);
+    const mark = spot.getElement() && spot.getElement().firstElementChild;
+    if (mark)
+      mark.className =
+        "spot" +
+        (r.active ? " live" : "") +
+        (r.place === "gps" ? "" : " unsure") +
+        (selected && t.id !== selected ? " other" : "");
+  }
+}
+
+/** Fetches the ways of the opened recording, and again while they grow. */
+async function updateWay() {
+  const t = selected && txs.get(selected);
+  const mine = t ? t.receptions.filter((r) => r.mobile && r.points > 1) : [];
+  if (way && (!mine.length || way.tx !== t.id)) {
+    if (way.layer) way.layer.remove();
+    way = null;
+  }
+  if (!mine.length) return;
+  const key = JSON.stringify(mine.map((r) => [r.id, r.points]));
+  if (way && way.key === key) return;
+  const me = (way = {tx: t.id, key, layer: way && way.layer});
+  try {
+    const got = await Promise.all(mine.map((r) => api(`/api/reception/${r.id}/path`)));
+    if (way !== me) return; // another one was opened, or it grew meanwhile
+    const layer = L.layerGroup(got.flatMap((g) => drawWay(g.points)));
+    if (me.layer) me.layer.remove();
+    me.layer = layer.addTo(map);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+/**
+ * Turns a way into a line with a point for each reading: the stronger the signal, the bigger and darker.
+ *
+ * @param {number[][]} points Time, latitude, longitude, dB above noise, and age of the GPS reading.
+ */
+function drawWay(points) {
+  const levels = points.map((p) => p[3]).filter((v) => v !== null);
+  const low = Math.min(...levels),
+    span = Math.max(Math.max(...levels) - low, 1);
+  return [
+    L.polyline(
+      points.map((p) => [p[1], p[2]]),
+      {color: "#7a2e00", weight: 2, opacity: 0.7, pane: "way", interactive: false},
+    ),
+    ...points.map(([t, lat, lon, snr, age]) => {
+      const strong = snr === null ? 0 : (snr - low) / span,
+        old = age !== null && age > 10;
+      return L.circleMarker([lat, lon], {
+        pane: "way",
+        radius: 3 + 4 * strong,
+        color: "#7a2e00",
+        weight: 1,
+        fillColor: `hsl(${38 - 20 * strong} 100% ${78 - 38 * strong}%)`,
+        fillOpacity: old ? 0 : 0.95,
+      }).bindTooltip(
+        el("span", {
+          textContent:
+            `${new Date(t * 1000).toLocaleTimeString()}: ` +
+            (snr === null ? "signal not measured" : `${db(snr)} above noise`) +
+            (old ? `. GPS lost, place ${Math.round(age)} s old` : ""),
+        }),
+      );
+    }),
+  ];
 }
 
 /**
@@ -458,6 +587,8 @@ function areaText(t) {
  */
 function status(r) {
   if (!r.last_seen) return [true, "Never connected"];
+  if (r.mobile && now() - r.last_seen >= offlineS)
+    return [false, "Switched off since " + when(r.last_seen)];
   if (now() - r.last_seen >= offlineS) return [true, "Offline since " + when(r.last_seen)];
   const bad = r.sdrs.filter((s) => s.error).map((s) => `${s.name}: ${s.error}`);
   if (r.status !== "approved")
@@ -486,7 +617,11 @@ function drawReceivers() {
       el(
         "button",
         {
-          title: shown ? "Show on the map" : "Not on the map while it is offline",
+          title: r.mobile
+            ? "Mobile: the map shows its recordings, not where it is"
+            : shown
+              ? "Show on the map"
+              : "Not on the map while it is offline",
           onclick: () => {
             if (!shown) return;
             clicked = r.site_id;
@@ -499,6 +634,7 @@ function drawReceivers() {
         el("span", {className: "detail", textContent: r.site_id}),
         el("span", {className: "detail" + (problem ? " problem" : ""), textContent: text}),
         r.lat !== null && el("span", {className: "detail num", textContent: gps(r)}),
+        r.mobile && el("span", {className: "detail", textContent: "Mobile"}),
       ),
     );
   });
@@ -697,6 +833,20 @@ function details(t) {
         className: "small",
         textContent: `Not known whether they were listening: ${t.unknown.join(", ")}.`,
       }),
+    ...t.receptions
+      .filter((r) => r.mobile)
+      .map((r) =>
+        el("p", {
+          className: "small",
+          textContent:
+            `${r.site_id} is mobile. ` +
+            (placeText(r) ||
+              (r.points > 1
+                ? "The diamond marks where the signal was strongest. The line is the way during the recording: big and dark points are strong."
+                : "The diamond marks where it was recorded")) +
+            (r.lat === null ? "." : ` (${gps(r)}).`),
+        }),
+      ),
     areaText(t),
     playing &&
       t.receptions.some((r) => r.id === playing) &&
@@ -740,6 +890,9 @@ const sig = (t) =>
       r.ctcss_measured,
       r.iq_state,
       r.trusted,
+      r.place,
+      r.lat,
+      r.points > 1,
     ]),
     t.doubts,
     t.silent,
@@ -840,9 +993,14 @@ function select(id) {
       p.marker.closePopup();
       p.shown = [];
     }
-    const pts = txs.get(selected).receptions.map((r) => [r.lat, r.lon]);
+    const pts = txs
+      .get(selected)
+      .receptions.filter((r) => r.lat !== null)
+      .map((r) => [r.lat, r.lon]);
     showMap();
-    if (SHEET.matches)
+    if (!pts.length) {
+      // 3.2: a mobile recording without a place
+    } else if (SHEET.matches)
       map.fitBounds(pts, {
         paddingTopLeft: [50, 90],
         paddingBottomRight: [50, 20 + covered()],
@@ -884,6 +1042,7 @@ function drawFreqs() {
 function draw() {
   $("live").hidden = !selected;
   updateArea();
+  updateWay();
   drawFreqs();
   drawReceivers();
   drawNotices();
@@ -927,6 +1086,7 @@ async function refresh() {
   if (!map) {
     map = L.map("map");
     map.createPane("area").style.zIndex = 300; // above the streets, below the circles
+    map.createPane("way").style.zIndex = 450; // 3.2: above the circles, below dots and diamonds
     L.tileLayer(s.tile_url, {
       maxZoom: 19,
       attribution: el("span", {textContent: s.tile_attribution}).innerHTML,

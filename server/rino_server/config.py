@@ -152,6 +152,7 @@ TUNED = {
     ("receivers", "upload_min_kb"): ("app", "UPLOAD_RATE", 8.0, 0.5, 1000, 1000),
     ("receivers", "hot_celsius"): ("health", "HOT_C", 80.0, 40, 110, 1),
     ("receivers", "queue_hours"): ("health", "QUEUE_S", 1.0, 0.1, 720, 3600),
+    ("receivers", "trail_keep_days"): ("trails", "KEEP_DAYS", 30.0, 1, 3650, 1),
     ("receivers", "invite_days"): ("enroll", "INVITE_DAYS", 7.0, 0.04, 90, 1),
     ("receivers", "requests_per_second"): ("watch", "SITE_RATE", 20.0, 1, 1000, 1),
     ("receivers", "requests_at_once"): ("watch", "SITE_BURST", 200, 20, 10000, 1),

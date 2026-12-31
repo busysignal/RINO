@@ -10,6 +10,9 @@
 | See that a receiver's frequencies changed | Yes | Yes | Yes |
 | Flag transmissions, write notes | No | Yes | Yes |
 | Devices page: uptime, events, revisions, reports, alerts, CSV of all receivers | No | Yes | Yes |
+| Mobile receivers, what they recorded and where | No | Yes | Yes |
+| Trail of a mobile receiver: download | No | Yes | Yes |
+| Trail of a mobile receiver: ask for it | No | No | Yes |
 | Network addresses | No | No | Yes |
 | **Change settings of a receiver** | No | No | **Yes** |
 | Users, sites, tokens, clients that ask to join, access, shared password, link to the map, clearing the list, offline time, log | No | No | Yes |
@@ -25,6 +28,8 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 3. On the Admin page, click **Accept**, compare the code, and check the position on the map. From now on its settings can be changed from the dashboard.
 
 [INSTALL-CLIENT.md](INSTALL-CLIENT.md) explains each question. README.md, section 4, has the details, also for the serial numbers of the SDRs.
+
+**A receiver in a car** has another installer, and its trail can be asked for here: [MOBILE.md](MOBILE.md).
 
 **Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update`. A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo rino-update client --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
 

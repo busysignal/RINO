@@ -15,7 +15,7 @@ On your Windows computer:
    powershell -ExecutionPolicy Bypass -File sign-release.ps1 -NewKeys
    ```
 3. Choose a long passphrase for each key.
-4. Copy the two lines that begin with `rino-release ssh-ed25519`. They are public. They go into the file `release-keys`, and into `RELEASE_KEYS` in `install-client.sh`, `install-server.sh` and `rino-update.sh`. Whoever prepares the next release does that.
+4. Copy the two lines that begin with `rino-release ssh-ed25519`. They are public. They go into the file `release-keys`, and into `RELEASE_KEYS` in `install-client.sh`, `install-mobile.sh`, `install-server.sh` and `rino-update.sh`. Whoever prepares the next release does that.
 5. Move the file `rino-spare` to a USB stick and keep it in another place. If the first key is lost or stolen, the spare one signs the release that replaces both.
 
 **Never send anybody a file without `.pub`, and never upload one.**

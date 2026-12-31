@@ -215,10 +215,14 @@ class Health:
                     + "."
                 )
             if s["last_seen"] and now - s["last_seen"] > self.offline_s():
+                if s["mobile"]:
+                    continue  # a car that is parked
                 out.append(
                     f"{name} has been offline for {(now - s['last_seen']) / 60:.0f} minutes."
                 )
                 continue
+            if s["mobile"] and h.get("gps") in ("none", "lost"):  # 3.2
+                out.append(f"{name}: its GPS gives no position.")
             if (h.get("temperature_c") or 0) >= HOT_C:
                 out.append(
                     f"{name}: the computer is hot ({h['temperature_c']:.0f} °C). Improve its cooling."
