@@ -34,6 +34,8 @@ def position(cfg):
     Returns:
         Two lines of text.
     """
+    if cfg.mobile:
+        return "  Mobile: the position comes from the GPS"
     ns, ew = "N" if cfg.lat >= 0 else "S", "E" if cfg.lon >= 0 else "W"
     return (
         f"  Position: {abs(cfg.lat):.5f} {ns}, {abs(cfg.lon):.5f} {ew}\n"

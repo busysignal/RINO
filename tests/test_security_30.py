@@ -152,7 +152,7 @@ def test_every_address_of_receivers_needs_its_own_token(tmp_path):
             async with srv.http.request(r.method, url, headers=good, json={}) as x:
                 assert x.status not in (401, 403), path
             srv.watch.buckets.clear()
-        assert len(seen) == 6
+        assert len(seen) == 8
         # And a receiver's token opens no page.
         for path in ("/api/state", "/api/admin", "/api/history"):
             async with srv.http.get(srv.base + path, headers=good) as x:
@@ -684,10 +684,13 @@ def _function(name):
 
 
 def test_signatures_are_checked_alike():
-    a = {_function(n) for n in ("rino-update.sh", "install-client.sh", "install-server.sh")}
+    a = {
+        _function(n)
+        for n in ("rino-update.sh", "install-client.sh", "install-mobile.sh", "install-server.sh")
+    }
     assert len(a) == 1
     keys = [x for x in open(os.path.join(ROOT, "release-keys")) if x.startswith("rino-release")]
-    for n in ("rino-update.sh", "install-client.sh", "install-server.sh"):
+    for n in ("rino-update.sh", "install-client.sh", "install-mobile.sh", "install-server.sh"):
         inside = re.search(
             r'^RELEASE_KEYS="(.*?)"', open(os.path.join(ROOT, n)).read(), re.M | re.S
         )

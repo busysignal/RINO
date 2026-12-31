@@ -11,7 +11,8 @@ Fields marked * are needed. Unknown fields are ignored. A field with a wrong typ
 | Field | Meaning |
 |---|---|
 | `time`* | The receiver's clock now |
-| `lat`*, `lon`* | Position from receiver.conf. It never changes the approved position |
+| `lat`*, `lon`* | Position from receiver.conf. It never changes the approved position. Not for mobile receivers |
+| `mobile`, `gps` | Since 3.2, only from mobile receivers, instead of a position: `true`, and `ok`, `lost`, `typed` or `none`. 409 if it was accepted as a fixed one |
 | `name`, `version` | Friendly name, RINO version |
 | `sdrs` | At most 3: `name`*, `ok`*, `driver`, `error`, `noise_dbfs`, `lost_ms`, `channels` with `frequency`*, `ctcss`*, `squelch_db` |
 | `health` | Since 1.8: `queue_pending`, `queue_rejected`, `queue_corrupt`, `queue_oldest_s`, `queue_bytes`, `lost_recordings`, `live_dropped`, `orphans`, `clock_synced`, `clock_error_ms`, `disk_free` |
@@ -77,6 +78,14 @@ Since 2.6. `keyup` is the key-up at the full width: 8-bit I and Q, with `X-SHA25
 ## PUT /api/v1/reception/ID/iq and /meta
 
 `iq` is the recording: 16-bit little-endian I and Q. It needs `Content-Length` and `X-SHA256`, and can be sent only after the final report. `meta` is its SigMF description, at most 64 kB. If it has a `rino:guid`, this must be the one of the report.
+
+## Mobile receivers (since 3.2)
+
+A reception can have `path`: at most 3000 points `[seconds since start, latitude, longitude, dB above noise or null, age of the GPS reading in seconds or null]`, and `typed`: `true` if the position was entered by hand. The server shows the reception at the strongest point whose age is at most 10 seconds.
+
+**Trail:** if the answer to a heartbeat has `trail`, somebody asked for it. The client then sends `POST /api/v1/trail` with `{"days": {"2026-12-30": SHA-256, ...}}`. The answer `want` lists the days that the server does not have. Each of them goes to `PUT /api/v1/trail/DAY` as text, with `X-SHA256` and one line for each point: `unix_time,latitude,longitude,speed_kmh`. With an empty `want` the request is done. 409: a longer trail of that day is stored already.
+
+`POST /api/v1/enroll` takes `mobile`: `true`, and then needs no position.
 
 ## Answers and what a receiver does
 

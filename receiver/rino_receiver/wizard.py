@@ -11,6 +11,7 @@ It finds the SDRs, asks what each shall listen to, makes the token, and writes r
 
 import argparse
 import configparser
+import getpass
 import glob
 import json
 import os
@@ -26,8 +27,8 @@ import urllib.error
 import urllib.request
 
 from . import __version__
-from . import joining
-from .config import MAX_SDRS, ConfigError, coordinate, load
+from . import gps, joining
+from .config import MAX_SDRS, SPEEDS, ConfigError, coordinate, load
 from .joining import code, token_hash
 
 # USB numbers of RTL2832U receivers, as in the rtl-sdr library.
@@ -647,11 +648,14 @@ def write(text, a, sdrs):
     Returns:
         The new text. All comments stay.
     """
-    text = put(
-        text,
-        "site",
-        {"id": a["id"], "name": a["name"], "latitude": a["lat"], "longitude": a["lon"]},
-    )
+    site = {"id": a["id"], "name": a["name"]}
+    if a.get("gps"):  # 3.2: a mobile client
+        text = put(text, "gps", {"enabled": "yes", **a["gps"]})
+        if a.get("password") is not None:
+            text = put(text, "trail", {"password": a["password"]})
+    else:
+        site.update(latitude=a["lat"], longitude=a["lon"])
+    text = put(text, "site", site)
     text = put(text, "server", {"url": a["url"], "ca_file": a["ca"], "token": a["token"]})
     if a.get("invite"):  # 3.0
         text = put(text, "server", {"invite": a["invite"]})
@@ -848,6 +852,128 @@ def join(path, wait_s, invite=""):
 # ---- the whole conversation ----
 
 
+def find_gps(root):
+    """3.2: asks which GPS receiver to use, or how to go on without one.
+
+    Args:
+        root: Where to look for devices, for tests.
+
+    Returns:
+        {"device": ..., "speed": ...}, and whether one was found.
+    """
+    while True:
+        found = gps.ports(root)
+        for i, (port, what, sure) in enumerate(found, 1):
+            print(f"  {i}. {port}: {what}" + (", a GPS receiver" if sure else ""))
+        if len(found) == 1 and found[0][2] and yes("Use this GPS?"):
+            return {"device": steady(found[0][0]), "speed": "auto"}, True
+        if found:
+            pick = ask(
+                "Number of the GPS. Or: Enter = look again, manual = enter port and speed, skip = none now"
+            ).lower()
+            if pick.isdigit() and 1 <= int(pick) <= len(found):
+                return {"device": steady(found[int(pick) - 1][0]), "speed": "auto"}, True
+        else:
+            print("  No GPS receiver is connected to USB.")
+            pick = ask(
+                "Plug it in and press Enter to look again. Or: manual = enter port and speed, skip = none now"
+            ).lower()
+        if pick == "manual":
+
+            def port(v):
+                """Checks a port.
+
+                Args:
+                    v: As typed.
+                """
+                if not re.fullmatch(r"/dev/[A-Za-z0-9._/-]{1,100}", v):
+                    raise ValueError("A port looks like /dev/ttyUSB0 or /dev/ttyACM0.")
+                return v
+
+            def speed(v):
+                """Checks a speed.
+
+                Args:
+                    v: As typed.
+                """
+                if v != "auto" and v not in SPEEDS:
+                    raise ValueError(f"One of these: auto, {', '.join(SPEEDS)}.")
+                return v
+
+            return {
+                "device": ask("Port of the GPS", "/dev/ttyUSB0", port),
+                "speed": ask("Its speed in baud, or auto", "auto", speed),
+            }, True
+        if pick == "skip":
+            return {"device": "auto", "speed": "auto"}, False
+
+
+def test_gps(path, wait_s):
+    """3.2: says whether the GPS works.
+
+    Args:
+        path: Path of receiver.conf.
+        wait_s: How long to wait for a position.
+
+    Returns:
+        0 if there is a position, else 1.
+    """
+    here = gps.Gps(load(path))
+    here.start()
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and not here.last:
+        time.sleep(0.5)
+    here.stopping.set()
+    if here.last:
+        print(f"  The GPS works: {here.last[0]:.5f}, {here.last[1]:.5f}")
+        return 0
+    print(f"  The GPS gives no position yet: {here.problem}.")
+    print(
+        "  That can take some minutes outdoors. RINO goes on looking. To test: sudo rino-receiver --check"
+    )
+    return 1
+
+
+def steady(port):
+    """3.2: returns a name for a port that stays the same when other devices are plugged in.
+
+    Args:
+        port: Such as /dev/ttyUSB0.
+    """
+    for name in sorted(glob.glob("/dev/serial/by-id/*")):
+        if os.path.realpath(name) == port and re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", name):
+            return name
+    return port
+
+
+def ask_password(present):
+    """3.2: asks for the password of the page with the trail.
+
+    Args:
+        present: Whether there is one already.
+
+    Returns:
+        What the settings file shall hold, or None to leave it as it is.
+    """
+    print(
+        "\nThe page of this computer shows position and trail only with a password, at least 8 characters."
+        + (" Enter = keep the present one." if present else " Enter = no such page.")
+    )
+    while True:
+        try:
+            one = getpass.getpass("Password: ")
+            if not one:
+                return None if present else ""
+            if len(one) < 8:
+                print("  At least 8 characters, please.")
+            elif getpass.getpass("Once more: ") == one:
+                return gps.scramble(one)
+            else:
+                print("  These were not the same.")
+        except EOFError:
+            raise Stop("nobody can answer here") from None
+
+
 def converse(a):
     """Holds the whole conversation, and writes the new settings file.
 
@@ -863,11 +989,16 @@ def converse(a):
     auto = a.auto
     with open(a.conf if os.path.exists(a.conf) else a.example, encoding="utf-8") as fh:
         # What is there already becomes the proposal.
-        text = fh.read()
+        text = there = fh.read()
+    if a.mobile and not re.search(
+        r"^\[gps\]", text, re.M
+    ):  # 3.2: a fixed client becomes a mobile one
+        with open(a.example, encoding="utf-8") as fh:
+            text = fh.read()
     old = old_sdrs(a.conf) if os.path.exists(a.conf) else {}
     cp = configparser.ConfigParser(inline_comment_prefixes=("#",), interpolation=None)
     try:
-        cp.read_string(text)
+        cp.read_string(there)
     except configparser.Error as e:
         raise Stop(f"{a.conf} cannot be read: {e}") from None
 
@@ -887,8 +1018,10 @@ def converse(a):
 
     host = re.sub(r"[^A-Z0-9-]", "", socket.gethostname().split(".")[0].upper()).strip("-")[:32]
     default = {
-        "id": a.id or present("site", "id", "SITE-01") or (host if len(host) > 1 else "SITE-01"),
-        "name": a.name or present("site", "name", "Example Hilltop"),
+        "id": a.id
+        or present("site", "id", "SITE-01", "CAR-01")
+        or (host if len(host) > 1 else "SITE-01"),
+        "name": a.name or present("site", "name", "Example Hilltop", "Example Car"),
         "lat": present("site", "latitude", "0.0", "0"),
         "lon": present("site", "longitude", "0.0", "0"),
         "token": a.token or "",
@@ -917,8 +1050,8 @@ def converse(a):
             out.update(
                 id=site_id(default["id"]),
                 name=plain(default["name"] or default["id"]),
-                lat=lat(default["lat"] or "-"),
-                lon=lon(default["lon"] or "-"),
+                lat="" if a.mobile else lat(default["lat"] or "-"),
+                lon="" if a.mobile else lon(default["lon"] or "-"),
                 token=token_text(default["token"]),
             )
         except (ValueError, ConfigError) as e:
@@ -936,13 +1069,36 @@ def converse(a):
         )
         out["name"] = out["name"] or ask("Name on the map", default["name"] or out["id"], plain)
         print(f"  {out['id']}, {out['name']}")
-        print(
-            "Position of the ANTENNA, such as 40.94900 or 40 56.940 N. Without a letter, west and south are\n"
-            "negative."
-        )
-        given = a.position and (default["lat"], default["lon"])
-        out["lat"] = lat(given[0]) if given else ask("Latitude", default["lat"], lat)
-        out["lon"] = lon(given[1]) if given else ask("Longitude", default["lon"], lon)
+        if not a.mobile:
+            print(
+                "Position of the ANTENNA, such as 40.94900 or 40 56.940 N. Without a letter, west and south are\n"
+                "negative."
+            )
+            given = a.position and (default["lat"], default["lon"])
+            out["lat"] = lat(given[0]) if given else ask("Latitude", default["lat"], lat)
+            out["lon"] = lon(given[1]) if given else ask("Longitude", default["lon"], lon)
+    if a.mobile:  # 3.2: the GPS, a position for as long as there is none, and the password
+        typed = [present("gps", k) for k in ("latitude", "longitude")]
+        if a.position:
+            typed = [lat(default["lat"]), lon(default["lon"])]
+        out["gps"] = {k: present("gps", k) or "auto" for k in ("device", "speed")}
+        if not auto:
+            print("\nGPS receiver")
+            now = out["gps"]["device"]
+            if now == "auto" or not yes(f"Keep the GPS at {now}?"):
+                out["gps"], got = find_gps(a.sys)
+                if not got:
+                    print("  RINO uses a GPS as soon as one is plugged in.")
+            if yes("Enter a position by hand, for as long as the GPS gives none?", bool(typed[0])):
+                typed = [ask("Latitude", typed[0], lat), ask("Longitude", typed[1], lon)]
+            else:
+                typed = ["", ""]
+            out["password"] = ask_password(bool(present("trail", "password")))
+        elif out["gps"]["device"] == "auto":
+            sure = [p for p, _, s in gps.ports(a.sys) if s]
+            if len(sure) == 1:
+                out["gps"]["device"] = steady(sure[0])
+        out["gps"].update(latitude=typed[0], longitude=typed[1])
     # The SDRs.
     while True:
         found = detect(a.sys)
@@ -1005,7 +1161,9 @@ def converse(a):
             raise Stop(f"{e} (--token)") from None
     # 2.6: mobile data. An update without questions leaves this as it is.
     out["upload"] = None
-    if not auto:
+    if a.mobile:  # 3.2: decided by the project: no limit in a car
+        pass
+    elif not auto:
         now = present("upload", "cellular").lower() in ("yes", "on", "true", "1")
         if yes("\nDoes this site use mobile data (LTE, 5G)?", now):
             limit = ask(
@@ -1036,7 +1194,20 @@ def converse(a):
                 )
     # Show everything once more. The installer then asks whether to go on.
     summary = [
-        f"Site:      {out['id']}, {out['name']}, at {out['lat']}, {out['lon']}",
+        f"Site:      {out['id']}, {out['name']}, "
+        + ("mobile" if a.mobile else f"at {out['lat']}, {out['lon']}"),
+        *(
+            [
+                f"GPS:       {out['gps']['device']}, speed {out['gps']['speed']}"
+                + (
+                    f", until then {out['gps']['latitude']}, {out['gps']['longitude']}"
+                    if out["gps"]["latitude"]
+                    else ""
+                )
+            ]
+            if a.mobile
+            else []
+        ),
         f"Server:    {out['url']}",
         "Token:     "
         + (
@@ -1105,6 +1276,9 @@ def main(argv=None):
     p = sub.add_parser("invite")
     p.add_argument("conf")
     p.add_argument("code")
+    p = sub.add_parser("gps")
+    p.add_argument("conf")
+    p.add_argument("--wait", type=float, default=30)
     p = sub.add_parser("join")
     p.add_argument("conf")
     p.add_argument("--wait", type=float, default=900)
@@ -1116,6 +1290,7 @@ def main(argv=None):
         p.add_argument("--" + name, default="")
     p.add_argument("--sys", default="/sys")
     p.add_argument("--auto", action="store_true")
+    p.add_argument("--mobile", action="store_true")
     p.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
     try:
@@ -1134,6 +1309,8 @@ def main(argv=None):
             return 5
         if a.what == "invite":
             return remember(a.conf, a.code)
+        if a.what == "gps":
+            return test_gps(a.conf, a.wait)
         if a.what == "join":
             return join(a.conf, a.wait)
         if a.what == "list":

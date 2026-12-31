@@ -165,7 +165,7 @@ def main():
     )
     for part, own in (
         ("Server", ("server", "install-server.sh")),
-        ("Client", ("receiver", "install-client.sh")),
+        ("Client", ("receiver", "install-client.sh", "install-mobile.sh")),
     ):
         git(
             "archive",

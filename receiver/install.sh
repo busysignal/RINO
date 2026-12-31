@@ -16,6 +16,7 @@
 #       --name "Hilltop"   name on the map          --token TOKEN   instead of making one and asking to join
 #       --channels 441.625:162.2,144.61:162.2   what to listen to: one frequency and tone for each SDR
 #       --invite CODE      the invitation from a Super Admin, which the line of the website holds
+#       --mobile           3.2: a client in a car, with a GPS. install-mobile.sh adds this by itself
 #       --sim              pretend radios instead of SDRs
 #
 #   --fingerprint AA:BB:..   with --lab: the server's fingerprint, instead of comparing it by eye
@@ -44,8 +45,8 @@ RELEASES=/opt/rino/releases
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' rino_receiver/__init__.py)
 STAMP=$(date +%Y%m%dT%H%M%S)
 SOAPY="" DRY="" YES="" ROLLBACK="" LAB="" SERVER="" PRINT=""
-SETUP="" ID="" NAME="" POSITION="" TOKEN="" INVITE="" CHANNELS="" SIM="" # 2.1: answers for the assistant, wizard.py
-for f in rino_receiver/__init__.py receiver.conf.example rino-receiver.service; do
+SETUP="" ID="" NAME="" POSITION="" MOBILE="" TOKEN="" INVITE="" CHANNELS="" SIM="" # 2.1: answers for the assistant, wizard.py
+for f in rino_receiver/__init__.py receiver.conf.example mobile.conf.example rino-receiver.service; do
     [ -r "$f" ] || fail "$f is missing next to install.sh. Install with:  curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh | sudo bash"
 done
 while [ $# -gt 0 ]; do
@@ -63,7 +64,7 @@ while [ $# -gt 0 ]; do
             PRINT="${2:-}"
             shift
             ;;
-        --setup) SETUP=1 ;; --sim) SIM=1 ;;
+        --setup) SETUP=1 ;; --sim) SIM=1 ;; --mobile) MOBILE=1 ;;
         --id)
             ID="${2:-}"
             shift
@@ -93,6 +94,14 @@ while [ $# -gt 0 ]; do
     esac
     shift || fail "a value is missing after the last option."
 done
+
+# 3.2: a mobile client stays one. It has another settings file to begin with.
+if [ -z "$MOBILE" ] && [ -r $CONF ]; then
+    IS=$(sed -n '/^\[gps\]/,/^\[/p' $CONF)
+    if grep -Eqi '^enabled *= *(yes|on|true|1)' <<<"$IS"; then MOBILE=1; fi
+fi
+EXAMPLE=receiver.conf
+[ -z "$MOBILE" ] || EXAMPLE=mobile.conf
 
 # Checks an IPv4 address.
 # Arguments: the address
@@ -283,7 +292,8 @@ if [ -n "$ASK" ]; then
     [ -z "$LAB" ] || MORE+=(--ca "$CA_FILE")
     [ -z "$YES" ] || MORE+=(--auto)
     [ -z "$SIM" ] || MORE+=(--sim)
-    wizard ask --conf $CONF --example receiver.conf.example --out "$DRAFT" --notes "$NOTES" --id="$ID" --name="$NAME" --invite="$INVITE" \
+    [ -z "$MOBILE" ] || MORE+=(--mobile)
+    wizard ask --conf $CONF --example $EXAMPLE.example --out "$DRAFT" --notes "$NOTES" --id="$ID" --name="$NAME" --invite="$INVITE" \
         --position="$POSITION" --token="$TOKEN" --channels="$CHANNELS" --sys "${RINO_SYS:-/sys}" ${MORE[@]+"${MORE[@]}"} \
         || { [ $? = 4 ] && NO_SDR=1; } || exit 1
 fi
@@ -300,7 +310,9 @@ if [ -r /etc/os-release ]; then
     )
     case "$OS" in
         "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 24.10" | "ubuntu 2"[5-9]*) ;;
-        *) echo "Warning: this is $OS. RINO is tested only with the packages of Ubuntu 22.04, 24.04 and 26.04." ;;
+        # 3.2: Raspberry Pi OS calls itself Debian (64-bit) or Raspbian (32-bit)
+        "debian 1"[3-9]* | "raspbian 1"[3-9]*) ;;
+        *) echo "Warning: this is $OS. RINO is tested only with the packages of Ubuntu 22.04, 24.04 and 26.04, and of Debian 13, on which Raspberry Pi OS is built." ;;
     esac
 fi
 [ "$(df -Pk /opt | awk 'NR == 2 {print $4}')" -gt 500000 ] || fail "less than 500 MB is free on the disk with /opt."
@@ -310,7 +322,7 @@ WHAT="install RINO $VERSION"
 cat <<EOF
 
 This will $WHAT on this receiver:
-  - Ubuntu packages: python3, numpy, requests, openssl, rtl-sdr, hackrf${SOAPY:+, SoapySDR with its modules}
+  - packages of the system: python3, numpy, requests, openssl, rtl-sdr, hackrf${MOBILE:+, gpsd, chrony}${SOAPY:+, SoapySDR with its modules}
   - system user rino, program in $RELEASES, settings in /etc/rino, command rino-receiver
   - service rino-receiver, started at each boot; automatic time turned on
   - a status page without a login, only for the local network, on TCP port 8443
@@ -318,6 +330,10 @@ This will $WHAT on this receiver:
   - Ubuntu's TV driver for RTL-SDR dongles (dvb_usb_rtl28xxu) is blocked: dongles in this computer
     can then no longer be used for watching TV. To undo: delete /etc/modprobe.d/rino-rtlsdr.conf
 EOF
+if [ -n "$MOBILE" ]; then
+    echo "  - MOBILE: gpsd reads the GPS receiver (/etc/default/gpsd), and chrony sets the clock from the internet or"
+    echo "    from the GPS. A trail with time and place is kept on this computer for 30 days"
+fi
 [ -z "$OLD_VERSION" ] || echo "  - if the new version does not run, the old one returns"
 [ -z "$SERVER" ] || echo "  - this receiver reports to https://$SERVER"
 if [ -n "$LAB" ]; then
@@ -351,7 +367,7 @@ fi
 # -----------------------------------------------------------------------------
 # 5. Packages, and what earlier versions left
 # -----------------------------------------------------------------------------
-echo "== Installing Ubuntu packages"
+echo "== Installing packages"
 apt-get update -q
 apt-get install -y -q python3 python3-numpy python3-requests openssl rtl-sdr hackrf
 # 3.0: a HackRF brings 4 to 5 times as many samples. With OpenBLAS (44 MB) filtering them needs about a quarter.
@@ -364,6 +380,7 @@ if [ -r "$USED" ] && awk '
     END { exit !(found || hack && on) }' "$USED"; then
     apt-get install -y -q libopenblas0-pthread
 fi
+[ -z "$MOBILE" ] || apt-get install -y -q gpsd chrony
 [ -z "$SOAPY" ] || apt-get install -y -q python3-soapysdr soapysdr-tools soapysdr-module-all
 # Site clocks must agree, so that reports of one transmission can be matched up.
 timedatectl set-ntp true || echo "Note: could not turn on automatic time. Check 'timedatectl'."
@@ -399,7 +416,7 @@ fi
 install -d "$RELEASES" /etc/rino
 NEW=$RELEASES/receiver-$VERSION-$STAMP
 install -d "$NEW"
-cp -R rino_receiver rino-receiver.service receiver.conf.example "$NEW/"
+cp -R rino_receiver rino-receiver.service receiver.conf.example mobile.conf.example "$NEW/"
 # 2.1: after "git clone" the build is written here. Packages have it already.
 if grep -q '"\$Format' "$NEW/rino_receiver/build.py" && BUILD=$(git log -1 --format='%h %cs' 2>/dev/null); then
     sed -i "s/\"\$Format:%h\$\"/\"${BUILD% *}\"/; s/\"\$Format:%cs\$\"/\"${BUILD#* }\"/" "$NEW/rino_receiver/build.py"
@@ -412,7 +429,7 @@ chmod -R a+rX,go-w /opt/rino
 # 7. Settings
 # -----------------------------------------------------------------------------
 if [ ! -e /etc/rino/receiver.conf ]; then
-    install -m 640 -g rino receiver.conf.example /etc/rino/receiver.conf
+    install -m 640 -g rino $EXAMPLE.example /etc/rino/receiver.conf
 fi
 # The settings as they were are kept, for a look and for --rollback.
 if [ -n "$OLD_VERSION" ] && [ -e $CONF ]; then
@@ -480,12 +497,43 @@ fi
 # stays. New options are commented out, and offered together with new default values.
 ASKING=()
 if [ -z "$YES" ] && [ -t 0 ]; then ASKING=(--ask); fi
-settings update --conf $CONF --example receiver.conf.example --known receiver.conf.known --website "$FOLDER/remote/website-settings.json" ${ASKING[@]+"${ASKING[@]}"} \
-    || echo "The settings file stays as it was. The new options are in $NEW/receiver.conf.example"
+settings update --conf $CONF --example $EXAMPLE.example --known $EXAMPLE.known --website "$FOLDER/remote/website-settings.json" ${ASKING[@]+"${ASKING[@]}"} \
+    || echo "The settings file stays as it was. The new options are in $NEW/$EXAMPLE.example"
 # What is changed on the dashboard is noted in the settings file, by a small program with the right to do so.
 install -d -o rino -g rino -m 755 "$FOLDER/remote"
 sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#; s#@TOKEN@#$FOLDER/remote/token.json#" rino-conf-receiver.path >/etc/systemd/system/rino-conf-receiver.path
 sed "s#@WEBSITE@#$FOLDER/remote/website-settings.json#" rino-conf-receiver.service >/etc/systemd/system/rino-conf-receiver.service
+
+# 3.2: a mobile client: gpsd gets port and speed from [gps], and chrony the time from gpsd.
+if [ -n "$MOBILE" ]; then
+    # Reads an option of the section [gps].
+    # Arguments: its name
+    # Outputs: its value
+    gps_option() { sed -n '/^\[gps\]/,/^\[/p' $CONF | sed -n "s/^$1 *= *\([^ #]*\).*/\1/p" | head -n 1; }
+    DEVICE=$(gps_option device) SPEED=$(gps_option speed)
+    [ "$DEVICE" != auto ] || DEVICE=""
+    if [ -e /etc/default/gpsd ] && ! grep -q RINO /etc/default/gpsd; then cp -p /etc/default/gpsd /etc/default/gpsd.before-rino; fi
+    cat >/etc/default/gpsd <<EOF
+# Written by RINO's installer from [gps] in $CONF. Change it there, then: sudo rino-update client
+# Without a device, gpsd takes GPS receivers that are plugged in, if it knows their USB chip.
+START_DAEMON="true"
+USBAUTO="true"
+DEVICES="$DEVICE"
+# -n: read the GPS always, also when nobody asks. The clock needs that.
+GPSD_OPTIONS="-n$([ -z "$SPEED" ] || [ "$SPEED" = auto ] || echo " -s $SPEED")"
+EOF
+    install -d /etc/chrony/conf.d
+    cat >/etc/chrony/conf.d/rino-gps.conf <<'EOF'
+# Written by RINO. The time of the GPS, through gpsd. It is good to some tenths of a second, so servers on the
+# internet count more, whenever they can be reached.
+refclock SHM 0 refid GPS offset 0.2 delay 0.5
+# After a start without the right time, the clock may jump to it.
+makestep 1 10
+EOF
+    systemctl enable -q gpsd.socket gpsd.service || true
+    systemctl restart gpsd.socket gpsd.service || echo "Note: gpsd did not start. See: journalctl -u gpsd"
+    systemctl restart chrony || echo "Note: chrony did not start. See: journalctl -u chrony"
+fi
 
 # -----------------------------------------------------------------------------
 # 8. Switch over, and the commands
@@ -570,6 +618,10 @@ elif [ -n "$DRAFT" ]; then
             echo "  With an invitation from a Super Admin:  sudo rino-receiver --join --invite CODE"
             ;;
     esac
+    if [ -n "$MOBILE" ]; then
+        echo "  Looking for the GPS, for up to 30 seconds:"
+        PYTHONPATH="$NEW" PYTHONDONTWRITEBYTECODE=1 python3 -m rino_receiver.wizard gps $CONF || true
+    fi
     echo "  Settings:             $CONF"
     echo "  Log of this setup:    /var/log/rino-install.log"
     echo "  Watch it work:        journalctl -fu rino-receiver"

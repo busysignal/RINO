@@ -599,6 +599,47 @@ ol {
   background: var(--offline);
 }
 
+/* ---- 3.2: a mobile recording: a diamond. Only Super Admins and Super Users get them ---- */
+.spot {
+  width: 14px;
+  height: 14px;
+  margin: 3px;
+  transform: rotate(45deg);
+  background: var(--receiving);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #7a2e00;
+}
+.spot.unsure {
+  background: #fff;
+  border-color: var(--receiving);
+}
+.spot.other {
+  opacity: 0.45;
+}
+.spot.live {
+  animation: spot 1.4s ease-out infinite;
+}
+@keyframes spot {
+  from {
+    box-shadow:
+      0 0 0 1px #7a2e00,
+      0 0 0 0 var(--receiving);
+  }
+  to {
+    box-shadow:
+      0 0 0 1px #7a2e00,
+      0 0 0 14px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spot.live {
+    animation: none;
+    box-shadow:
+      0 0 0 1px #7a2e00,
+      0 0 0 6px var(--receiving);
+  }
+}
+
 .leaflet-popup {
   filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.55));
 }

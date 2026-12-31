@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import __version__, clock
+from . import __version__, clock, gps
 from .dsp import Channel, Decimator, ToneMeter, lowpass, noise_density
 from .sources import BufferedSource, SourceError
 
@@ -196,6 +196,8 @@ class Reception:
         self.path = os.path.join(mon.cfg.rec_dir, "recordings", self.id)
         # 2.5: names this recording for good, also when it is copied, exported or renamed.
         self.guid = str(uuid.uuid4())
+        self.way = gps.Path(gps.HERE, start) if gps.HERE else None  # 3.2
+        self.saving = None  # the thread of save_now()
         self.keyup = None  # a KeyUp while it is taken in, then its description
 
     def add(self, iq):
@@ -250,6 +252,31 @@ class Reception:
             self._write(b)
         self.blocks = []
 
+    def save_now(self):
+        """3.2: a car can lose its power at any moment: what is recorded goes to the disk every few seconds.
+
+        In a thread, because a memory card can take its time, and the radio must not wait.
+        """
+        if not self.fh or self.stopped or self.saving and self.saving.is_alive():
+            return
+        try:
+            self.fh.flush()
+            fd = os.dup(self.fh.fileno())
+        except OSError:
+            return  # finish_file() will say so
+
+        def save():
+            """Waits for the disk."""
+            try:
+                os.fdatasync(fd)
+            except OSError as e:
+                log.warning("the recording is not safe on the disk: %s", e)
+            finally:
+                os.close(fd)
+
+        self.saving = threading.Thread(target=save, daemon=True)
+        self.saving.start()
+
     def lost(self, blocks, t):
         """Samples are missing before the block that ends at t."""
         self.lost_ms += round(blocks * BLOCK_S * 1000)
@@ -299,6 +326,7 @@ class Reception:
         return {
             "id": self.id,
             "guid": self.guid,
+            **({"path": list(self.way.points), "typed": self.way.typed} if self.way else {}),
             **({"keyup": self.keyup} if isinstance(self.keyup, dict) else {}),
             "state": state,
             "sdr": self.mon.sdr.name,
@@ -388,6 +416,8 @@ class ChannelMonitor:
         if not rx.active and (
             rx.tone_ok or (self.sdr.report_without_tone and t_end - rx.start >= NO_TONE_AFTER_S)
         ):
+            if rx.way:
+                rx.way.add(t_end, rx.snrs.recent())
             rx.activate()
             rx.last_update = t_end
             log.info(
@@ -400,6 +430,9 @@ class ChannelMonitor:
             self.emit(rx.record("start"))
         elif rx.active and t_end - rx.last_update >= UPDATE_S:
             rx.last_update = t_end
+            if rx.way:
+                rx.way.add(t_end, rx.snrs.recent())
+                rx.save_now()
             self.emit(rx.record("update"))
 
     def _tone(self, rx, offset):
@@ -458,6 +491,7 @@ def write_json(path, obj):
 def write_sidecars(cfg, path, rec, gaps=()):
     """Writes the SigMF description, and the .pending file that queues the upload."""
     # A report that an earlier version left behind has no GUID. It gets none later: see VERSIONING.md.
+    place = gps.best(rec.get("path"), rec.get("typed")) if cfg.mobile else (cfg.lat, cfg.lon)
     own = {}
     if rec.get("guid"):
         own = {
@@ -472,7 +506,11 @@ def write_sidecars(cfg, path, rec, gaps=()):
             "core:recorder": f"rino {__version__}",
             "core:description": f"{cfg.site_id} {cfg.site_name}, {rec['sdr']}, "
             f"CTCSS {rec['ctcss_measured']} Hz",
-            "core:geolocation": {"type": "Point", "coordinates": [cfg.lon, cfg.lat]},
+            **(
+                {"core:geolocation": {"type": "Point", "coordinates": [place[1], place[0]]}}
+                if place
+                else {}
+            ),
             **own,
             **({"rino:keyup": rec["keyup"]} if rec.get("keyup") else {}),
         },
@@ -539,6 +577,13 @@ def recover(cfg):
                 rec.update(state="end", end=None, incomplete=True, iq_samples=size // 4)
                 heard = rec["record_start"] + rec["iq_samples"] / rec["iq_rate"] - rec["start"]
                 rec["duration"] = round(max(heard, rec["duration"]), 2)
+                if cfg.mobile and not rec.get("typed"):  # 3.2: the trail knows the way
+                    found = gps.Trail(cfg.rec_dir, None).between(
+                        rec["start"], rec["start"] + rec["duration"]
+                    )
+                    path = rec.get("path") or []
+                    path += [p for p in found if not path or p[0] > path[-1][0]]
+                    rec["path"] = path[:: len(path) // gps.POINTS + 1]
                 if size % 4:
                     os.truncate(base + ".sigmf-data", size // 4 * 4)
                 write_sidecars(cfg, base, rec)

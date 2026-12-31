@@ -29,6 +29,7 @@ from .health import Health
 from .status import Status
 from .locate import estimate
 from .maplink import VIEWER, MapLink, map_ended
+from .trails import Trails
 from .watch import Watch
 from .storage import DATA, ID_RE, KEYUP, META, Full, Storage, tar_parts
 
@@ -63,23 +64,39 @@ class Busy(web.HTTPServiceUnavailable):
 OPEN_API = ("/api/v1/enroll",)
 
 
-def for_the_map(db):
+def sees_mobile(session):
+    """3.2: may this visitor know of mobile receivers? Only Super Admins and Super Users.
+
+    Args:
+        session: From session(), or None.
+    """
+    return bool(
+        session
+        and session["stage"] == "full"
+        and session["role"] in ("admin", "superuser")
+        and not session.get("shared")
+    )
+
+
+def for_the_map(db, mobile=False):
     """2.6: the sites as every user may see them. What concerns the analysis is left out.
 
     Args:
         db: Open database connection.
+        mobile: 3.2: whether to list mobile receivers, too.
     """
     hidden = ("analysis_waiting", "cellular", "upload_today", "upload_limit")
     return [
         {
-            **{k: v for k, v in r.items() if k != "isolated"},
+            **{k: v for k, v in r.items() if k != "isolated" and (k != "mobile" or r["mobile"])},
             "health": {k: v for k, v in (r["health"] or {}).items() if k not in hidden},
         }
         for r in store.receivers(db)
+        if mobile or not r["mobile"]
     ]
 
 
-class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
+class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis, Trails):
     """The whole website and the API for clients.
 
     One thread writes to the database, three read, and slow work such as hashing has threads of
@@ -240,6 +257,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 web.post("/api/transmission/{id:\\d+}", self.annotate),
                 web.get("/api/transmission/{id:\\d+}/location", self.location),
                 web.get("/api/reception/{id}/audio.wav", self.audio),
+                web.get("/api/reception/{id}/path", self.path),
                 web.get("/api/reception/{id}/iq", self.download),
                 web.get("/theme.css", self.theme),
                 web.static("/static", STATIC),
@@ -249,6 +267,7 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                 *self.enroll_routes(),
                 *self.status_routes(),
                 *self.map_link_routes(),
+                *self.trail_routes(),
                 *self.analysis_routes(),
                 web.post("/api/admin/transmissions", self.admin_transmissions),
             ]
@@ -553,9 +572,10 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         idle_s = self.setting("logout_minutes") * 60
         gone = await self.write(work)
         await self.media(self.storage.remove_files, gone)
+        await self.media(self.remove_trails, await self.write(self.old_trails))  # 3.2
         self.log_state = await self.read(store.verify_log)
 
-    def publish(self, kind, data):
+    def publish(self, kind, data, full=None):
         """Sends an event to every open map.
 
         Users get what changed. Viewers with the map link hear only that something did: what they
@@ -563,11 +583,19 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
 
         Args:
             kind: Name of the event.
-            data: What changed.
+            data: What changed. None = this event is only for those who may see mobile receivers.
+            full: 3.2: what those get instead, if it differs.
         """
-        full = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
-        for q, (_, _, viewer) in list(self.listeners.items()):
-            msg = b"event: change\ndata: {}\n\n" if viewer else full
+        some, every = (
+            None if d is None else f"event: {kind}\ndata: {json.dumps(d)}\n\n".encode()
+            for d in (data, data if full is None else full)
+        )
+        for q, (_, _, viewer, mobile) in list(self.listeners.items()):
+            msg = every if mobile else some
+            if msg is None:
+                continue
+            if viewer:
+                msg = b"event: change\ndata: {}\n\n"
             if q.full():  # a browser that cannot keep up: it reconnects by itself
                 self.close_map(q)
             else:
@@ -590,13 +618,18 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         Args:
             tx: Number of the transmission.
         """
-        found = await self.read(store.transmissions, "id=?", (tx,), 1)
-        if found:
-            self.publish("tx", found[0])
+        full = await self.read(store.transmissions, "id=?", (tx,), 1, True)
+        if not full:
+            return
+        some = full
+        if any(r.get("mobile") for r in full[0]["receptions"]):  # 3.2
+            some = await self.read(store.transmissions, "id=?", (tx,), 1)
+        self.publish("tx", some[0] if some else None, full[0])
 
     async def publish_receivers(self):
         """Sends the state of all sites to all open maps."""
-        self.publish("receivers", await self.read(for_the_map))
+        rows = await self.read(for_the_map, True)
+        self.publish("receivers", [r for r in rows if not r.get("mobile")], rows)
 
     def settings_changed(self):
         """Tells all open maps to load the settings again."""
@@ -604,12 +637,12 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
 
     def session_ended(self, token):
         """Somebody logged out: their open maps get nothing more."""
-        for q in [q for q, (_, t, _) in self.listeners.items() if t == token]:
+        for q in [q for q, v in self.listeners.items() if v[1] == token]:
             self.close_map(q)
 
     def close_viewers(self):
         """2.2: the map link ended or changed: all maps that were opened with it close."""
-        for q in [q for q, (_, _, viewer) in self.listeners.items() if viewer]:
+        for q in [q for q, v in self.listeners.items() if v[2]]:
             self.close_map(q)
 
     def offline_s(self):
@@ -717,12 +750,19 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             """
             before = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
             self.still_allowed(db, request)
+            if h["mobile"] and not before["mobile"]:  # 3.2: a person decides that, not the client
+                raise web.HTTPConflict(
+                    text="this receiver was accepted as a fixed one. Invite it again as a mobile one"
+                )
             store.finish_token(db, site, request["token"], enroll.OVERLAP_S)
             changed = store.save_heartbeat(db, site, h, self.cfg.position_tolerance_m)
             devices.record_heartbeat(db, site, before, h, store.ADDRESS.get())
             r = db.execute("SELECT * FROM receivers WHERE site_id=?", (site,)).fetchone()
             more = {"new_token": True} if r["renew"] else {}
-            if store.corrected(r, h["lat"], h["lon"], self.cfg.position_tolerance_m):
+            if r["mobile"]:
+                if r["trail_wanted"]:
+                    more["trail"] = True  # somebody waits for its trail
+            elif store.corrected(r, h["lat"], h["lon"], self.cfg.position_tolerance_m):
                 more["position"] = [r["appr_lat"], r["appr_lon"]]
             return changed, devices.sync(db, site, before, h), more
 
@@ -761,10 +801,10 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             """
             self.still_allowed(db, request)
             # A site that has never sent a heartbeat has no position yet.
-            if (
-                db.execute("SELECT lat FROM receivers WHERE site_id=?", (site,)).fetchone()["lat"]
-                is None
-            ):
+            r = db.execute(
+                "SELECT lat, mobile, last_seen FROM receivers WHERE site_id=?", (site,)
+            ).fetchone()
+            if r["last_seen"] is None or r["lat"] is None and not r["mobile"]:
                 raise Busy("send a heartbeat first")
             what, tx = store.save_reception(db, site, rec, self.cfg.group_window_s)
             if what == "guid":
@@ -1161,8 +1201,13 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         """
         if request["session"]["role"] == "viewer":
             return await self.viewer_answer(request["session"]["names"])
+        mobile = sees_mobile(request["session"])
         txs, rows, notices = await self.read(
-            lambda db: (store.transmissions(db), for_the_map(db), devices.notices(db))
+            lambda db: (
+                store.transmissions(db, mobile=mobile),
+                for_the_map(db, mobile),
+                devices.notices(db, mobile),
+            )
         )
         role = request["session"]["role"]
         return web.json_response(
@@ -1227,7 +1272,13 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         if q.get("flagged") == "1":
             where.append("flagged=1")
         return web.json_response(
-            await self.read(store.transmissions, " AND ".join(where), args, 100)
+            await self.read(
+                store.transmissions,
+                " AND ".join(where),
+                args,
+                100,
+                sees_mobile(request["session"]),
+            )
         )
 
     async def admin_transmissions(self, request):
@@ -1293,7 +1344,9 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             raise web.HTTPNotFound(text="location estimates are turned off in server.conf")
         tx = int(request.match_info["id"])
 
-        heard, silent, left_out = await self.read(store.location_data, tx)
+        heard, silent, left_out = await self.read(
+            store.location_data, tx, sees_mobile(request["session"])
+        )
         if len({s[:2] for s in heard}) < self.cfg.locate_min_sites:
             return web.json_response(
                 {
@@ -1317,6 +1370,26 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
             self.areas[key] = area
         return web.json_response({**self.areas[key], "left_out": left_out})
 
+    async def path(self, request):
+        """3.2: answers the way that a mobile receiver drove during a recording.
+
+        Args:
+            request: The HTTP request.
+        """
+        if not sees_mobile(request["session"]):
+            raise web.HTTPNotFound(text="unknown recording")
+        row = await self.read(
+            lambda db: db.execute(
+                "SELECT path, place FROM receptions WHERE id=? AND mobile=1",
+                (request.match_info["id"],),
+            ).fetchone()
+        )
+        if not row:
+            raise web.HTTPNotFound(text="unknown recording")
+        return web.json_response(
+            {"place": row["place"], "points": json.loads(row["path"] or "[]")}
+        )
+
     async def stream(self, request):
         """Server-sent events: pushes every change to the open maps as it happens."""
         address = self.client_address(request)
@@ -1324,14 +1397,15 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         # Viewers get at most half of the places, so that they can never keep the users out.
         if (
             len(self.listeners) >= STREAMS
-            or sum(a == address for a, _, _ in self.listeners.values()) >= STREAMS_PER_ADDRESS
+            or sum(v[0] == address for v in self.listeners.values()) >= STREAMS_PER_ADDRESS
             or viewer
-            and sum(v for _, _, v in self.listeners.values()) >= STREAMS // 2
+            and sum(v[2] for v in self.listeners.values()) >= STREAMS // 2
         ):
             self.metrics["refused_busy"] += 1
             raise Busy("too many open maps")
         q, checked = asyncio.Queue(maxsize=200), time.time()
-        self.listeners[q] = address, request["session"]["token"], viewer
+        s = request["session"]
+        self.listeners[q] = address, s["token"], viewer, sees_mobile(s)
         resp = web.StreamResponse(
             headers={"Content-Type": "text/event-stream", "X-Accel-Buffering": "no"}
         )
@@ -1347,6 +1421,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
                     checked, s = time.time(), await self.session(request)
                     if not s or s["stage"] != "full":
                         break
+                    if q in self.listeners:  # 3.2: the role may have changed
+                        self.listeners[q] = (*self.listeners[q][:3], sees_mobile(s))
                 if msg is None:
                     break
                 await resp.write(msg)
@@ -1373,6 +1449,8 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis):
         row = path and await self.read(
             lambda db: db.execute("SELECT * FROM receptions WHERE id=?", (rx_id,)).fetchone()
         )
+        if row and row["mobile"] and not sees_mobile(request["session"]):  # 3.2
+            row = None
         if not row or row["iq_state"] != "stored" or not os.path.exists(path + DATA):
             raise web.HTTPNotFound(text="the recording has not been uploaded, or was deleted")
         return row, path

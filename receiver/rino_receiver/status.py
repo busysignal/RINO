@@ -5,6 +5,9 @@ Its address is https://THIS-COMPUTER:8443
 It needs no login, so it shows nothing secret: no token, no position, no recordings. It can only be
 read, never change anything. Visitors from other than private addresses are cut off before a word
 is said. The page is made here, without scripts, and loads itself again every 10 seconds.
+
+3.2: a mobile client has a second page, /trail, with a password: where the car is and was, and a button that
+sends the trail to the server.
 """
 
 import glob
@@ -14,15 +17,18 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import socket
 import ssl
 import subprocess
 import threading
 import time
+import urllib.parse
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, build
+from . import __version__, build, gps
 
 log = logging.getLogger("status")
 LOCAL = [
@@ -176,6 +182,9 @@ def facts(cfg, runner, uplink, remote):
             "daily_limit_gb": health["upload_limit"] / 1e9,
         },
         "computer": {**computer(cfg.rec_dir), "clock_synchronized": health["clock_synced"]},
+        **(
+            {"gps": {**gps_facts(), "trail": bool(cfg.trail_password)}} if cfg.mobile else {}
+        ),  # 3.2: how it is, not where
         "sdrs_set_up": len(sdrs),
         "sdrs_working": sum(s["works"] for s in sdrs),
         "sdrs": sdrs,
@@ -187,6 +196,17 @@ def facts(cfg, runner, uplink, remote):
             "longest_recording_s": cfg.max_s,
         },
     }
+
+
+def gps_facts():
+    """3.2: says how the GPS is. The position is not for everybody who can open this page."""
+    here = gps.HERE
+    if not here:
+        return {"state": "none", "satellites": None, "problem": "not started"}
+    return {"state": here.state(), "satellites": here.satellites, "problem": here.problem}
+
+
+GPS_WORDS = {"ok": "Working", "lost": "Lost for now", "typed": "Typed position", "none": "None"}
 
 
 def gain(s):
@@ -350,7 +370,24 @@ def page(f):
                 else []
             ),
         ),
-        "</section><section><h2>Temperature</h2>",
+        "</section>",
+        *(
+            [
+                "<section><h2>GPS</h2>"
+                f"<p class='big {'good' if f['gps']['state'] == 'ok' else 'bad'}'>"
+                f"{GPS_WORDS[f['gps']['state']]}</p>",
+                rows(
+                    ("Satellites used", f["gps"]["satellites"] or "unknown", False),
+                    *([("Problem", f["gps"]["problem"], True)] if f["gps"]["problem"] else []),
+                ),
+                "<p><a href='/trail'>Position and trail</a></p></section>"
+                if f["gps"].get("trail")
+                else "</section>",
+            ]
+            if "gps" in f
+            else []
+        ),
+        "<section><h2>Temperature</h2>",
         f"<p class='big {'bad' if warm >= 80 else 'good'}'>{warm:g} °C</p><p>{warm * 1.8 + 32:.0f} °F, processor"
         + (". Too hot: improve the cooling" if warm >= 80 else "")
         + "</p>"
@@ -447,6 +484,112 @@ def page(f):
     return "".join(out)
 
 
+# ---- 3.2: the trail of a mobile client ----
+
+
+class Door:
+    """The password of the trail page. After some wrong ones, nobody gets in for a while."""
+
+    TRIES, PAUSE_S, STAY_S = 5, 300, 12 * 3600
+
+    def __init__(self, stored):
+        self.stored, self.lock = stored, threading.Lock()
+        self.wrong, self.guests = [], {}  # when wrong ones came; {secret: until when it is good}
+
+    def enter(self, password):
+        """Checks a password.
+
+        Args:
+            password: As typed.
+
+        Returns:
+            The secret for a cookie, or None if it is wrong, or False if there were too many.
+        """
+        now = time.monotonic()
+        with self.lock:  # one after the other, so that guessing in parallel gains nothing
+            self.wrong = [t for t in self.wrong if now - t < self.PAUSE_S]
+            if len(self.wrong) >= self.TRIES:
+                return False
+            if not gps.fits(password[:200], self.stored):
+                self.wrong.append(now)
+                log.warning("a wrong password for the trail")
+                return None
+            key = secrets.token_urlsafe(24)
+            self.guests = {k: t for k, t in self.guests.items() if t > now}
+            self.guests[key] = now + self.STAY_S
+            return key
+
+    def knows(self, key):
+        """Says whether a cookie is good.
+
+        Args:
+            key: Its value.
+        """
+        return self.guests.get(key, 0) > time.monotonic()
+
+
+def trail_page(site, uplink, inside, said=""):
+    """Writes the page with the trail, or its login.
+
+    Args:
+        site: Site ID.
+        uplink: The Uplink, which sends the trail.
+        inside: Whether the password was right.
+        said: A message.
+    """
+    out = [
+        f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(site)} trail - RINO</title>
+<style>{STYLE}
+input,button{{font:inherit;padding:9px 12px;margin:4px 8px 4px 0;border:1px solid #3f8fc4;background:#0a3557;
+color:#fff}}button{{background:#f56a00;border-color:#f56a00;font-weight:700}}</style></head><body><header><b>RINO</b>
+<h1>Trail of {html.escape(site)}</h1></header><main><section class=wide>"""
+    ]
+    if said:
+        out.append(f"<p class=bad>{html.escape(said)}</p>")
+    if not inside:
+        out.append(
+            "<form method=post action='/trail'><label>Password of this receiver<br>"
+            "<input type=password name=password required autocomplete=current-password></label>"
+            "<button>Open</button></form></section></main></body></html>"
+        )
+        return "".join(out)
+    here = gps.HERE.now()
+    if here:
+        lat, lon, speed, age = here
+        words = "typed in" if age is None else f"{age:.0f} seconds ago"
+        out.append(
+            f"<h2>Position</h2><p class=big>{lat:.5f}, {lon:.5f}</p><p>{words}"
+            + (f", {speed:.0f} km/h ({speed / 1.609344:.0f} mph)" if speed is not None else "")
+            + f". <a {NEW_TAB} href='https://www.openstreetmap.org/?mlat={lat:.6f}&amp;mlon={lon:.6f}"
+            f"#map=16/{lat:.6f}/{lon:.6f}'>Show it on a map</a></p>"
+        )
+    else:
+        out.append(f"<h2>Position</h2><p>Unknown: {html.escape(gps.HERE.problem)}</p>")
+    if gps.TRAIL.problem:
+        out.append(
+            f"<p class=bad>The trail cannot be written: {html.escape(gps.TRAIL.problem)}</p>"
+        )
+    days = gps.TRAIL.days()[::-1]
+    out += [
+        "</section><section class=wide><h2>Trail</h2>",
+        f"<p>A point every {gps.EVERY_S:g} seconds, kept here for {gps.KEEP_S / 86400:g} days. "
+        "Days are in UTC. The server gets nothing of it until somebody asks.</p>",
+        "<form method=post action='/trail'><button name=upload value=1>Upload the trail to the server</button>"
+        "</form>",
+        f"<p>{html.escape(uplink.trail_said)}</p>" if uplink.trail_said else "",
+        "<table><tr><th>Day</th><th>For map programs</th><th>As a table</th></tr>",
+        *(
+            f"<tr><td>{d}</td><td><a href='/trail/{d}.gpx'>GPX</a></td>"
+            f"<td><a href='/trail/{d}.csv'>CSV</a></td></tr>"
+            for d in days
+        ),
+        "</table>" if days else "</table><p>Nothing yet.</p>",
+        "<p><a href='/trail'>Look again</a> | <a href='/'>Status</a></p></section></main></body></html>",
+    ]
+    return "".join(out)
+
+
 # ---- the small web server ----
 
 
@@ -521,6 +664,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Answers / with the page and /status.json with the same facts."""
         path = self.path.split("?")[0]
+        if self.server.door and (path == "/trail" or path.startswith("/trail/")):
+            return self.trail(path)
         if path not in ("/", "/status.json"):
             return self.answer(
                 404, "text/plain; charset=utf-8", "There is only / and /status.json"
@@ -539,15 +684,88 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
-    def answer(self, status, kind, text):
+    def guest(self):
+        """3.2: says whether this visitor has entered the password."""
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", "")).get("rino_trail")
+        except CookieError:
+            return False
+        return bool(c) and self.server.door.knows(c.value)
+
+    def trail(self, path):
+        """3.2: answers the page with the trail, and its files.
+
+        Args:
+            path: /trail or /trail/DAY.gpx or /trail/DAY.csv
+        """
+        cfg, inside = self.server.cfg, self.guest()
+        kind = "text/html; charset=utf-8"
+        if path == "/trail":
+            return self.answer(200, kind, trail_page(cfg.site_id, self.server.uplink, inside))
+        m = re.fullmatch(r"/trail/(\d{4}-\d\d-\d\d)\.(gpx|csv)", path)
+        if not inside or not m:
+            return self.answer(403 if m else 404, "text/plain; charset=utf-8", "Open /trail first")
+        try:
+            body = gps.TRAIL.read(m[1])
+        except OSError:
+            return self.answer(404, "text/plain; charset=utf-8", "There is no such day")
+        if m[2] == "gpx":
+            body = gps.gpx(cfg.site_id, m[1], body)
+        else:
+            body = b"unix_time,latitude,longitude,speed_kmh\n" + body
+        name = f"{cfg.site_id}_{m[1]}.{m[2]}"
+        self.answer(
+            200,
+            "application/gpx+xml" if m[2] == "gpx" else "text/csv",
+            body,
+            {"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    def do_POST(self):
+        """3.2: takes the password, and the button for the upload."""
+        self.close_connection = True
+        size = self.headers.get("Content-Length", "")
+        origin = self.headers.get("Origin")
+        if not self.server.cfg.mobile:
+            return self.answer(501, "text/plain; charset=utf-8", "There is nothing to change here")
+        if self.path != "/trail" or not self.server.door or not size.isdigit() or int(size) > 2000:
+            return self.answer(404, "text/plain; charset=utf-8", "There is nothing to change here")
+        # Read it in any case: closing before that would cut off the answer.
+        body = self.rfile.read(int(size)).decode("utf-8", "replace")
+        if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
+            return self.answer(403, "text/plain; charset=utf-8", "This came from another website")
+        form = urllib.parse.parse_qs(body)
+        site, uplink, more = self.server.cfg.site_id, self.server.uplink, {}
+        kind = "text/html; charset=utf-8"
+        if "password" in form:
+            key = self.server.door.enter(form["password"][0])
+            if not key:
+                said = (
+                    "Too many wrong passwords. Wait 5 minutes."
+                    if key is False
+                    else "That is wrong."
+                )
+                return self.answer(403, kind, trail_page(site, uplink, False, said))
+            more = {
+                "Set-Cookie": f"rino_trail={key}; Path=/trail; Secure; HttpOnly; SameSite=Strict; "
+                f"Max-Age={Door.STAY_S}"
+            }
+        elif not self.guest():
+            return self.answer(403, kind, trail_page(site, uplink, False))
+        elif "upload" in form:
+            uplink.want_trail()
+        self.answer(303, kind, "", {"Location": "/trail", **more})
+
+    def answer(self, status, kind, text, more=None):
         """Sends an answer with its security headers.
 
         Args:
             status: HTTP status.
             kind: Content type.
             text: The body.
+            more: More headers.
         """
-        data = text.encode()
+        data = text if isinstance(text, bytes) else text.encode()
         self.send_response(status)
         for k, v in (
             ("Content-Type", kind),
@@ -555,11 +773,13 @@ class Handler(BaseHTTPRequestHandler):
             ("Cache-Control", "no-store"),
             (
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
             ),
             ("X-Content-Type-Options", "nosniff"),
-            ("Referrer-Policy", "no-referrer"),
+            # "no-referrer" would hide from do_POST() that a form comes from this page
+            ("Referrer-Policy", "same-origin"),
             ("Cross-Origin-Resource-Policy", "same-origin"),
+            *(more or {}).items(),
         ):
             self.send_header(k, str(v))
         self.end_headers()
@@ -581,7 +801,10 @@ class Web(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, port, networks, tls, make_facts):
+    def __init__(self, port, networks, tls, make_facts, cfg=None, uplink=None):
+        self.cfg, self.uplink = cfg, uplink
+        # 3.2: without a password there is no page for the trail
+        self.door = Door(cfg.trail_password) if cfg and cfg.mobile and cfg.trail_password else None
         self.networks, self.tls, self.facts = networks, tls, make_facts
         self.room = threading.Semaphore(VISITORS)
         try:
@@ -655,6 +878,8 @@ def start(cfg, runner, uplink, remote):
             cfg.status_allow or LOCAL,
             tls,
             lambda: facts(cfg, runner, uplink, remote),
+            cfg,
+            uplink,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         log.warning("there is no status page: %s", e)

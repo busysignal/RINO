@@ -337,6 +337,10 @@ join = queue
 #join_email = yes
 #join_emails_per_hour = 5
 
+# Mobile receivers: the server keeps their trails for this many days. A trail comes
+# only after somebody pressed a button, and is never shown on the map.
+#trail_keep_days = 30
+
 # Limits for what one receiver may send: requests in a second on average, and at
 # once, for example after an outage. Enough for 8 busy SDRs.
 #requests_per_second = 20

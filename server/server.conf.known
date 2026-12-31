@@ -134,7 +134,8 @@
 "logging.alert_email": "3.0.0",
 "receivers.uninvited_wait_days": "3.1.0",
 "receivers.uninvited_waiting": "3.1.0",
-"receivers.uninvited_per_address": "3.1.0"
+"receivers.uninvited_per_address": "3.1.0",
+"receivers.trail_keep_days": "3.2.0"
 },
 "lines": [
 "0074e9bf5a",
@@ -211,6 +212,7 @@
 "27937a790e",
 "27afbe11e3",
 "2892475107",
+"29cad3ae88",
 "2aa0012457",
 "2b7d514e01",
 "2c785f0a40",
@@ -265,6 +267,7 @@
 "4cd640c2dc",
 "4e08979d04",
 "4fc5621316",
+"5152101b10",
 "5304aba6e0",
 "5497bd6322",
 "54aca727ab",
@@ -412,6 +415,7 @@
 "ae8f68cfae",
 "aef6b8367f",
 "af155c6178",
+"b06bc036b7",
 "b1b9ba06cc",
 "b1d67ee864",
 "b22fd33229",

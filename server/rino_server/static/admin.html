@@ -54,6 +54,7 @@
     <h2>Add a receiver</h2>
     <p>This makes one line for the operator. It holds an invitation, which works once, only for this site ID, and only until it ends. It is no password: you still compare the code of the receiver before it is let in. The operator runs it on the receiver's computer and confirms the position and the SDRs. The receiver then appears above and waits for you.</p>
     <form id="invite" class="grid">
+      <div><label for="ik">Kind</label><select id="ik" name="kind"><option value="fixed">Fixed, at one place</option><option value="mobile">Mobile, in a car with a GPS</option></select></div>
       <div><label for="is">Site ID</label><input id="is" name="site" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9][A-Za-z0-9\-]{1,31}" title="2 to 32 letters, digits and dashes, such as NORTH-01" required></div>
       <div><label for="in">Name on the map</label><input id="in" name="name" autocomplete="off" maxlength="80"></div>
       <div><label for="ic">Frequencies in MHz, each with its tone in Hz</label><input id="ic" name="channels" autocomplete="off"></div>

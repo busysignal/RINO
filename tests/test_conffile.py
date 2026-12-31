@@ -19,18 +19,20 @@ try:
 except ImportError:  # Ubuntu 22.04 is only for receivers
     server = None
 
-SIDES = [("receiver", client)] + ([("server", server)] if server else [])
+# 3.2: "mobile" is the settings file of a mobile client. The program is the same.
+SIDES = [("receiver", client), ("mobile", client)] + ([("server", server)] if server else [])
 
 
 def text_of(side, end="example"):
     """Reads one of the files that come with a side."""
-    with open(os.path.join(ROOT, side, f"{side}.conf.{end}"), encoding="utf-8") as fh:
+    folder = "receiver" if side == "mobile" else side
+    with open(os.path.join(ROOT, folder, f"{side}.conf.{end}"), encoding="utf-8") as fh:
         return fh.read()
 
 
 def usable(side, text):
     """Fills in what every site must set, so that the file can be loaded."""
-    if side == "receiver":
+    if side != "server":
         text = re.sub(r"^latitude = .*", "latitude = 41.5", text, flags=re.M)
         text = re.sub(r"^longitude = .*", "longitude = -72.5", text, flags=re.M)
         if text.count("\ndevice =\n") > 1:
@@ -78,7 +80,13 @@ def test_every_option_is_in_the_file_with_an_explanation(side, module):
     shown = {conffile.sample(*key) for key in options(text)}
     known = {f"{s}.{n}" for s, names in module.KNOWN.items() for n in names.split()}
     # Up to 1.8 one could turn the login off. The program only still says that it does not count.
-    assert known - shown <= {"access.login_required"}
+    elsewhere = {"access.login_required"}
+    if side == "receiver":  # 3.2: a fixed client has no GPS, and says where these are explained
+        assert "mobile.conf.example" in text
+        elsewhere |= {k for k in known if k.startswith(("gps.", "trail."))}
+    if side == "mobile":
+        elsewhere |= {"site.latitude", "site.longitude"}
+    assert known - shown <= elsewhere
     assert shown <= known
     # Something is said about each: right above it, or above the group that it belongs to.
     section, said = "", ""
@@ -110,6 +118,8 @@ def test_what_is_shown_as_default_is_the_default(side, module, tmp_path):
         key = conffile.sample(section, name)
         needed = ("site.id", "site.latitude", "site.longitude", "server.url", "server.token")
         needed += ("sdr.frequency", "sdr.ctcss", "sdr.device", "sdr.enabled", "sdr.driver")
+        if side == "mobile":  # what makes it a mobile one
+            needed += ("gps.enabled", "upload.cellular", "upload.daily_limit_gb")
         if off or key in needed or key in module.MISSING:
             continue
         less = re.sub(rf"(?ms)(^\[{section}\]$.*?)^{name} *=[^\n]*\n", r"\1", text, count=1)
@@ -123,15 +133,16 @@ def test_what_is_shown_as_default_is_the_default(side, module, tmp_path):
 @pytest.mark.parametrize("side,module", SIDES)
 def test_each_option_reaches_the_program(side, module, monkeypatch):
     """The table names real constants, with their real values."""
+    package = "rino_server" if side == "server" else "rino_receiver"
     for (section, name), (mod, constant, default, lo, hi, factor) in module.TUNED.items():
-        where = importlib.import_module(f"rino_{side}.{mod}")
+        where = importlib.import_module(f"{package}.{mod}")
         real = default if factor is None else default * factor
         assert getattr(where, constant) == real, constant
         monkeypatch.setattr(where, constant, real)  # so that it is put back afterwards
         new = "https://example.org/x" if factor is None else str(type(default)(hi))
         ask = lambda s, n, new=new, key=(section, name): new if (s, n) == key else ""
         values = conffile.tuned(ask, module.TUNED)
-        conffile.use(f"rino_{side}", values)
+        conffile.use(package, values)
         assert getattr(where, constant) == (new if factor is None else type(factor)(hi * factor))
         assert values, name
         for wrong in ("x", "nan", str(hi + 1), str(lo - 1)):
@@ -154,8 +165,18 @@ def test_files_of_all_earlier_versions(side, module, tmp_path):
         pytest.skip("no tags in this clone")
     now = options(text_of(side))
     for tag in versions():
+        if side == "mobile" and tuple(int(x) for x in tag[1:].split("-")[0].split(".")) < (
+            3,
+            2,
+            0,
+        ):
+            continue  # there were none
         old = subprocess.run(
-            ["git", "show", f"{tag}:{side}/{side}.conf.example"],
+            [
+                "git",
+                "show",
+                f"{tag}:{'server' if side == 'server' else 'receiver'}/{side}.conf.example",
+            ],
             cwd=ROOT,
             capture_output=True,
             text=True,

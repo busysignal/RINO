@@ -7,10 +7,11 @@ import os
 import signal
 import sys
 import threading
+import time
 
 import requests
 
-from . import __version__, conffile, status
+from . import __version__, conffile, gps, status
 from .analysis import Analyst
 from .config import ConfigError
 from .monitor import SdrWorker, recover
@@ -217,6 +218,18 @@ def main():
             ok, text = test_radio(s)
             failed |= not ok
             print(f"  {s.name}: radio {'OK' if ok else 'FAILED'}: {text}")
+        if cfg.mobile:  # 3.2
+            here = gps.Gps(cfg)
+            here.start()
+            for _ in range(20):
+                if here.last:
+                    break
+                time.sleep(0.5)
+            failed |= not here.last
+            print(
+                f"  GPS {'OK' if here.last else 'FAILED'}: "
+                + (here.problem or f"{here.satellites or 'some'} satellites")
+            )
         ok, text = clock_report()
         failed |= not ok
         print(f"  Clock {'OK' if ok else 'FAILED'}: {text}")
@@ -238,6 +251,7 @@ def main():
         # The service. First what an earlier run left behind.
         os.makedirs(uplink.dir, exist_ok=True)
         recover(cfg)
+        gps.start(cfg)  # 3.2: only in a mobile client
         remote.begin(runner)
     except OSError as e:
         sys.exit(f"Cannot create the recordings folder: {e}")
@@ -255,6 +269,7 @@ def main():
     runner.stop()
     analyst.stop()
     uplink.stop()
+    gps.stop()
 
 
 def remote_command(args, remote):

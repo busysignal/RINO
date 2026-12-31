@@ -117,6 +117,40 @@ site 2 40.877 -72.946 13 -40 -1.2
 site 3 40.851 -73.010 22 13 0.9
 site 4 40.856 -73.089 14 -40 2.1
 site 5 40.808 -73.049 37 24 -0.6
+# 3.2: a car with a mobile client. Its GPS is a pretend one, and it hears only the 70 cm transmitter.
+GPS_PORT=${GPS_PORT:-29470}
+(exec $PY demo/fake-gpsd.py "$GPS_PORT") &
+TOKEN=$(ctl receiver add SAMPLE-CAR --mobile | sed -n 's/^token = //p')
+cat >"$DIR/CAR.conf" <<EOF
+[site]
+id = SAMPLE-CAR
+name = Sample Car
+clock = trusted
+status_page = yes
+status_port = $((${STATUS_PORT:-8453} + 1))
+[gps]
+enabled = yes
+port = $GPS_PORT
+[trail]
+password = demo-password
+[server]
+url = https://localhost:$PORT
+token = $TOKEN
+ca_file = $DIR/cert.pem
+[recording]
+directory = $DIR/CAR
+[sdr1]
+driver = sim
+frequency = 441.625
+ctcss = 162.2
+sim_period = 40
+sim_delay = 5
+sim_length = 12
+sim_snr = 34
+sim_radios = 4
+sim_drive = 18
+EOF
+(PYTHONPATH=$ROOT/receiver exec $PY -m rino_receiver -c "$DIR/CAR.conf" >"$DIR/CAR.log" 2>&1) &
 # An invented past, so that the Devices page has something to show: 30 days of heartbeats, with two
 # outages and a reboot.
 $PY - "$DIR/rino.db" <<'PYTHON'
@@ -141,6 +175,7 @@ Your browser warns about the demo's own certificate: choose to continue.
     Super User:   super    password: demo-password   and the newest code printed below
     Super Admin:  demo     password: demo-password   and the newest code printed below
 Status page of the client SAMPLE-3, without a login:  https://localhost:${STATUS_PORT:-8453}
+The one of the car, with its trail behind demo-password:  https://localhost:$((${STATUS_PORT:-8453} + 1))
 A simulated transmission starts within 40 seconds. When it has ended, click it in the list
 to see the estimated area. The imaginary transmitters are at 40.828, -73.062 (70 cm) and
 40.893, -73.075 (2 m). Press Ctrl+C to stop.

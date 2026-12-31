@@ -19,7 +19,7 @@ import time
 
 import requests
 
-from . import __version__, clock, joining
+from . import __version__, clock, gps, joining
 from .remote import proper, system
 from .status import temperature
 
@@ -66,6 +66,7 @@ def sound(answer):
         "every": lambda v: number(v) and v > 0,
         "again": lambda v: number(v) and v > 0,
         "new_token": lambda v: isinstance(v, bool),
+        "trail": lambda v: isinstance(v, bool),  # 3.2
         "position": lambda v: isinstance(v, list) and len(v) == 2 and all(number(x) for x in v),
         "settings": proper,
     }
@@ -128,6 +129,7 @@ class Uplink:
         self.live_dropped, self.not_before = 0, 0.0
         # 2.8: what a receiver waits for that is not accepted. See not_accepted() and renew().
         self.joining, self.ask_again, self.wrong = None, 0.0, set()
+        self.trail_wanted, self.trail_said = False, ""  # 3.2
         self.tries, self.retry_at = {}, {}  # for reports that fail by themselves
         self.meter = Meter(cfg.rec_dir)
         try:
@@ -328,8 +330,11 @@ class Uplink:
                 "time": time.time(),
                 "version": __version__,
                 "name": self.cfg.site_name,
-                "lat": self.cfg.lat,
-                "lon": self.cfg.lon,
+                **(
+                    {"mobile": True, "gps": gps.HERE.state() if gps.HERE else "none"}
+                    if self.cfg.mobile
+                    else {"lat": self.cfg.lat, "lon": self.cfg.lon}
+                ),
                 "sdrs": self.status(),
                 "health": self.health(),
                 "system": system(),
@@ -386,6 +391,8 @@ class Uplink:
                 self.settle()
                 if answer.get("new_token") is True:
                     self.renew(s)
+                if answer.get("trail") is True:  # 3.2: somebody waits for the trail
+                    self.want_trail()
                 if self.remote:
                     self.remote.placed(answer.get("position"))
                 # 2.0: the answer can carry new settings, and ask for the next heartbeat sooner.
@@ -452,12 +459,54 @@ class Uplink:
                 continue
             # The random part keeps many sites from coming back at the same moment.
             wait = self.upload_all(s) or self.upload_prints(s)
+            if self.trail_wanted:
+                self.send_trail(s)
             # Longer and longer, and never all sites at the same moment after an outage.
             delay = min(max(delay * 2, wait, 5), 600) * random.uniform(0.7, 1.3) if wait else 0
             self.not_before = time.monotonic() + delay
             if time.time() - last_clean > 600:
                 last_clean = time.time()
                 self.clean()
+
+    def want_trail(self):
+        """3.2: somebody pressed a button: the trail goes to the server with the next upload."""
+        if gps.TRAIL and not self.trail_wanted:
+            self.trail_wanted, self.trail_said = True, "The upload begins."
+            self.wake.set()
+
+    def send_trail(self, s):
+        """3.2: sends the days of the trail that the server does not have yet.
+
+        Args:
+            s: The requests session to use.
+        """
+        self.trail_wanted = False
+        try:
+            days = {d: gps.TRAIL.read(d) for d in gps.TRAIL.days()}
+            known = {d: hashlib.sha256(b).hexdigest() for d, b in days.items() if b}
+            for _ in range(2):  # the second time the server confirms that all is there
+                r = s.post(self.cfg.url + "/api/v1/trail", json={"days": known}, timeout=20)
+                r.raise_for_status()
+                want = r.json().get("want")
+                if not isinstance(want, list):
+                    raise ValueError("a strange answer")
+                want = [d for d in want if d in known]
+                if not want:
+                    self.trail_said = f"All {len(known)} days are on the server."
+                    return
+                for n, d in enumerate(want, 1):
+                    self.trail_said = f"Uploading day {n} of {len(want)}."
+                    s.put(
+                        f"{self.cfg.url}/api/v1/trail/{d}",
+                        data=days[d],
+                        headers={"X-SHA256": known[d], "Content-Type": "text/csv"},
+                        timeout=(10, 300),
+                    ).raise_for_status()
+            self.trail_said = "The server did not take all days."
+        except (requests.RequestException, OSError, ValueError, AttributeError) as e:
+            why = explain(e) if isinstance(e, requests.RequestException) else str(e)
+            self.trail_said = f"That did not work: {why}. Try again later."
+            log.warning("the trail was not uploaded: %s", why)
 
     def upload_all(self, s):
         """Sends what waits, oldest first.

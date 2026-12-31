@@ -2,6 +2,30 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.2.0 - 2026-12-30
+
+**Update the server first.** Fixed receivers need no update. Nothing changes for them.
+
+### New
+
+- **A mobile client,** for a car with a USB GPS and mobile data, with an installer (`install-mobile.sh`), a settings file and a guide of its own: [docs/MOBILE.md](docs/MOBILE.md). Program and updates are shared with the fixed client.
+- **The map shows recordings, not the car:** an orange diamond where each signal was strongest, in real time. Opening one shows the way during the recording with the signal strength.
+- **Only Super Admins and Super Users see any of it.** For others, mobile receivers and what only they heard do not exist.
+- **The position is sent only with signals.** The trail (every 2.5 seconds, 30 days) stays in the car until a Super Admin asks for it on the Devices page, or somebody with the password sends it from the client's page. Downloads as GPX or CSV are logged.
+- **GPS through gpsd,** found by itself, or with port and speed by hand. A position can be entered by hand, too. The clock is set from the GPS when there is no internet.
+- **Made for power that goes without warning:** recordings of mobile clients are saved every 2 seconds, and the way of an interrupted one is completed from the trail.
+- **Raspberry Pi OS** (built on Debian 13) is allowed for fixed and mobile clients.
+- New options: `[gps]` and `[trail]` in the settings of a mobile client, `[receivers] trail_keep_days` on the server, `rino-ctl receiver add` and `invite` with `--mobile`.
+- The demo has a car, with a pretend GPS.
+
+### Not in this version
+
+- Readings of mobile clients do not count for estimated areas yet.
+
+### Before you go back to an earlier version
+
+- An earlier server shows stored mobile recordings to everybody who may open the map. See VERSIONING.md.
+
 ## 3.1.0 - 2026-12-30
 
 **Update the server. Receivers need no update:** the ones with 3.0.0 or earlier ask again by themselves.

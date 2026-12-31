@@ -55,7 +55,7 @@ sed -i 's/^COMMIT, DATE = .*/COMMIT, DATE = "$Format:%h$", "$Format:%cs$"/' serv
 
 # ---- 3. One commit and its tag ----
 git add -A
-git update-index --chmod=+x install-server.sh install-client.sh rino-update.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
+git update-index --chmod=+x install-server.sh install-client.sh install-mobile.sh rino-update.sh server/install.sh receiver/install.sh demo/run-demo.sh tools/github.sh
 # A last look: nothing secret may leave this computer.
 BAD=$(git diff --cached --name-only --diff-filter=d | grep -E '(^|/)(server|receiver)\.conf$|\.(pem|key|db|gpg|passphrase)$|\.sigmf-' || true)
 [ -z "$BAD" ] || fail "these files look private, so nothing was committed: $BAD"

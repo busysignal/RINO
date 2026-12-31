@@ -32,7 +32,7 @@ from . import __version__, checks
 from . import db as store
 from .accounts import Problem, count_attempts, fail
 from .config import INSTALLER, channels, private_address
-from .installer import INSTALLER_SHA256
+from .installer import INSTALLER_SHA256, MOBILE_SHA256
 
 WAIT_DAYS, MOST_WAITING = 7, 50
 # 3.1: the same for clients without an invitation, and how many of them for one address, with join = queue
@@ -134,6 +134,7 @@ def waiting(db):
             "code": code(r["site_id"], r["token"]),
             "known": bool(r["known"]),
             "invited": bool(r["invitation"]),
+            "mobile": bool(r["mobile"]),  # 3.2
         }
         for r in db.execute(
             """SELECT e.*, r.site_id AS known FROM enrollments e
@@ -221,8 +222,8 @@ def ask(db, e, address, invitation=None, queue=False):
         )
     db.execute("DELETE FROM enrollments WHERE token=?", (e["token"],))
     db.execute(
-        """INSERT INTO enrollments(created,site_id,name,lat,lon,token,version,sdrs,address,invitation)
-        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO enrollments(created,site_id,name,lat,lon,token,version,sdrs,address,invitation,mobile)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (
             time.time(),
             e["site_id"],
@@ -234,6 +235,7 @@ def ask(db, e, address, invitation=None, queue=False):
             json.dumps(e["sdrs"]),
             address,
             invitation,
+            int(e.get("mobile", False)),
         ),
     )
     if invitation:
@@ -312,6 +314,17 @@ def decide(db, number, accept, actor, position=None, shown=None, replace=True):
         said = (row["lat"], row["lon"])
         if not found["known"]:
             store.add_receiver(db, site, actor)
+        # 3.2: from now on it is a mobile one, or a fixed one. Changing that needs a new look at its position.
+        was = db.execute("SELECT mobile FROM receivers WHERE site_id=?", (site,)).fetchone()[
+            "mobile"
+        ]
+        if was != row["mobile"]:
+            db.execute(
+                """UPDATE receivers SET mobile=?, lat=NULL, lon=NULL, appr_lat=NULL, appr_lon=NULL
+                WHERE site_id=?""",
+                (row["mobile"], site),
+            )
+            found["known"] = False
         # A known site keeps its approved position: a different one has to be approved as always.
         if position or not found["known"]:
             store.approve_receiver(
@@ -404,12 +417,15 @@ class Enroll:
         sdrs = b.get("sdrs") or []
         if not isinstance(sdrs, list) or len(sdrs) > store.MAX_SDRS:
             raise web.HTTPBadRequest(text="sdrs must be a list of at most " + str(store.MAX_SDRS))
+        mobile = checks.boolean(b.get("mobile"), "mobile") or False
         e = {
             "site_id": site,
             "token": token,
             "name": checks.text(b.get("name"), "name", 80) or site,
-            "lat": checks.number(b.get("lat"), "lat", -90, 90, True),
-            "lon": checks.number(b.get("lon"), "lon", -180, 180, True),
+            # 3.2: a mobile client has no position of its own
+            "mobile": mobile,
+            "lat": 0 if mobile else checks.number(b.get("lat"), "lat", -90, 90, True),
+            "lon": 0 if mobile else checks.number(b.get("lon"), "lon", -180, 180, True),
             "version": checks.text(b.get("version"), "version", 20) or "",
             "sdrs": [checks.text(s, "sdr", 120, True) for s in sdrs],
         }
@@ -445,7 +461,11 @@ class Enroll:
         text = (
             f"A client asks to join {self.mark()}:\n\n"
             f"  Site ID:   {e['site_id']}\n  Name:      {e['name']}\n"
-            f"  Position:  {e['lat']:.5f}, {e['lon']:.5f}\n\n"
+            + (
+                "  MOBILE: in a car, with a GPS\n\n"
+                if e["mobile"]
+                else f"  Position:  {e['lat']:.5f}, {e['lon']:.5f}\n\n"
+            )
             + ("" if invited else "IT HAS NO INVITATION. Do you know who is installing it?\n\n")
             + "Anybody can send such a request. Ask the operator which code the client shows, compare it with "
             f"the one on the Admin page, and accept the client there:\n\n  {self.cfg.public_url}/admin\n\n"
@@ -582,7 +602,7 @@ class Enroll:
             await self.write(end)
             return web.json_response({"ok": True})
         site, name = (str(b.get(k) or "").strip() for k in ("site", "name"))
-        site = site.upper()
+        site, mobile = site.upper(), b.get("mobile") is True  # 3.2
         if not SITE_RE.fullmatch(site):
             return fail("A site ID has 2 to 32 letters, digits and dashes, such as NORTH-01.")
         if not NAME_RE.fullmatch(name):
@@ -625,7 +645,7 @@ class Enroll:
         words += ["--invite", text]
         return web.json_response(
             {
-                "line": installer_line(self.cfg.installer_url, words),
+                "line": installer_line(self.cfg.installer_url, words, mobile),
                 "again": f"sudo rino-receiver --join --invite {text}",
                 "known": bool(known),
                 "site": site,
@@ -634,7 +654,7 @@ class Enroll:
         )
 
 
-def installer_line(url, words):
+def installer_line(url, words, mobile=False):
     """3.0: writes the line for the operator.
 
     With RINO's own address it fetches the installer of this very release, and runs it only if it is the one
@@ -643,13 +663,22 @@ def installer_line(url, words):
     Args:
         url: Address of the installer.
         words: Its options.
+        mobile: 3.2: whether it is the installer for a mobile client.
     """
-    if url != INSTALLER or not INSTALLER_SHA256:
+    sha256 = MOBILE_SHA256 if mobile else INSTALLER_SHA256
+    if mobile:
+        url = url.replace("install-client.sh", "install-mobile.sh")
+        if url != INSTALLER.replace("install-client.sh", "install-mobile.sh"):
+            return f"curl -fsSL {url} | sudo bash -s -- {shlex.join(words)}"
+        url = INSTALLER
+    if url != INSTALLER or not sha256:
         return f"curl -fsSL {url} | sudo bash -s -- {shlex.join(words)}"
     tag = f"v{__version__}"
     url = url.replace("/main/", f"/{tag}/")
+    if mobile:
+        url = url.replace("install-client.sh", "install-mobile.sh")
     return (
         f'f=$(mktemp) && curl -fsSL -o "$f" {url} && '
-        f'echo "{INSTALLER_SHA256}  $f" | sha256sum -c && '
+        f'echo "{sha256}  $f" | sha256sum -c && '
         f'sudo bash "$f" --release {tag} {shlex.join(words)}'
     )

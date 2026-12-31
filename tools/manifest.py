@@ -31,8 +31,9 @@ def digest(name):
 def installer():
     """Returns the text of installer.py for the present install-client.sh."""
     return (
-        '"""3.0: the checksum of install-client.sh of this release. Written by tools/manifest.py."""\n\n'
+        '"""3.0: the checksums of the installers for clients of this release. Written by tools/manifest.py."""\n\n'
         f'INSTALLER_SHA256 = "{digest("install-client.sh")}"\n'
+        f'MOBILE_SHA256 = "{digest("install-mobile.sh")}"\n'
     )
 
 
