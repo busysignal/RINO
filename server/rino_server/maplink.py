@@ -265,7 +265,7 @@ class MapLink:
         """Sends the map: the whole one for users, a page of its own for viewers."""
         s = request["session"]
         if s["role"] != "viewer":
-            return self.static_file("index.html")
+            return self.static_file("index.html", request)
 
         def work(db):
             """Notes who opened the map, unless this is the same page loaded again.

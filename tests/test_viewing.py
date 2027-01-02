@@ -324,8 +324,8 @@ def test_the_phone_layout_has_the_same_sizes_in_both_files():
 def test_every_page_with_a_login_has_the_menu_for_phones():
     """session.js opens the menu, so each page that loads it needs the button and the list."""
     static = os.path.join(os.path.dirname(accounts.__file__), "static")
-    for name in ("index", "devices", "admin", "account"):
+    for name in ("index", "devices", "admin", "account", "analysis"):
         with open(os.path.join(static, name + ".html")) as fh:
             page = fh.read()
-        assert page.index('id="menu"') < page.index('<nav id="nav">') < page.index('id="logout"')
+        assert page.index('id="menu"') < page.index('<nav id="nav"') < page.index('id="logout"')
         assert "viewport-fit=cover" in page and "/static/session.js" in page

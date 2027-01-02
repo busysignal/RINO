@@ -2,6 +2,21 @@
 
 Versions follow [VERSIONING.md](VERSIONING.md). Numbers such as CR-001 are the change requests of the independent code review RINO-DEV-REM-001.
 
+## 3.4.1 - 2027-01-01
+
+Only the server has new functions. Clients can stay on 3.4.0.
+
+### New
+
+- **Server status in the menu,** for everybody who can log in, also Read only and the shared password.
+- **The same menu at the top of every page:** Map, Signal Analysis, Devices, Server status, Admin, Account, About, and Log out. Each user gets only the pages that his account may open, as before; the others are not named. The open page is marked. Visitors with the secret link to the map still have no menu.
+- **Where the links do not fit,** the button **Menu** opens them, now also on tablets and small laptops.
+- **[docs/UPDATE.md](docs/UPDATE.md):** how to update clients and server, step by step, with all commands.
+
+### Changed
+
+- The server's status page renews itself without closing the menu, and logs out by itself like the other pages.
+
 ## 3.4.0 - 2026-12-31
 
 **Update the server first, then every receiver:** the new functions are in the receivers.

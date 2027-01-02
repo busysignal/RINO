@@ -16,7 +16,7 @@ import time
 
 from aiohttp import web
 
-from . import __version__, about, build
+from . import __version__, about, build, menu
 from . import db as store
 from .config import private_address
 
@@ -83,6 +83,9 @@ def ago(then, now):
     )
 
 
+REFRESH = '<meta http-equiv="refresh" content="10">'
+
+
 class Status:
     """Mixed into Server."""
 
@@ -133,7 +136,11 @@ class Status:
         f = await self.status_facts(sees_mobile(request["session"]))
         if as_json:
             return web.json_response(f, dumps=lambda x: json.dumps(x, indent=1))
-        return web.Response(text=page(f), content_type="text/html")
+        text, s = page(f), request["session"]
+        if menu.user(s):  # 3.4.1: the menu, and no loading again that would close it
+            text = menu.sub_header(text.replace(REFRESH, ""), s, "/status")
+            text = text.replace("</body>", '<script src="/static/status.js"></script></body>')
+        return web.Response(text=text, content_type="text/html")
 
     async def status_facts(self, mobile=False):
         """Collects everything that the page shows.
@@ -231,7 +238,7 @@ def page(f):
         )
         or "<tr><td colspan=5>None yet</td></tr>"
     )
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{REFRESH}
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Status - {
         e(f["deployment"])
     }</title>
@@ -239,7 +246,7 @@ def page(f):
 </head><body class="page statuspage"><header><h1><span id="mark">{e(f["brand"]["mark"])}</span>
 <span id="title">{e(f["brand"]["title"])}</span><span id="server">{e(f["brand"]["name"])}</span>
 <span id="page">Status of the server</span></h1><span class="spacer"></span>
-<a class="button" href="/map">Map</a></header><div class="content">
+<a class="button" href="/">Main page</a></header><div class="content">
 <section><h2>{e(f["release"])}</h2>{
         rows(
             (

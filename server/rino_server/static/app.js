@@ -1069,15 +1069,11 @@ async function refresh() {
   admin = s.admin;
   editor = s.editor;
   notices = s.notices;
-  $("admin").hidden = !admin;
-  $("devices").hidden = !editor;
-  $("account").hidden = s.shared;
   document.documentElement.style.setProperty("--bloom", s.bloom);
   locate = s.locate;
   offlineS = s.offline_s;
   document.body.classList.toggle("darkmap", s.map_style === "dark");
   setTitle(s.brand);
-  addPages(s.pages);
   $("who").textContent = s.user || "";
   receivers.clear();
   for (const r of s.receivers) receivers.set(r.site_id, r);

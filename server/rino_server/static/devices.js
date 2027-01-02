@@ -72,9 +72,7 @@ async function load() {
   // Not while somebody is typing a new value.
   if (document.activeElement !== $("om")) $("om").value = s.offline_s / 60;
   setTitle(s.brand, "Devices");
-  addPages(s.pages);
   $("who").textContent = s.user;
-  $("admin").hidden = !s.admin;
   $("intro").textContent =
     "Uptime is measured with a heartbeat every 15 seconds, over the last 30 days and only while this server was running. " +
     (canEdit

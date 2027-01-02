@@ -1,4 +1,4 @@
-# RINO 3.4.0 - Repeater Input Network Observatory
+# RINO 3.4.1 - Repeater Input Network Observatory
 
 Remote SDR receivers listen on amateur repeater input frequencies. When a signal with the right CTCSS tone appears, each receiver that hears it records the IQ and tells a central server, which shows it on a live map about a second later. The purpose is to track jamming and unauthorized transmissions.
 
@@ -19,7 +19,7 @@ Remote SDR receivers listen on amateur repeater input frequencies. When a signal
 
 Contents: 1. Settings | 2. What you need | 3. Install the server | 4. Install a receiver | 5. Test | 6. Use the map | 7. IQ files | 8. Maintenance | 9. Troubleshooting | 10. Security | 11. Limits | 12. Files
 
-More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/ADD-A-RECEIVER.md](docs/ADD-A-RECEIVER.md) (adding a receiver, on one page)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | **[docs/MOBILE.md](docs/MOBILE.md) (client in a car, with a GPS)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | **[docs/ANALYSIS.md](docs/ANALYSIS.md) (which recordings come from the same transmitter?)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+More: [CHANGELOG.md](CHANGELOG.md) (read it before an update) | **[docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) (server, step by step)** | **[docs/ADD-A-RECEIVER.md](docs/ADD-A-RECEIVER.md) (adding a receiver, on one page)** | **[docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md) (client, step by step, and its status page)** | **[docs/MOBILE.md](docs/MOBILE.md) (client in a car, with a GPS)** | **[docs/UPDATE.md](docs/UPDATE.md) (update clients and server: all commands)** | [docs/GITHUB.md](docs/GITHUB.md) (put it on GitHub, and install from there) | **[docs/LAB.md](docs/LAB.md) (test network without a domain name)** | **[docs/DEVICES.md](docs/DEVICES.md) (install, update and manage remote receivers)** | **[docs/ANALYSIS.md](docs/ANALYSIS.md) (which recordings come from the same transmitter?)** | [docs/LOGGING.md](docs/LOGGING.md) (log, network addresses, NIST and ISO) | [docs/OPERATIONS.md](docs/OPERATIONS.md) (alerts, backups, tokens, getting help) | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) (supported systems, known advisories) | [VERSIONING.md](VERSIONING.md) | [docs/API.md](docs/API.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 1. Settings
 
@@ -199,7 +199,7 @@ For a client in a car, with a USB GPS: [docs/MOBILE.md](docs/MOBILE.md)
 curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-mobile.sh | sudo bash
 ```
 
-To update any of them later: `sudo rino-update`
+To update any of them later: `sudo rino-update`, the server first. All commands: [docs/UPDATE.md](docs/UPDATE.md)
 
 - Options are possible, but not needed. They go after `-s --`: `curl ... | sudo bash -s -- --yes`. All of them: [docs/INSTALL-SERVER.md](docs/INSTALL-SERVER.md) and [docs/INSTALL-CLIENT.md](docs/INSTALL-CLIENT.md).
 - **To read it before you run it:** `curl -fsSLO https://raw.githubusercontent.com/busysignal/RINO/main/install-client.sh`, look at the file, then `sudo bash install-client.sh`.
@@ -463,6 +463,19 @@ and open the address it prints. It runs a private server and five simulated rece
 
 Only Super Admins and Super Users see them: an orange diamond for each recording of a receiver in a car, where the signal was strongest. Open it, or the transmission in the list, to see the way during the recording. The map does not show where the car is. A white diamond: the place is uncertain, and the opened transmission says why. More: [docs/MOBILE.md](docs/MOBILE.md).
 
+### The menu
+
+Since 3.4.1 every page has the same menu at the top. It shows the pages that your account may open, and marks the one that is open. On small screens the button **Menu** opens it.
+
+| | Super Admin | Super User | Read only | Shared password |
+|---|---|---|---|---|
+| Map, Server status, About | Yes | Yes | Yes | Yes |
+| Account | Yes | Yes | Yes | No |
+| Devices, Signal Analysis | Yes | Yes | No | No |
+| Admin | Yes | No | No | No |
+
+Visitors with the secret link to the map have no menu, and see only the map.
+
 ### On a phone
 
 - **The map fills the screen.** The bar at the bottom says how many sites receive a signal now, and how many are online.
@@ -654,7 +667,7 @@ They are filed by site: `/var/lib/rino/iq/SITE-ID/DATE/` on the server. The file
 | Ask the installer's questions again, on a client | `sudo rino-update client --setup` |
 | SDRs connected to a client | `sudo rino-receiver --list-sdrs` |
 | Clients that ask to join, without the website | `sudo rino-ctl receiver waiting`, `receiver accept SITE CODE`, `receiver refuse SITE CODE` |
-| State and release of the server | `https://YOUR-SERVER/status`, with a login; in a lab without |
+| State and release of the server | **Server status** in the menu of every page, or `https://YOUR-SERVER/status`; in a lab also without a login |
 | State of a client, on its local network | `https://IP-OF-THE-CLIENT:8443` |
 | Club named on the About page | `sudo rino-update server --club "Example Radio Club"`, or `club` under `[website]` in `server.conf` |
 | Name of the deployment | `sudo rino-update server --name W2DQ`, or `name` under `[website]` in `server.conf` |
@@ -712,7 +725,7 @@ The backups are in `/var/backups/rino`. Copy them to another computer. Restoring
 - Session, reset and recovery secrets are stored only as hashes. A reset link points to the address in `server.conf`, works once, and ends all sessions of that user. The secret keys of authenticator apps, and the mail password, are stored readable for the server, so protect the server and its backups.
 - Super Admins and Super Users need an authenticator app, and changes need a fresh check. Only lab mode, with a private IP address, can do without the app.
 - A client asks to join with an invitation. One without can at most wait in a separate, short list, if you allow it, and can never take the place of a known receiver. An invitation works once, for one site ID, for 7 days unless you choose otherwise. It changes nothing until a Super Admin accepts the client, after comparing a code, which the server checks too. The server gets only a hash of the token. A token that was revoked, or whose site was removed, never works again, also not after restoring a backup.
-- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.4.0 there are no keys yet, so nothing is checked.**
+- Releases can be signed, and are then checked before anything of them runs: [docs/SIGNING.md](docs/SIGNING.md). **In 3.4.1 there are no keys yet, so nothing is checked.**
 - Changes are accepted only from the server's own pages. Receivers and addresses have limits, and a receiver that behaves can always get through. The Health section counts what was refused.
 - The status page of a client has no login. It answers only private addresses, can only be read, and shows no token, position or recording.
 - Logins, changes and network addresses are logged in a chain that shows any alteration: [docs/LOGGING.md](docs/LOGGING.md).
@@ -755,6 +768,7 @@ server/rino_server/
     accounts.py   logins, roles, authenticator codes, email resets, settings
     enroll.py     clients that ask to join, tokens made on the website
     status.py     the server's status page
+    menu.py       the menu at the top of every page
     devices.py    settings of receivers, uptime, reboots, reports
     maplink.py    the link that shows the map without a login
     db.py         database, trust, grouping into transmissions, the log

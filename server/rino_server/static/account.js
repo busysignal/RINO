@@ -3,11 +3,9 @@
 async function load() {
   const a = await api("/api/account");
   setTitle(a.brand, "Account");
-  addPages(a.pages);
   $("me").textContent =
     `You are logged in as ${a.user} (${{admin: "Super Admin", superuser: "Super User"}[a.role] || "Read only"}).`;
   $("enroll").hidden = a.stage !== "enroll";
-  $("tomap").hidden = a.stage === "enroll";
   $("mfastate").textContent = a.mfa
     ? `On. You are asked for a code at each login. Recovery codes left: ${a.codes_left}.` +
       (a.mfa_required ? " It is required for your account." : "")
@@ -67,6 +65,8 @@ async function showCodes(codes) {
 $("codesdone").onclick = () => {
   $("codelist").textContent = "";
   $("codes").hidden = true;
+  // 3.4.1: with the app set up, more pages are open: load the menu again.
+  if (!document.querySelector('#nav a[href="/map"]')) location.reload();
 };
 
 // ---- authenticator app: start, first code, new recovery codes, off ----

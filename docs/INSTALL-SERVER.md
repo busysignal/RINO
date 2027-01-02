@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/busysignal/RINO/main/install-server
 | `--with-app`, `--without-app` | With `--lab`: whether an authenticator app is required. Without at first |
 | `--name W2DQ` | Name of the deployment. Without it the installer asks |
 | `--club "Example Radio Club"` | Your club, named on the About page that everybody can read. A new installation asks |
-| `--release v3.4.0` | This release, not the newest |
+| `--release v3.4.1` | This release, not the newest |
 | `--dry-run`, `--yes` | Only show what would be done; do not ask |
 | `--rollback` | Go back to the version before the update |
 
@@ -66,7 +66,7 @@ On the command line: `sudo rino-ctl receiver waiting`, `receiver accept SITE COD
 
 ## 4. The status page
 
-`https://YOUR-SERVER/status` shows the release and build that runs, temperature, load, memory and disk, and for each client whether it is online, how many SDRs work, and its release. `/status.json` gives the same to other programs.
+**Server status** in the menu, or `https://YOUR-SERVER/status`, shows the release and build that runs, temperature, load, memory and disk, and for each client whether it is online, how many SDRs work, and its release. `/status.json` gives the same to other programs.
 
 ![Status page of the server](../demo/demo-10-server-status.png)
 
@@ -84,6 +84,6 @@ All options are in `/etc/rino/server.conf`, each with its explanation. An update
 
 | | |
 |---|---|
-| Update | `sudo rino-update` ([GITHUB.md](GITHUB.md)), or the same `curl` line again. The name, address and settings stay |
+| Update | `sudo rino-update` ([UPDATE.md](UPDATE.md)), or the same `curl` line again. The name, address and settings stay |
 | Give the deployment another name | `sudo rino-update server --name NEW`, or `name` under `[website]` in `/etc/rino/server.conf`, then `sudo systemctl restart rino-server` |
 | New name in the authenticator apps too | An app never changes an entry by itself. Remove the app of a user (`sudo rino-ctl user mfa-reset NAME`); they set it up again at the next login |

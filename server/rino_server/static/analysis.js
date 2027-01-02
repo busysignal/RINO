@@ -485,7 +485,6 @@ async function load(older) {
   state = await api("/api/analysis?" + new URLSearchParams(q));
   setTitle(state.brand, "Signal Analysis");
   $("who").textContent = state.user;
-  $("admin").hidden = !state.admin;
   rows = older === true ? rows.concat(state.recordings) : state.recordings;
   for (const r of rows) if (ticked.has(r.id)) ticked.set(r.id, r);
   $("more").hidden = !state.more;

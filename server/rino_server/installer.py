@@ -1,4 +1,4 @@
 """3.0: the checksums of the installers for clients of this release. Written by tools/manifest.py."""
 
-INSTALLER_SHA256 = "fb11e14bb62f0cc0efbde7d5de73e39dd3548ae5c49f15434f7b3c3e87a7a92d"
-MOBILE_SHA256 = "e219ad02fb996b77cfe8b80e11b686194f5884037f9a5ac0cfb511898d2da6de"
+INSTALLER_SHA256 = "b1f4f91aa7fe33551974ab63971ca322c1f77b2772ca1121e8b7c4673794c2fa"
+MOBILE_SHA256 = "2ae7e6268b02310dcd1061db45cb360960f4779af2a6764d6f80ff8c3fec1192"
