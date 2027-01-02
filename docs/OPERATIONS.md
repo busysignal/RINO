@@ -42,7 +42,7 @@
 | "is isolated" | You or another Super Admin shut it out. **End isolation** on the Admin page when the reason is gone |
 | "The map link has no end date" | It was made before 3.0, or without an end. Make a new one if it is not meant to work for ever |
 | "SECURITY: ..." | Much more than usual was refused in the last hour. The log and `journalctl -u nginx` show the addresses. "goes on trying with a token that was revoked": is that computer still yours? Then invite it again. Otherwise it changes nothing |
-| "runs 2.x. Update it" | Receivers from 2.5 on go on working. Update them all the same: `sudo rino-update` |
+| "runs 2.x. Update it" | Receivers from 2.5 on go on working. Update them all the same: `sudo rino-update` ([UPDATE.md](UPDATE.md)) |
 | "the computer is hot" | From 80 °C. Improve the cooling, or move it out of the sun. The temperature is on the Devices page and on the client's own status page |
 | "Lab mode: authenticator apps are not required" | Right for a test network. For real operation, install with a domain name |
 | "unexpected errors since the start" | `journalctl -u rino-server`, then report it with a support bundle |
@@ -143,5 +143,7 @@ A bundle holds versions, settings without secrets, counts and the last 500 log l
 **Fixed on purpose:** log entries younger than 90 days cannot be deleted; the arithmetic of the fingerprints is the same at all sites, because otherwise they could not be compared; and what server and clients have agreed on for their messages.
 
 ## 8. Updating and going back
+
+Clients and all commands: [UPDATE.md](UPDATE.md). On the server:
 
 `sudo rino-update server --dry-run` shows what would happen. An update copies the database first, and returns to the old version by itself if the new one does not start. To go back later: `sudo rino-update server --rollback`. **Go back when** people cannot log in, reports do not arrive, or the Health section shows errors that were not there before. Data stays as it is: see VERSIONING.md.

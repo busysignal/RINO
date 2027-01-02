@@ -42,6 +42,7 @@ Receivers before 1.8 do not report their clock, lost samples or queue. Their rep
 
 - Changes only add tables and columns, inside one transaction. The version before can therefore still open the database: 1.7.2 was tested with a database that 1.8.0 had changed, and 1.8.0 again after that.
 - The installer copies the database to `before-update/` first, and keeps the last three copies. **Do not put such a copy back only because the program was rolled back:** you would lose everything reported since. `--rollback` changes the program and leaves the data alone.
+- 3.4.1 changes no data and no settings.
 - 3.4.0 changes no data on the server. A receiver before 3.4 refuses the new section `[recovery]`: `--rollback` brings back the settings file from before the update. Any mix of server and receiver 3.x works; the alerts about recovery need 3.4 on both sides.
 - 3.3.0 changes no data. It drops Ubuntu 24.04 and 22.04: docs/DEPENDENCIES.md.
 - 3.2.0 adds one table and some columns. Fixed receivers from 2.5 on work with it without an update. **Mobile receivers need a server 3.2.** Going back with `--rollback` works, but an earlier server does not know who may see mobile recordings: **it shows those that are stored, with their place, to everybody who may open the map.** If you have any, clear the list first (Admin page), or do not go back.

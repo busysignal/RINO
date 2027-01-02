@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
-from . import about, conffile
+from . import about, conffile, menu
 from . import db as store
 
 log = logging.getLogger("accounts")
@@ -113,28 +113,21 @@ def recovery_codes():
 # ---- settings that administrators can change on the web page ----
 
 
-def extra_pages(role):
-    """2.6: pages that others must not even know of. The menu gets them from here.
-
-    Args:
-        role: Role of the user.
-    """
-    if role in ("admin", "superuser"):
-        return [{"path": "/analysis", "name": "Signal Analysis"}]
-    return []
-
-
-def page_file(name):
+def page_file(name, request=None):
     """Makes the answer that sends a page. Its footer has the addresses from server.conf.
 
     Args:
         name: Name of the file in the static folder.
+        request: 3.4.1: the HTTP request, if the page has a menu.
     """
     path = os.path.join(STATIC, name)
-    if not name.endswith(".html") or not about.changed():
+    if not name.endswith(".html"):
         return web.FileResponse(path)
     with open(path, encoding="utf-8") as fh:
-        return web.Response(text=about.with_links(fh.read()), content_type="text/html")
+        text = about.with_links(fh.read())
+    if request is not None:
+        text = menu.into(text, request["session"], request.path)
+    return web.Response(text=text, content_type="text/html")
 
 
 def too_many(what):
@@ -605,18 +598,19 @@ class Accounts:
             Args:
                 request: The HTTP request.
             """
-            return Accounts.static_file(name)
+            return Accounts.static_file(name, request)
 
         return handler
 
     @staticmethod
-    def static_file(name):
+    def static_file(name, request=None):
         """Makes the answer that sends a file from the static folder.
 
         Args:
             name: Name of the file.
+            request: The HTTP request, if the page has a menu.
         """
-        return page_file(name)
+        return page_file(name, request)
 
     async def to_front(self, request):
         """Sends visitors of the old login address to the main page.
@@ -927,9 +921,10 @@ class Accounts:
         Args:
             request: The HTTP request.
         """
-        return web.Response(
-            text=about.page(self.cfg.brand, self.cfg.club), content_type="text/html"
-        )
+        text, s = about.page(self.cfg.brand, self.cfg.club), request["session"]
+        if menu.user(s):  # 3.4.1
+            text = menu.sub_header(text, s, "/about")
+        return web.Response(text=text, content_type="text/html")
 
     async def login_info(self, request):
         """Answers what the main page shows to everybody: title, text, and whether email works.
@@ -1440,7 +1435,6 @@ class Accounts:
                 "mfa": bool(s["mfa_secret"]),
                 "codes_left": left,
                 "trusted": browsers,
-                "pages": extra_pages(s["role"]) if s["stage"] == "full" else [],
                 "mfa_required": self.mfa_required(s["role"]),
                 "mail": self.cfg.mail_enabled,
                 "min_password": MIN_PASSWORD,
@@ -1671,7 +1665,6 @@ class Accounts:
         )
         return web.json_response(
             {
-                "pages": extra_pages("admin"),
                 "brand": self.cfg.brand,
                 "title": self.cfg.title,
                 "me": request["user"],

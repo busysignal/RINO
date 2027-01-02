@@ -39,7 +39,7 @@ def sdr_alerts(name, sdrs, h):
     if not limit:
         return out
     since = h.get("recovery_since")
-    ago = f" for {max(time.time() - since, 0) / 60:.0f} minutes" if since else ""
+    ago = f", for {max(time.time() - since, 0) / 60:.0f} min" if since else ""
     if h.get("recovery_whole"):
         if not h.get("recovery"):
             out.insert(

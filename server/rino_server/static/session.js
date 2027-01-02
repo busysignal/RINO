@@ -181,7 +181,7 @@ for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"])
 setInterval(watchTime, 1000);
 active();
 
-// ---- 2.4: the menu, where the buttons of the heading are on phones ----
+// ---- 2.4: the menu, where the links of the heading are on small screens ----
 
 /**
  * Opens or closes the menu of the heading.
@@ -200,17 +200,6 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") showMenu(false);
 });
-
-/**
- * 2.6: adds links to pages that only some users have. The server names them.
- *
- * @param {{path: string, name: string}[]} [pages]
- */
-function addPages(pages) {
-  for (const p of pages || [])
-    if (location.pathname !== p.path && !$("nav").querySelector(`a[href="${p.path}"]`))
-      $("nav").prepend(el("a", {className: "button", href: p.path, textContent: p.name}));
-}
 
 // ---- 2.4: tables on phones ----
 

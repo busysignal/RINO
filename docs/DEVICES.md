@@ -31,7 +31,7 @@ Super Admins and Super Users need an authenticator app (not in lab mode). A chan
 
 **A receiver in a car** has another installer, and its trail can be asked for here: [MOBILE.md](MOBILE.md).
 
-**Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update`. A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo rino-update client --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
+**Update a device.** Update the server first. Then at each site, or over SSH: `sudo rino-update`. All commands: [UPDATE.md](UPDATE.md). A receiver in lab mode stays in it. The old version returns by itself if the new one does not run, and `sudo rino-update client --rollback` goes back later. Settings from the dashboard, waiting recordings and logs are kept.
 
 RINO does not install software on devices from the dashboard, and cannot restart the computer there. That is on purpose: somebody who takes over the server must not be able to run programs at every site. Use SSH for it.
 

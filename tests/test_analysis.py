@@ -349,7 +349,7 @@ def test_marks_only_these_and_nobody_else_sees_them(tmp_path):
             "/api/analysis/groups",
         ):
             assert (await guest(path))[0] == 404
-        assert "/analysis" in str((await boss("/api/state"))[1]["pages"])
+        assert 'href="/analysis"' in str((await boss("/map"))[1])
 
     scenario(tmp_path, t)
 

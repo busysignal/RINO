@@ -469,13 +469,13 @@ def test_28_a_corrected_position(tmp_path):
             "lat": 40.9,
             "lon": -73.1,
             "token": HASH,
-            "version": "3.4.0",
+            "version": "3.4.1",
             "sdrs": [],
         },
         "1.1.1.1",
     )
     enroll.decide(db, enroll.waiting(db)[0]["id"], True, "boss", (41.5, -72.5))
-    beat = dict(name="n", received=time.time(), clock_error=0, version="3.4.0", sdrs=[], health={})
+    beat = dict(name="n", received=time.time(), clock_error=0, version="3.4.1", sdrs=[], health={})
 
     def after(lat, lon):
         store.save_heartbeat(db, "N-1", {**beat, "lat": lat, "lon": lon}, 100)
@@ -762,7 +762,7 @@ def test_status_page_of_the_server(tmp_path, url, setting, address, open_):
         j = await anon("/status.json", **{"X-Forwarded-For": address})
         assert (r[0], j[0]) == ((200, 200) if open_ else (302, 401))
         r, j = await guest("/status"), await guest("/status.json")
-        assert r[0] == j[0] == 200 and "Release 3.4.0" in r[1] and "A-1" in r[1]
+        assert r[0] == j[0] == 200 and "Release 3.4.1" in r[1] and "A-1" in r[1]
         assert j[1]["clients"][0]["site"] == "A-1" and j[1]["clients_online"] == 1
         for private in ("40.8123", "73.0432", "Secret Hill", "private error", SECRET, "boss"):
             assert private not in r[1] + str(j[1]), private

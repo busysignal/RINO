@@ -20,7 +20,7 @@ from aiohttp import web
 
 from . import __version__, checks, devices, enroll
 from . import db as store
-from .accounts import Accounts, Problem, extra_pages, fail, page_file
+from .accounts import Accounts, Problem, fail, page_file
 from .analysis import Analysis
 from .audio import iq_to_wav
 from .devices import Devices
@@ -1218,7 +1218,6 @@ class Server(Accounts, Devices, Health, Enroll, Status, MapLink, Analysis, Trail
                 "user": request["user"],
                 "time": time.time(),
                 "admin": role == "admin",
-                "pages": extra_pages(role),
                 "editor": role in ("admin", "superuser"),
                 "shared": request["session"]["shared"],
                 "notices": notices,

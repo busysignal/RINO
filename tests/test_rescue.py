@@ -384,7 +384,7 @@ def test_the_alerts(world):
     bad = {"name": "sdr1", "ok": False, "error": "gone"}
     good = {"name": "sdr2", "ok": True, "error": None}
     a = health.sdr_alerts("A-1", [bad], h)
-    assert "2 of 7 restarts" in a[0] and "10 minutes" in a[0] and not a[0].startswith("URGENT")
+    assert "2 of 7 restarts" in a[0] and "10 min" in a[0] and not a[0].startswith("URGENT")
     a = health.sdr_alerts("A-1", [bad], {**h, "recovery_restarts": 7})
     assert a[0].startswith("URGENT: A-1") and "restarted 7 times" in a[0]
     a = health.sdr_alerts("A-1", [good], {**h, "recovery_whole": False, "recovery_losses": 8})

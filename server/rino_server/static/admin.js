@@ -921,7 +921,6 @@ function preview() {
 async function load(settings) {
   state = await api("/api/admin");
   setTitle(state.brand, "Admin");
-  addPages(state.pages);
   $("users").replaceChildren(
     el(
       "thead",

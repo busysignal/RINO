@@ -54,7 +54,7 @@ Nothing is asked about mobile data and a position. The options are the same, too
 
 **A fixed client becomes a mobile one:** run the mobile installer on it, with a new invitation for a mobile receiver. The settings of the SDRs stay. The server treats it as mobile only after somebody has accepted it again.
 
-**Update:** `sudo rino-update`, as always. A mobile client stays one.
+**Update:** `sudo rino-update`, as always ([UPDATE.md](UPDATE.md)). A mobile client stays one.
 
 ## 4. In the car
 

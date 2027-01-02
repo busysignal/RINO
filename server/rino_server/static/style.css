@@ -1027,8 +1027,18 @@ pre {
   }
 }
 
-/* Pages with many buttons need the room earlier. */
-@media (max-width: 1150px) {
+/* 3.4.1: the page that is open. */
+#nav a[aria-current] {
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+#nav > * {
+  white-space: nowrap;
+}
+
+/* The links of the menu need the room. */
+@media (max-width: 1600px) {
   header:has(#logout) #title {
     display: none;
   }
@@ -1056,7 +1066,6 @@ pre {
   #link {
     font-size: 0;
   }
-  /* Super Admins have four buttons: they go into a second row. */
   header {
     gap: 6px 8px;
     flex-wrap: wrap;
@@ -1608,6 +1617,44 @@ pre.lines {
   }
 }
 
+/* 3.4.1: where the links do not fit, one button opens them. */
+@media (max-width: 1240px), (max-height: 500px) {
+  header:has(#nav) {
+    position: relative;
+    z-index: 5;
+    padding-right: 8px;
+  }
+  header #menu {
+    display: block;
+    flex: none;
+    min-height: 40px;
+    padding: 4px 14px;
+    font-size: 16px;
+  }
+  #nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    min-width: 190px;
+    padding: 6px 12px 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-top: 0;
+  }
+  #nav.open {
+    display: grid;
+  }
+  header #nav > * {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    margin-top: 6px;
+    padding: 4px 14px;
+    font-size: 17px;
+  }
+}
+
 /* Both: a menu, tabs, one list that scrolls, and buttons that a finger can hit. */
 @media (max-width: 540px),
   (max-width: 760px) and (min-height: 501px),
@@ -1643,35 +1690,6 @@ pre.lines {
     width: 12px;
     height: 12px;
     margin: 0;
-  }
-  header #menu {
-    display: block;
-    flex: none;
-    min-height: 40px;
-    padding: 4px 14px;
-    font-size: 16px;
-  }
-  #nav {
-    display: none;
-    position: absolute;
-    top: 100%;
-    right: 0;
-    min-width: 190px;
-    padding: 6px 12px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-top: 0;
-  }
-  #nav.open {
-    display: grid;
-  }
-  header #nav > * {
-    display: flex;
-    align-items: center;
-    min-height: 46px;
-    margin-top: 6px;
-    padding: 4px 14px;
-    font-size: 17px;
   }
   #tabs {
     display: flex;
